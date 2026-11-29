@@ -28,7 +28,7 @@ interface DexPalette {
   cardLine: string;
 }
 
-// Brand palette (see DESIGN.md).
+// Brand palette.
 const EYE = '#c8ff32';
 const PUPIL = '#041f1d';
 const BEAK = '#ff7a2f';

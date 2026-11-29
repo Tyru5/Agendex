@@ -7,7 +7,6 @@ export function LandingRoute() {
 
   return (
     <LandingPage
-      mascot={{ onActivate: () => startViewTransition(() => navigate('/about-me')) }}
       onShowChangelog={() => startViewTransition(() => navigate('/changelog'))}
       onShowDocs={() => startViewTransition(() => navigate('/docs'))}
       onShowDownload={() => startViewTransition(() => navigate('/download'))}
