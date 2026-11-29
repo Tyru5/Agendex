@@ -405,3 +405,50 @@ test('UI publish and version restore keep the live hint in step with metadata', 
   await owner.mutation(api.planVersions.restore, { planId, version: liveVersion.version });
   expect(await hint(planId)).toBe(true);
 });
+
+test('a live replacement published from the UI is indexed for resolution', async () => {
+  const t = await subscribedT(true);
+  const [ended] = await insertChain(t, [
+    {
+      localPlanId: 'session-old',
+      live: false,
+      storedKey: SOURCE_KEY,
+      plannotator: { sourcePlanPath: '/repo/plans/auth.md', sessionPath: '/tmp/old.json' },
+    },
+  ]);
+  if (!ended) throw new Error('expected ended session');
+  const owner = t.withIdentity({ subject: 'owner' });
+  const published = await owner.mutation(api.plans.publishPlan, {
+    localPlanId: 'session-new',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content:
+      '# Implement authentication\n\n## Steps\n- Update `src/auth.ts` to reject invalid tokens.\n\n## Verification\n- Run bun test for authentication routes.\n',
+    format: 'markdown',
+    metadata: session('new', 'live') as never,
+  });
+  expect(await t.run((ctx) => ctx.db.get(published))).toMatchObject({
+    plannotatorContinuityKey: SOURCE_KEY,
+    plannotatorLive: true,
+  });
+  // Newer unrelated plans push both sessions past the fallback scan's budget.
+  for (let i = 0; i < 6; i++) {
+    await t.run((ctx) =>
+      ctx.db.insert('plans', {
+        ownerId: 'owner',
+        localPlanId: `big-${i}`,
+        agent: 'claude',
+        title: `Big ${i}`,
+        content: 'x'.repeat(900_000),
+        format: 'markdown',
+        version: 1,
+        createdAt: 100 + i,
+        updatedAt: 100 + i,
+      }),
+    );
+  }
+
+  await expect(
+    owner.query(api.plannotator.getCanonicalWritebackState, { planId: ended }),
+  ).resolves.toMatchObject({ canonicalPlanId: published, isLive: true });
+});

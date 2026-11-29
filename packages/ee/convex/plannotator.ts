@@ -11,6 +11,7 @@ import {
 } from './_generated/server';
 import { authComponent } from './auth';
 import { refreshFilePlanMentionDuplicates } from './filePlanMentionIndex';
+import { plannotatorContinuityKeys as continuityKeysFor } from './plannotatorLive';
 import {
   chargePlanRead,
   createPlanReadBudget,
@@ -91,35 +92,10 @@ function planHasLivePlannotatorMetadata(plan: { metadata?: unknown }): boolean {
   );
 }
 
-// All continuity keys a session could be indexed under, in descending
-// specificity. Must mirror `plannotatorContinuityKeys` in cli.ts so resolution
-// and superseding agree. The first entry is the canonical key.
+// All continuity keys a session could be indexed under (shared with sync, so
+// resolution and superseding agree). The first entry is the canonical key.
 function plannotatorContinuityKeys(plan: { metadata?: unknown; filePath?: string }): string[] {
-  const plannotator = getPlannotatorMetadata(plan);
-  if (plannotator?.kind !== 'live-session') return [];
-
-  const keys: string[] = [];
-
-  const sourcePlanPath =
-    typeof plannotator.sourcePlanPath === 'string' ? plannotator.sourcePlanPath.trim() : '';
-  if (sourcePlanPath) keys.push(`source:${sourcePlanPath}`);
-
-  const reviewId = typeof plannotator.reviewId === 'string' ? plannotator.reviewId.trim() : '';
-  if (reviewId) keys.push(`review:${reviewId}`);
-
-  const project = typeof plannotator.project === 'string' ? plannotator.project.trim() : '';
-  const label = typeof plannotator.label === 'string' ? plannotator.label.trim() : '';
-  const mode = typeof plannotator.mode === 'string' ? plannotator.mode.trim() : '';
-  if (project && label) keys.push(`project:${project}:label:${label}:mode:${mode}`);
-
-  const path = plan.filePath?.trim();
-  if (path) keys.push(`path:${path}`);
-
-  const sessionPath =
-    typeof plannotator.sessionPath === 'string' ? plannotator.sessionPath.trim() : '';
-  if (sessionPath) keys.push(`path:${sessionPath}`);
-
-  return keys;
+  return continuityKeysFor(plan.metadata, plan.filePath);
 }
 
 function getSupersededByPlanId(plan: { metadata?: unknown }): string | undefined {
@@ -214,9 +190,8 @@ async function findCurrentLivePlannotatorPlan(
   //    set intersection so a replacement indexed under any shared key — across
   //    `source:`/`path:` scheme changes — is found. Symmetric with cli.ts.
   if (keySet.size === 0) return plan;
-  // Live rows under keys the pointer hops added, then newest first per key for
-  // rows synced before the live flag existed.
-  await lookUpLive();
+  // Live rows were looked up per key during the hops; now newest first per key
+  // for rows synced before the live flag existed.
   for (const row of await takeNewestByContinuityKeys(ctx, ownerId, keySet, budget)) {
     considerKeyed(row);
   }

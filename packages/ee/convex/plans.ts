@@ -10,7 +10,7 @@ import { deletePlanRelatedData } from './planDeletion';
 import { refreshFilePlanMentions } from './filePlanMentionIndex';
 import { approximatePlanBytes } from './ownerPlanScan';
 import { normalizePlanSourcePath, planMatchesSource } from './planSourcePath';
-import { plannotatorLiveHint } from './plannotatorLive';
+import { plannotatorIndexFields } from './plannotatorLive';
 import { findSharedPlanAccess, shareAccessProofValidator } from './shareAccess';
 import {
   dedupeVisiblePlans,
@@ -80,7 +80,7 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
       ...(args.filePath !== undefined && { filePath: args.filePath }),
       ...(args.metadata !== undefined && {
         metadata,
-        plannotatorLive: plannotatorLiveHint(metadata),
+        ...plannotatorIndexFields(metadata, args.filePath ?? existing.filePath),
       }),
     });
     planId = existing._id;
@@ -114,7 +114,7 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
       titleNormalized: normalizePlanLookupText(args.title),
       agentNormalized: canonicalPlanAgent(args.agent),
       ...snapshot,
-      plannotatorLive: plannotatorLiveHint(metadata),
+      ...plannotatorIndexFields(metadata, args.filePath),
       version: newVersion,
       updatedAt: now,
     });
@@ -140,7 +140,7 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
       filePath: args.filePath,
       workspace: args.workspace,
       metadata,
-      ...(plannotatorLiveHint(metadata) ? { plannotatorLive: true } : {}),
+      ...plannotatorIndexFields(metadata, args.filePath, { insert: true }),
       version: 1,
       createdAt: now,
       updatedAt: now,

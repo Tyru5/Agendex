@@ -41,7 +41,11 @@ import {
   takeNewestByContinuityKeys,
   takeNewestOwnerPlansFromBudget,
 } from './ownerPlanScan';
-import { plannotatorLiveHint } from './plannotatorLive';
+import {
+  plannotatorContinuityKey,
+  plannotatorContinuityKeys,
+  plannotatorLiveHint,
+} from './plannotatorLive';
 import { stripLocalIpFromMetadata } from './privacy';
 import { resolvePublishedPlansOwnerId } from './plans';
 import { hasActiveSubscriptionForUserId } from './subscriptions';
@@ -853,49 +857,6 @@ function getPlannotatorMetadata(metadata: unknown): Record<string, unknown> | un
   if (!isRecord(metadata)) return undefined;
   const plannotator = metadata.plannotator;
   return isRecord(plannotator) ? plannotator : undefined;
-}
-
-// All continuity keys this session could be indexed under, in descending
-// specificity. The first entry is the canonical key written to the
-// `plannotatorContinuityKey` column; the rest are legacy fallbacks the same
-// logical session may have been indexed under before more specific identifiers
-// (e.g. a stable `sourcePlanPath`) existed. Superseding must consider every
-// candidate so a legacy `path:` row is still ended when its replacement now
-// derives a `source:` key.
-function plannotatorContinuityKeys(metadata: unknown, filePath?: string): string[] {
-  const plannotator = getPlannotatorMetadata(metadata);
-  if (plannotator?.kind !== 'live-session') return [];
-
-  const keys: string[] = [];
-
-  const sourcePlanPath =
-    typeof plannotator.sourcePlanPath === 'string' ? plannotator.sourcePlanPath.trim() : '';
-  if (sourcePlanPath) keys.push(`source:${sourcePlanPath}`);
-
-  const reviewId = typeof plannotator.reviewId === 'string' ? plannotator.reviewId.trim() : '';
-  if (reviewId) keys.push(`review:${reviewId}`);
-
-  const project = typeof plannotator.project === 'string' ? plannotator.project.trim() : '';
-  const label = typeof plannotator.label === 'string' ? plannotator.label.trim() : '';
-  const mode = typeof plannotator.mode === 'string' ? plannotator.mode.trim() : '';
-  if (project && label) keys.push(`project:${project}:label:${label}:mode:${mode}`);
-
-  const path = filePath?.trim();
-  if (path) keys.push(`path:${path}`);
-
-  // Legacy fallback: before a stable `sourcePlanPath` existed, a live session
-  // was keyed by its session JSON path. Older cloud rows for the same logical
-  // session are indexed under `path:<sessionPath>`, so include it as a candidate
-  // (never as the canonical key, which stays first) to supersede them.
-  const sessionPath =
-    typeof plannotator.sessionPath === 'string' ? plannotator.sessionPath.trim() : '';
-  if (sessionPath) keys.push(`path:${sessionPath}`);
-
-  return keys;
-}
-
-function plannotatorContinuityKey(metadata: unknown, filePath?: string): string | undefined {
-  return plannotatorContinuityKeys(metadata, filePath)[0];
 }
 
 function isLivePlannotatorMetadata(metadata: unknown): boolean {
