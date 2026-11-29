@@ -114,6 +114,17 @@ function useLockedLines(containerRef: RefObject<HTMLElement | null>, layout: Lay
   return breaks;
 }
 
+/**
+ * A CSS <time> token in milliseconds. Build minifiers rewrite `520ms` as `.52s`,
+ * so the unit must be read, never assumed.
+ */
+export function cssTimeMs(value: string): number {
+  const v = value.trim().toLowerCase();
+  const n = parseFloat(v);
+  if (!Number.isFinite(n)) return 0;
+  return v.endsWith('ms') ? n : v.endsWith('s') ? n * 1000 : n;
+}
+
 const WEIGHT = {
   intent: { fontWeight: '220', fontStretch: '75%' },
   landed: { fontWeight: '800', fontStretch: '100%' },
@@ -147,7 +158,7 @@ function useHeroTimeline(
 
     const ctl = control.current;
     const css = getComputedStyle(section);
-    const ms = (name: string) => parseFloat(css.getPropertyValue(name)) || 0;
+    const ms = (name: string) => cssTimeMs(css.getPropertyValue(name));
     const ease = (name: string) => css.getPropertyValue(name).trim() || 'ease';
     const T = {
       in: ms('--hero-in'),

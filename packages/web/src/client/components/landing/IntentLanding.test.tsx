@@ -2,10 +2,31 @@ import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { closeOtherDetails, Faq } from './Faq.tsx';
 import { billingPlan, FAQ_ITEMS } from './intent-data.ts';
+import { cssTimeMs } from './IntentHero.tsx';
 import { LoginDialog, TOKEN_REQUIRED_ERROR, validateToken } from './LoginDialog.tsx';
 import { ProTier } from './Pricing.tsx';
 
 const noop = () => {};
+
+describe('hero timing tokens', () => {
+  test('reads minified seconds as milliseconds', () => {
+    // Production CSS ships `--hero-in: .52s` for source `520ms`.
+    expect(cssTimeMs('.52s')).toBe(520);
+    expect(cssTimeMs(' 1.1s')).toBe(1100);
+    expect(cssTimeMs('2.1s')).toBe(2100);
+  });
+
+  test('reads milliseconds and bare numbers as milliseconds', () => {
+    expect(cssTimeMs('520ms')).toBe(520);
+    expect(cssTimeMs(' 320ms ')).toBe(320);
+    expect(cssTimeMs('640')).toBe(640);
+  });
+
+  test('an unset or invalid token is zero', () => {
+    expect(cssTimeMs('')).toBe(0);
+    expect(cssTimeMs('auto')).toBe(0);
+  });
+});
 
 describe('landing billing toggle', () => {
   test('maps each billing period to its price and period line', () => {
