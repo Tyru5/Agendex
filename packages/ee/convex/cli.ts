@@ -41,6 +41,7 @@ import {
   takeNewestByContinuityKeys,
   takeNewestOwnerPlansFromBudget,
 } from './ownerPlanScan';
+import { plannotatorLiveHint } from './plannotatorLive';
 import { stripLocalIpFromMetadata } from './privacy';
 import { resolvePublishedPlansOwnerId } from './plans';
 import { hasActiveSubscriptionForUserId } from './subscriptions';
@@ -1158,7 +1159,7 @@ export const patchPlanSyncIdentity = internalMutation({
       ...(args.metadata !== undefined
         ? {
             metadata: args.metadata,
-            plannotatorLive: isLivePlannotatorMetadata(args.metadata) ? true : undefined,
+            plannotatorLive: plannotatorLiveHint(args.metadata),
           }
         : {}),
       ...(args.filePath !== undefined ? { filePath: args.filePath } : {}),
@@ -1197,9 +1198,7 @@ export const upsertPlan = internalMutation({
     }
     const now = Date.now();
     const continuityKey = plannotatorContinuityKey(args.metadata, args.filePath);
-    // Indexed hint so live sessions are found without reading ended ones;
-    // `undefined` clears it on patch.
-    const plannotatorLiveHint = isLivePlannotatorMetadata(args.metadata) ? true : undefined;
+    const liveHint = plannotatorLiveHint(args.metadata);
     const updatedAt = args.updatedAt ?? now;
 
     // The sync httpAction looks up existing plans in separate queries, so two
@@ -1241,7 +1240,7 @@ export const upsertPlan = internalMutation({
           workspace: args.workspace,
           metadata: args.metadata,
           ...(continuityKey ? { plannotatorContinuityKey: continuityKey } : {}),
-          plannotatorLive: plannotatorLiveHint,
+          plannotatorLive: liveHint,
           syncIdentityKey: args.syncIdentityKey,
           contentHash: args.contentHash,
           identityVersion: args.identityVersion,
@@ -1292,7 +1291,7 @@ export const upsertPlan = internalMutation({
         agentNormalized: canonicalPlanAgent(args.agent),
         ...snapshot,
         ...(continuityKey ? { plannotatorContinuityKey: continuityKey } : {}),
-        plannotatorLive: plannotatorLiveHint,
+        plannotatorLive: liveHint,
         syncIdentityKey: args.syncIdentityKey,
         contentHash: args.contentHash,
         identityVersion: args.identityVersion,
@@ -1334,7 +1333,7 @@ export const upsertPlan = internalMutation({
       workspace: args.workspace,
       metadata: args.metadata,
       ...(continuityKey ? { plannotatorContinuityKey: continuityKey } : {}),
-      ...(plannotatorLiveHint ? { plannotatorLive: true } : {}),
+      ...(liveHint ? { plannotatorLive: true } : {}),
       syncIdentityKey: args.syncIdentityKey,
       contentHash: args.contentHash,
       identityVersion: args.identityVersion,

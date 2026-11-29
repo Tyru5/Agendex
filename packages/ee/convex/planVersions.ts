@@ -5,6 +5,7 @@ import { ConvexError, v } from 'convex/values';
 import { mutation, query } from './_generated/server';
 import { authComponent } from './auth';
 import { requireFeature } from './entitlements';
+import { plannotatorLiveHint } from './plannotatorLive';
 import { assessPlanForVisibility, metadataWithPlanValueAssessment } from './planVisibility';
 import {
   PLAN_VERSION_LIST_BUDGET_BYTES,
@@ -169,6 +170,7 @@ export const restore = mutation({
 
     await ctx.db.patch(args.planId, {
       ...restoredSnapshot,
+      plannotatorLive: plannotatorLiveHint(metadata),
       titleNormalized: normalizePlanLookupText(snapshot.title),
       agentNormalized: canonicalPlanAgent(plan.agent),
       version: newVersion,

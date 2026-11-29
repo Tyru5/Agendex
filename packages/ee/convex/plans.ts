@@ -10,6 +10,7 @@ import { deletePlanRelatedData } from './planDeletion';
 import { refreshFilePlanMentions } from './filePlanMentionIndex';
 import { approximatePlanBytes } from './ownerPlanScan';
 import { normalizePlanSourcePath, planMatchesSource } from './planSourcePath';
+import { plannotatorLiveHint } from './plannotatorLive';
 import { findSharedPlanAccess, shareAccessProofValidator } from './shareAccess';
 import {
   dedupeVisiblePlans,
@@ -77,7 +78,10 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
     await ctx.db.patch(existing._id, {
       ...(args.workspace !== undefined && { workspace: args.workspace }),
       ...(args.filePath !== undefined && { filePath: args.filePath }),
-      ...(args.metadata !== undefined && { metadata }),
+      ...(args.metadata !== undefined && {
+        metadata,
+        plannotatorLive: plannotatorLiveHint(metadata),
+      }),
     });
     planId = existing._id;
   } else if (existing) {
@@ -110,6 +114,7 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
       titleNormalized: normalizePlanLookupText(args.title),
       agentNormalized: canonicalPlanAgent(args.agent),
       ...snapshot,
+      plannotatorLive: plannotatorLiveHint(metadata),
       version: newVersion,
       updatedAt: now,
     });
@@ -135,6 +140,7 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
       filePath: args.filePath,
       workspace: args.workspace,
       metadata,
+      ...(plannotatorLiveHint(metadata) ? { plannotatorLive: true } : {}),
       version: 1,
       createdAt: now,
       updatedAt: now,

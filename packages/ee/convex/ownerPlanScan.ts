@@ -105,16 +105,17 @@ export async function takeLiveByContinuityKeys(
   const plans: Doc<'plans'>[] = [];
   for (const key of keys) {
     if (budget.remainingBytes <= 0) break;
-    const live = await ctx.db
+    let readForKey = 0;
+    for await (const plan of ctx.db
       .query('plans')
       .withIndex('by_owner_plannotatorContinuityKey_live', (q) =>
         q.eq('ownerId', ownerId).eq('plannotatorContinuityKey', key).eq('plannotatorLive', true),
       )
-      .order('desc')
-      .take(CONTINUITY_KEY_LIVE_MAX_PER_KEY);
-    for (const plan of live) {
+      .order('desc')) {
       plans.push(plan);
       chargePlanRead(budget, plan);
+      readForKey++;
+      if (readForKey >= CONTINUITY_KEY_LIVE_MAX_PER_KEY || budget.remainingBytes <= 0) break;
     }
   }
   return plans;

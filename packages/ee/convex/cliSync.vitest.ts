@@ -2,6 +2,7 @@
 import { convexTest } from 'convex-test';
 import { expect, test } from 'vitest';
 import { internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
 import {
   MAX_SYNC_CONTENT_BYTES,
   MAX_SYNC_METADATA_BYTES,
@@ -337,4 +338,46 @@ test('sync keeps the indexed live hint and supersedes a live predecessor behind 
   });
   expect(old?.plannotatorLive).toBeUndefined();
   expect((await t.run((ctx) => ctx.db.get(newId)))?.plannotatorLive).toBe(true);
+});
+
+test('the live hint follows liveness through sync updates and identity patches', async () => {
+  const t = await subscribedT();
+  const base = {
+    ownerId: 'owner',
+    localPlanId: 'session-1',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth',
+    format: 'markdown',
+  };
+  const ended = {
+    plannotator: { ...liveSession('one').plannotator, liveness: 'ended', writebackCapable: false },
+  };
+  const hint = async (id: Id<'plans'>) => (await t.run((ctx) => ctx.db.get(id)))?.plannotatorLive;
+
+  const planId = await t.mutation(internal.cli.upsertPlan, {
+    ...base,
+    metadata: liveSession('one'),
+  });
+  expect(await hint(planId)).toBe(true);
+
+  // The same session syncing as ended (no content change) clears it.
+  await t.mutation(internal.cli.upsertPlan, { ...base, existingId: planId, metadata: ended });
+  expect(await hint(planId)).toBeUndefined();
+
+  // Identity-only patches that carry metadata keep it in step too.
+  await t.mutation(internal.cli.patchPlanSyncIdentity, {
+    ownerId: 'owner',
+    planId,
+    localPlanId: 'session-1',
+    metadata: liveSession('one'),
+  });
+  expect(await hint(planId)).toBe(true);
+  await t.mutation(internal.cli.patchPlanSyncIdentity, {
+    ownerId: 'owner',
+    planId,
+    localPlanId: 'session-1',
+    metadata: ended,
+  });
+  expect(await hint(planId)).toBeUndefined();
 });

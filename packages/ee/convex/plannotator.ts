@@ -156,6 +156,27 @@ async function findCurrentLivePlannotatorPlan(
     seen.add(candidate._id);
     if (planHasLivePlannotatorMetadata(candidate)) liveCandidates.push(candidate);
   };
+  const considerKeyed = (row: Doc<'plans'>): void => {
+    if (seen.has(row._id)) return;
+    seen.add(row._id);
+    if (!planHasLivePlannotatorMetadata(row)) return;
+    if (!plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey))) return;
+    liveCandidates.push(row);
+  };
+  // Rows flagged live (indexed) are looked up before anything else can spend
+  // the budget, for each key once.
+  const liveKeysQueried = new Set<string>();
+  const lookUpLive = async (): Promise<void> => {
+    const fresh = [...keySet].filter((key) => !liveKeysQueried.has(key));
+    for (const key of fresh) liveKeysQueried.add(key);
+    for (const row of await takeLiveByContinuityKeys(ctx, ownerId, fresh, budget)) {
+      considerKeyed(row);
+    }
+  };
+
+  // 0) Live rows under the requested plan's own keys, first: pointer hops over
+  //    large superseded rows must not use up the budget before this lookup.
+  await lookUpLive();
 
   // 1) Follow explicit supersession pointers, collecting each hop as a candidate
   //    and folding its continuity keys into the search set.
@@ -180,18 +201,11 @@ async function findCurrentLivePlannotatorPlan(
   //    set intersection so a replacement indexed under any shared key — across
   //    `source:`/`path:` scheme changes — is found. Symmetric with cli.ts.
   if (keySet.size === 0) return plan;
-  // Rows flagged live (indexed) first, so ended sessions can never crowd out
-  // the live one; then newest first per key for rows synced before the flag.
-  const keyed = [
-    ...(await takeLiveByContinuityKeys(ctx, ownerId, keySet, budget)),
-    ...(await takeNewestByContinuityKeys(ctx, ownerId, keySet, budget)),
-  ];
-  for (const row of keyed) {
-    if (seen.has(row._id)) continue;
-    seen.add(row._id);
-    if (!planHasLivePlannotatorMetadata(row)) continue;
-    if (!plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey))) continue;
-    liveCandidates.push(row);
+  // Live rows under keys the pointer hops added, then newest first per key for
+  // rows synced before the live flag existed.
+  await lookUpLive();
+  for (const row of await takeNewestByContinuityKeys(ctx, ownerId, keySet, budget)) {
+    considerKeyed(row);
   }
 
   // Last resort: when nothing was found via pointers or the continuity-key index,
