@@ -1,6 +1,8 @@
 import { startViewTransition, useLandingContext } from '@agendex/web';
 import { useLocation } from 'wouter';
 
+// Plain-type words styled by the landing page's .intent-page CSS: .word in the nav and hero, .cta in pricing.
+
 export function EENavbarAuth() {
   const [, navigate] = useLocation();
 
@@ -8,7 +10,7 @@ export function EENavbarAuth() {
     <button
       type="button"
       onClick={() => startViewTransition(() => navigate('/login'))}
-      className="landing-action landing-action--secondary landing-action--compact"
+      className="word"
     >
       Sign in
     </button>
@@ -25,9 +27,9 @@ export function EEHeroCta() {
       onClick={
         activeTab === 'cloud' ? () => startViewTransition(() => navigate('/signup')) : showLogin
       }
-      className="landing-action landing-action--primary"
+      className="word"
     >
-      {activeTab === 'cloud' ? 'Sign up' : 'Get started'}
+      {activeTab === 'cloud' ? 'Sign up' : 'Connect a running dashboard'}
     </button>
   );
 }
@@ -39,9 +41,9 @@ export function EEPricingCta() {
     <button
       type="button"
       onClick={() => startViewTransition(() => navigate('/signup'))}
-      className="landing-action landing-action--primary landing-action--full"
+      className="cta"
     >
-      Sign up for Cloud
+      Sign up for Cloud Pro
     </button>
   );
 }
