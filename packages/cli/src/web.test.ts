@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { saveConfig } from '@agendex/shared';
-import { openAgendexWeb } from './web.ts';
+import { browserLaunchCommand, parseBrowserUrl } from './auth.ts';
+import { openAgendexWeb, openSharedPlan, resolveSharedPlanUrl } from './web.ts';
 
 let dir: string;
 let prevConfigDir: string | undefined;
@@ -136,5 +137,86 @@ test('open appends /dashboard to a stored site URL with a trailing slash', async
 
   expect(logs.some((line) => line.includes('https://self-hosted.example.com/dashboard'))).toBe(
     true,
+  );
+});
+
+test('view accepts only canonical shared plan URLs on the Agendex site', () => {
+  delete process.env.AGENDEX_SITE_URL;
+  const token = '3f1c2b9a-1111-4222-8333-944445555666-mabc123';
+
+  expect(resolveSharedPlanUrl(`https://app.agendex.dev/shared/${token}`)).toBe(
+    `https://app.agendex.dev/shared/${token}`,
+  );
+  // Query strings and fragments are dropped, not forwarded to the opener.
+  expect(resolveSharedPlanUrl(`https://app.agendex.dev/shared/${token}/?x=1#y`)).toBe(
+    `https://app.agendex.dev/shared/${token}`,
+  );
+
+  for (const bad of [
+    `https://evil.example/shared/${token}`,
+    `http://app.agendex.dev/shared/${token}`,
+    `https://app.agendex.dev.evil.example/shared/${token}`,
+    `https://user:pw@app.agendex.dev/shared/${token}`,
+    `https://app.agendex.dev/x/shared/${token}`,
+    `https://app.agendex.dev/shared/${token}&calc.exe`,
+    'https://app.agendex.dev/shared/a%26calc',
+    'https://app.agendex.dev/shared/',
+    `file:///C:/shared/${token}`,
+    `javascript:alert(1)//shared/${token}`,
+    'not a url',
+  ]) {
+    expect(resolveSharedPlanUrl(bad)).toBeNull();
+  }
+});
+
+test('view also accepts the self-hosted site from login config', () => {
+  saveConfig({
+    configVersion: 3,
+    enabledAdapters: [],
+    customPlanDirs: [],
+    cloudToken: 'tok',
+    convexUrl: 'https://example.convex.cloud',
+    siteUrl: 'https://self-hosted.example.com/',
+  });
+  delete process.env.AGENDEX_SITE_URL;
+
+  expect(resolveSharedPlanUrl('https://self-hosted.example.com/shared/abc-123')).toBe(
+    'https://self-hosted.example.com/shared/abc-123',
+  );
+});
+
+test('view rejects a URL with cmd metacharacters before launching anything', async () => {
+  delete process.env.AGENDEX_SITE_URL;
+  const errors: string[] = [];
+  const originalError = console.error;
+  console.error = (message?: unknown) => {
+    if (typeof message === 'string') errors.push(message);
+  };
+  try {
+    expect(await openSharedPlan('https://evil.example/shared/x" & calc & "')).toBe(false);
+  } finally {
+    console.error = originalError;
+  }
+  expect(errors[0]).toContain('not a shared plan URL');
+});
+
+test('the browser opener never goes through a shell and only takes http(s)', () => {
+  const url = parseBrowserUrl('https://app.agendex.dev/shared/a?b=1&c=%25PATH%25');
+  if (!url) throw new Error('expected a URL');
+
+  expect(browserLaunchCommand(url, 'win32')).toEqual({
+    command: 'rundll32.exe',
+    args: ['url.dll,FileProtocolHandler', 'https://app.agendex.dev/shared/a?b=1&c=%25PATH%25'],
+  });
+  expect(browserLaunchCommand(url, 'darwin').command).toBe('open');
+  expect(browserLaunchCommand(url, 'linux').command).toBe('xdg-open');
+  for (const platform of ['win32', 'darwin', 'linux'] as const) {
+    expect(browserLaunchCommand(url, platform).command).not.toMatch(/^(cmd|sh|bash)/);
+  }
+
+  expect(parseBrowserUrl('file:///etc/passwd')).toBeNull();
+  expect(parseBrowserUrl('ms-settings:')).toBeNull();
+  expect(parseBrowserUrl('http://127.0.0.1:4890/callback')?.href).toBe(
+    'http://127.0.0.1:4890/callback',
   );
 });
