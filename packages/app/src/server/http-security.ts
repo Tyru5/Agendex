@@ -103,8 +103,10 @@ export function buildContentSecurityPolicy(scriptHashes: string[], env: Env = pr
     "object-src 'none'",
     "frame-ancestors 'none'",
     `script-src 'self'${scriptHashes.map((hash) => ` ${hash}`).join('')}`,
-    "style-src 'self' https://fonts.googleapis.com",
-    "style-src-attr 'unsafe-inline'",
+    // Inline styles are allowed (scripts are not): Mermaid writes a <style>
+    // element with runtime-generated rules into every diagram, which no hash
+    // can cover. Keep in sync with vercel.json.
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
     // Plans are local markdown and may embed images from any https host.
     "img-src 'self' data: blob: https:",
