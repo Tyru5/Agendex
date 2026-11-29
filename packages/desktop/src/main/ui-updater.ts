@@ -70,6 +70,11 @@ export interface UiUpdater {
    * — the app was killed, or the bundle threw on load. Quarantine it.
    */
   reconcilePendingVerify: () => void;
+  /**
+   * Called at boot after `reconcilePendingVerify`, before the server starts
+   * serving: activates a bundle the user deferred with "Later".
+   */
+  activateDeferredAtBoot: () => void;
   /** The renderer mounted successfully on the active bundle. */
   notifyRendererReady: () => void;
   /** The window failed to load; treat the active bundle as broken. */
@@ -152,7 +157,7 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
       // known-good, so reloading onto it is a rescue, not an interruption.
       log('ui-update: feed is pinned to the shipped UI; reverting');
       const wasOverridden = store.readState().revision !== null;
-      store.revertToShipped();
+      store.revertToShipped({ discardDeferred: true });
       store.prune();
       staged = null;
       setState({ status: 'no-update' });
@@ -185,6 +190,17 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
 
     if (!shouldInstall(manifest)) {
       setState({ status: 'no-update' });
+      return;
+    }
+
+    // Already downloaded and the user picked "Later": it applies on the next
+    // launch (or from Settings). Do not download it again or re-prompt.
+    if (
+      store.readState().deferredRevision === manifest.revision &&
+      store.hasBundle(manifest.revision)
+    ) {
+      staged = manifest;
+      setState({ status: 'ready', revision: manifest.revision, label: manifest.label });
       return;
     }
 
@@ -222,24 +238,24 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
     try {
       const result = await promptToReload({ revision: manifest.revision, label: manifest.label });
       if (result.reloadNow) applyStaged();
-      else promptShown = false;
+      else {
+        // The prompt promises "applied the next time you open Agendex".
+        store.defer(manifest.revision);
+        promptShown = false;
+      }
     } catch (error) {
       promptShown = false;
       log('ui-update: reload prompt failed', error);
     }
   }
 
-  function applyStaged(): void {
-    if (!staged) return;
-    const { revision } = staged;
-    store.activate(revision);
-    staged = null;
-    promptShown = false;
+  /**
+   * If a freshly activated bundle never reports that it rendered, assume it is
+   * broken and fall back. Without this a bad publish would leave every user
+   * staring at a blank window with no way back.
+   */
+  function armBootSentinel(revision: number): void {
     awaitingBootConfirmation = true;
-
-    // If the new bundle never reports that it rendered, assume it is broken and
-    // fall back. Without this a bad publish would leave every user staring at a
-    // blank window with no way back.
     const sentinel = setTimeoutFn(() => {
       if (!awaitingBootConfirmation) return;
       awaitingBootConfirmation = false;
@@ -248,6 +264,15 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
       applyReload();
     }, bootSentinelMs);
     sentinel.unref?.();
+  }
+
+  function applyStaged(): void {
+    if (!staged) return;
+    const { revision } = staged;
+    store.activate(revision);
+    staged = null;
+    promptShown = false;
+    armBootSentinel(revision);
 
     setState({ status: 'idle' });
     applyReload();
@@ -293,6 +318,18 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
       if (!pendingVerify || revision === null) return;
       log(`ui-update: bundle ${revision} never confirmed a successful boot`);
       store.quarantine(revision);
+    },
+
+    activateDeferredAtBoot() {
+      if (!supported) return;
+      const revision = store.activateDeferred();
+      if (revision === null) return;
+      log(`ui-update: applying bundle ${revision} deferred from the previous session`);
+      // No sentinel timer here: boot still has to start the backend, and a slow
+      // cold start must not quarantine a good bundle. A load failure still
+      // rolls back now, and `pendingVerify` catches a bundle that never
+      // confirms at the next launch.
+      awaitingBootConfirmation = true;
     },
 
     notifyRendererReady() {

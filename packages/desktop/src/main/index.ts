@@ -632,6 +632,7 @@ if (!gotLock) {
     // Before anything is served: a bundle still marked pending from the last run
     // never reported a successful boot, so treat it as broken and fall back.
     uiUpdater.reconcilePendingVerify();
+    uiUpdater.activateDeferredAtBoot();
     uiUpdater.start();
 
     const bootstrapAuthGeneration = authSessionGeneration;
