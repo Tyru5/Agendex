@@ -84,10 +84,12 @@ test('tag filter resolves memberships for more plans than a plan-id query allows
 
   const expected = plans.filter((_, i) => i % 2 === 0 || i % 3 === 0);
   expect(Object.keys(result).sort()).toEqual([...expected].sort());
-  expect(result[plans[0]!]).toEqual(
+  const [plan0, , , plan3] = plans;
+  if (!plan0 || !plan3) throw new Error('expected plans');
+  expect(result[plan0]).toEqual(
     [{ _id: red }, { _id: blue }].sort((a, b) => (a._id < b._id ? -1 : 1)),
   );
-  expect(result[plans[3]!]).toEqual([{ _id: blue }]);
+  expect(result[plan3]).toEqual([{ _id: blue }]);
   expect(expected.length).toBeGreaterThan(100);
 });
 

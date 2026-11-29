@@ -28,26 +28,6 @@ const ALLOWED_COMMENT_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/w
 const MAX_TRACKED_UPLOAD_AGE_MS = 5 * 60 * 1000;
 export const COMMENT_UPLOAD_CLEANUP_BATCH_SIZE = 500;
 const STALE_COMMENT_UPLOAD_AGE_MS = 15 * 60 * 1000;
-const commentDtoValidator = v.object({
-  _id: v.id('comments'),
-  _creationTime: v.number(),
-  planId: v.id('plans'),
-  authorId: v.string(),
-  authorName: v.string(),
-  authorAvatar: v.optional(v.string()),
-  body: v.string(),
-  attachments: v.array(
-    v.object({
-      storageId: v.id('_storage'),
-      fileName: v.optional(v.string()),
-      contentType: v.string(),
-      size: v.number(),
-      url: v.string(),
-    }),
-  ),
-  createdAt: v.number(),
-  updatedAt: v.optional(v.number()),
-});
 
 const commentAttachmentWithUrlValidator = v.object({
   storageId: v.id('_storage'),

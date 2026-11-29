@@ -34,11 +34,12 @@ test('owner plan scans stop at the byte budget, newest first', async () => {
   const scanned = await t.run((ctx) => takeNewestOwnerPlansWithinBudget(ctx, 'owner'));
   const bytes = scanned.reduce((sum, plan) => sum + approximatePlanBytes(plan), 0);
 
+  const [newest] = scanned;
+  const oldest = scanned.at(-1);
+  if (!newest || !oldest) throw new Error('expected scanned plans');
   expect(scanned.length).toBeLessThan(40);
-  expect(scanned.length).toBe(
-    Math.ceil(OWNER_PLAN_SCAN_MAX_BYTES / approximatePlanBytes(scanned[0]!)),
-  );
-  expect(bytes - approximatePlanBytes(scanned.at(-1)!)).toBeLessThan(OWNER_PLAN_SCAN_MAX_BYTES);
+  expect(scanned.length).toBe(Math.ceil(OWNER_PLAN_SCAN_MAX_BYTES / approximatePlanBytes(newest)));
+  expect(bytes - approximatePlanBytes(oldest)).toBeLessThan(OWNER_PLAN_SCAN_MAX_BYTES);
   expect(scanned[0]?.title).toBe('Plan 39');
 });
 

@@ -153,7 +153,7 @@ export function resolveDefaultWslDistro(
     const line = raw.replace(/^\uFEFF/, '').trim();
     if (!line || /^Windows Subsystem for Linux/i.test(line)) continue;
 
-    const isDefault = /^\*/.test(line) || /\(Default\)\s*$/i.test(line);
+    const isDefault = line.startsWith('*') || /\(Default\)\s*$/i.test(line);
     if (!isDefault) continue;
 
     const haystack = line
@@ -182,7 +182,7 @@ export function parseWslDistroList(stdout: Buffer): string[] {
     if (/^Windows Subsystem for Linux/i.test(line)) continue;
     if (/^NAME\b/i.test(line)) continue;
 
-    const isDefault = /^\*/.test(line) || /\(Default\)\s*$/i.test(line);
+    const isDefault = line.startsWith('*') || /\(Default\)\s*$/i.test(line);
     const name = line
       .replace(/^\*\s*/, '')
       .replace(/\s*\(Default\)\s*$/i, '')

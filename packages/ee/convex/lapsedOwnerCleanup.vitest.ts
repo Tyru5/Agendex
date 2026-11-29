@@ -96,9 +96,10 @@ test('a lapsed owner can still list and revoke share links', async () => {
   const { owner, planId } = await setupLapsedOwner();
 
   const links = await owner.query(api.sharing.getShareLinks, { planId });
-  expect(links).toHaveLength(1);
+  const [link] = links;
+  if (!link) throw new Error('expected a share link');
 
-  await owner.mutation(api.sharing.revokeShareLink, { shareLinkId: links[0]!._id });
+  await owner.mutation(api.sharing.revokeShareLink, { shareLinkId: link._id });
   expect(await owner.query(api.sharing.getShareLinks, { planId })).toEqual([]);
 });
 
@@ -125,8 +126,9 @@ test('cleanup still enforces ownership', async () => {
     /Access denied/,
   );
   const [link] = await t.run((ctx) => ctx.db.query('shareLinks').collect());
+  if (!link) throw new Error('expected a share link');
   await expect(
-    stranger.mutation(api.sharing.revokeShareLink, { shareLinkId: link!._id }),
+    stranger.mutation(api.sharing.revokeShareLink, { shareLinkId: link._id }),
   ).rejects.toThrow(/Access denied/);
 });
 
@@ -170,7 +172,7 @@ test('deleteMyPlansBySource works without a subscription and resumes from its cu
     if (!result.done) {
       // Resumes strictly forward: the cursor never moves backwards.
       expect(result.cursor).toBeDefined();
-      if (cursor !== undefined) expect(result.cursor!).toBeGreaterThanOrEqual(cursor);
+      if (cursor !== undefined) expect(result.cursor ?? -1).toBeGreaterThanOrEqual(cursor);
     }
     deleted += result.deleted;
     done = result.done;
