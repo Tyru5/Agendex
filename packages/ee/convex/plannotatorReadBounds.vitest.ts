@@ -231,3 +231,177 @@ test('superseding a requested live row on write-back clears its live hint', asyn
   expect((await t.run((ctx) => ctx.db.get(older)))?.plannotatorLive).toBeUndefined();
   expect((await t.run((ctx) => ctx.db.get(newer)))?.plannotatorLive).toBe(true);
 });
+
+async function subscribedT(transactionLimits = false) {
+  const t = convexTest({ schema, modules, transactionLimits });
+  await t.run(async (ctx) => {
+    const now = Date.now();
+    await ctx.db.insert('subscriptions', {
+      userId: 'owner',
+      stripeCustomerId: 'cus_1',
+      stripeSubscriptionId: 'sub_1',
+      status: 'active',
+      plan: 'monthly',
+      currentPeriodEnd: now + 1_000_000,
+      cancelAtPeriodEnd: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+  return t;
+}
+
+type PlanFixture = {
+  localPlanId: string;
+  live: boolean;
+  content?: string;
+  filePath?: string;
+  storedKey: string;
+  plannotator: Record<string, unknown>;
+};
+
+async function insertChain(t: Awaited<ReturnType<typeof subscribedT>>, rows: PlanFixture[]) {
+  const ids: Array<Id<'plans'>> = [];
+  for (const [i, row] of rows.entries()) {
+    ids.push(
+      await t.run((ctx) =>
+        ctx.db.insert('plans', {
+          ownerId: 'owner',
+          localPlanId: row.localPlanId,
+          agent: 'plannotator',
+          title: 'Auth plan',
+          content: row.content ?? '# Auth',
+          format: 'markdown',
+          version: 1,
+          createdAt: i,
+          updatedAt: i,
+          ...(row.filePath ? { filePath: row.filePath } : {}),
+          plannotatorContinuityKey: row.storedKey,
+          ...(row.live ? { plannotatorLive: true } : {}),
+          metadata: {
+            plannotator: {
+              kind: 'live-session',
+              writebackCapable: row.live,
+              liveness: row.live ? 'live' : 'ended',
+              ...row.plannotator,
+            },
+          },
+        }),
+      ),
+    );
+  }
+  // Each row points at its successor.
+  for (let i = 0; i < ids.length - 1; i++) {
+    const [id, next] = [ids[i], ids[i + 1]];
+    if (!id || !next) throw new Error('expected chain ids');
+    await t.run(async (ctx) => {
+      const doc = await ctx.db.get(id);
+      const metadata = doc?.metadata as { plannotator: Record<string, unknown> };
+      await ctx.db.patch(id, {
+        metadata: { plannotator: { ...metadata.plannotator, supersededByPlanId: next } },
+      });
+    });
+  }
+  return ids;
+}
+
+test('a key introduced partway along the pointer chain is looked up before the budget runs out', async () => {
+  const t = await subscribedT(true);
+  // The first session predates `sourcePlanPath` (path-only key); its successor
+  // introduces the `source:` key the rest of the chain, and the live row, use.
+  const ids = await insertChain(t, [
+    {
+      localPlanId: 'session-0',
+      live: false,
+      content: 'x'.repeat(900_000),
+      storedKey: 'path:/tmp/session-0.json',
+      plannotator: { sessionPath: '/tmp/session-0.json' },
+    },
+    ...Array.from({ length: 6 }, (_, i) => ({
+      localPlanId: `session-${i + 1}`,
+      live: i === 5,
+      content: 'x'.repeat(900_000),
+      storedKey: SOURCE_KEY,
+      plannotator: { sourcePlanPath: '/repo/plans/auth.md', sessionPath: `/tmp/s${i + 1}.json` },
+    })),
+  ]);
+  const [first] = ids;
+  const live = ids.at(-1);
+  if (!first || !live) throw new Error('expected chain ids');
+  const owner = t.withIdentity({ subject: 'owner' });
+
+  await expect(
+    owner.query(api.plannotator.getCanonicalWritebackState, { planId: first }),
+  ).resolves.toMatchObject({ canonicalPlanId: live, isLive: true });
+  await owner.mutation(api.plannotator.enqueueWriteback, { planId: first, feedback: 'Revise' });
+  const rows = await t.run((ctx) => ctx.db.query('plannotatorWritebacks').collect());
+  expect(rows.map((row) => row.localPlanId)).toEqual(['session-6']);
+});
+
+test('a live pointer target with a stale stored key is still accepted', async () => {
+  const t = await subscribedT();
+  // R moved from /a to /b (e.g. a UI publish) but is still indexed under path:/a.
+  const ids = await insertChain(t, [
+    {
+      localPlanId: 'session-p',
+      live: false,
+      filePath: '/a',
+      storedKey: 'path:/a',
+      plannotator: {},
+    },
+    { localPlanId: 'session-r', live: true, filePath: '/b', storedKey: 'path:/a', plannotator: {} },
+  ]);
+  const [ended, live] = ids;
+  if (!ended || !live) throw new Error('expected chain ids');
+  const owner = t.withIdentity({ subject: 'owner' });
+
+  await expect(
+    owner.query(api.plannotator.getCanonicalWritebackState, { planId: ended }),
+  ).resolves.toMatchObject({ canonicalPlanId: live, isLive: true });
+});
+
+test('UI publish and version restore keep the live hint in step with metadata', async () => {
+  const t = await subscribedT();
+  const owner = t.withIdentity({ subject: 'owner' });
+  const content =
+    '# Implement authentication\n\n## Steps\n- Update `src/auth.ts` to reject invalid tokens.\n\n## Verification\n- Run bun test for authentication routes.\n';
+  const liveMetadata = session('local-1', 'live');
+  const endedMetadata = session('local-1', 'ended');
+  const publish = (metadata: Record<string, unknown>, body = content) =>
+    owner.mutation(api.plans.publishPlan, {
+      localPlanId: 'local-1',
+      agent: 'plannotator',
+      title: 'Auth plan',
+      content: body,
+      format: 'markdown',
+      metadata: metadata as never,
+    });
+  const hint = async (id: Id<'plans'>) => (await t.run((ctx) => ctx.db.get(id)))?.plannotatorLive;
+
+  const planId = await publish(liveMetadata);
+  expect(await hint(planId)).toBe(true);
+  // Identity-only republish (same content) with ended metadata clears it.
+  await publish(endedMetadata);
+  expect(await hint(planId)).toBeUndefined();
+  // A content change with live metadata sets it again, then ended clears it.
+  await publish(liveMetadata, `${content}\n- Add a regression test.\n`);
+  expect(await hint(planId)).toBe(true);
+  await publish(endedMetadata, `${content}\n- Add two regression tests.\n`);
+  expect(await hint(planId)).toBeUndefined();
+
+  // Restoring the version published live brings the hint back with its metadata.
+  const versions = await t.run((ctx) =>
+    ctx.db
+      .query('planVersions')
+      .withIndex('by_plan_version', (q) => q.eq('planId', planId))
+      .collect(),
+  );
+  const liveVersion = versions.find((version) => {
+    const plannotator = (version.metadata as { plannotator?: { liveness?: string } } | undefined)
+      ?.plannotator;
+    return plannotator?.liveness === 'live';
+  });
+  if (!liveVersion) throw new Error('expected a live version');
+  await owner.mutation(api.planVersions.restore, { planId, version: liveVersion.version });
+  expect(await hint(planId)).toBe(true);
+});

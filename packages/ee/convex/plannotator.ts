@@ -151,16 +151,27 @@ async function findCurrentLivePlannotatorPlan(
   // bridge. We never short-circuit on a pointer target: it is just another
   // candidate, so a stale-but-live pointer row cannot beat a newer replacement.
   const keySet = new Set<string>(plannotatorContinuityKeys(plan));
+  // Live rows whose keys do not (yet) match: not marked seen, so a pointer hop
+  // can still accept them and the key set grown by later hops can re-check them.
+  const keyMismatched = new Map<string, Doc<'plans'>>();
   const consider = (candidate: Doc<'plans'>): void => {
     if (seen.has(candidate._id)) return;
     seen.add(candidate._id);
+    keyMismatched.delete(candidate._id);
     if (planHasLivePlannotatorMetadata(candidate)) liveCandidates.push(candidate);
   };
   const considerKeyed = (row: Doc<'plans'>): void => {
     if (seen.has(row._id)) return;
+    if (!planHasLivePlannotatorMetadata(row)) {
+      seen.add(row._id);
+      return;
+    }
+    if (!plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey))) {
+      keyMismatched.set(row._id, row);
+      return;
+    }
     seen.add(row._id);
-    if (!planHasLivePlannotatorMetadata(row)) return;
-    if (!plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey))) return;
+    keyMismatched.delete(row._id);
     liveCandidates.push(row);
   };
   // Rows flagged live (indexed) are looked up before anything else can spend
@@ -174,17 +185,19 @@ async function findCurrentLivePlannotatorPlan(
     }
   };
 
-  // 0) Live rows under the requested plan's own keys, first: pointer hops over
-  //    large superseded rows must not use up the budget before this lookup.
-  await lookUpLive();
-
   // 1) Follow explicit supersession pointers, collecting each hop as a candidate
-  //    and folding its continuity keys into the search set.
+  //    and folding its continuity keys into the search set. Each key's live
+  //    rows are looked up as soon as the key is known (the requested plan's
+  //    own keys before any hop), so large superseded rows on the chain cannot
+  //    spend the budget first.
   let current: Doc<'plans'> | undefined = plan;
   const visited = new Set<string>([plan._id]);
   for (let hops = 0; hops < 16 && current; hops++) {
     consider(current);
     for (const key of plannotatorContinuityKeys(current)) keySet.add(key);
+    // A hop can introduce a key (e.g. `source:` after a `path:`-only row): look
+    // its live rows up now, before further hops spend the budget.
+    await lookUpLive();
     const nextId = getSupersededByPlanId(current);
     if (!nextId || visited.has(nextId) || budget.remainingBytes <= 0) break;
     const next = await ctx.db.get(nextId as Id<'plans'>);
@@ -207,6 +220,8 @@ async function findCurrentLivePlannotatorPlan(
   for (const row of await takeNewestByContinuityKeys(ctx, ownerId, keySet, budget)) {
     considerKeyed(row);
   }
+  // Re-check live rows rejected earlier against the final key set.
+  for (const row of [...keyMismatched.values()]) considerKeyed(row);
 
   // Last resort: when nothing was found via pointers or the continuity-key index,
   // scan the owner's recent plans for a live row that shares any candidate key.
