@@ -221,7 +221,7 @@ async function findCurrentLivePlannotatorPlan(
     considerKeyed(row);
   }
   // Re-check live rows rejected earlier against the final key set.
-  for (const row of [...keyMismatched.values()]) considerKeyed(row);
+  for (const row of Array.from(keyMismatched.values())) considerKeyed(row);
 
   // Last resort: when nothing was found via pointers or the continuity-key index,
   // scan the owner's recent plans for a live row that shares any candidate key.
