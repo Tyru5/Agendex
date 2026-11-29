@@ -75,7 +75,16 @@ export interface DiscoveredPlanDir {
   agent: string;
 }
 
-let discoveredPlanDirsCache: { key: string; dirs: DiscoveredPlanDir[] } | undefined;
+let discoveredPlanDirsCache:
+  | { key: string; dirs: DiscoveredPlanDir[]; walkedAt: number }
+  | undefined;
+
+/**
+ * How long periodic polling may reuse the last `$HOME` discovery walk. The walk
+ * is synchronous and slow on WSL/UNC homes; matches the watcher refresh that
+ * re-walks on its own schedule, so new project dirs still appear within it.
+ */
+export const PROJECT_DISCOVERY_MAX_AGE_MS = 5 * 60_000;
 
 export interface DiscoverProjectPlanDirsOptions {
   /**
@@ -84,17 +93,24 @@ export interface DiscoverProjectPlanDirsOptions {
    * walk; per-file rescans and watch-path diffing reuse their result.
    */
   useCache?: boolean;
+  /** Reuse the last walk only if it is younger than this. */
+  maxAgeMs?: number;
 }
 
 export function discoverProjectPlanDirs(
   options: DiscoverProjectPlanDirsOptions = {},
 ): DiscoveredPlanDir[] {
   const cacheKey = `${getHomeDir()}\0${process.cwd()}`;
-  if (options.useCache && discoveredPlanDirsCache?.key === cacheKey) {
-    return [...discoveredPlanDirsCache.dirs];
+  const cached = discoveredPlanDirsCache?.key === cacheKey ? discoveredPlanDirsCache : undefined;
+  if (
+    cached &&
+    (options.useCache ||
+      (options.maxAgeMs !== undefined && Date.now() - cached.walkedAt < options.maxAgeMs))
+  ) {
+    return [...cached.dirs];
   }
   const dirs = walkForProjectPlanDirs();
-  discoveredPlanDirsCache = { key: cacheKey, dirs };
+  discoveredPlanDirsCache = { key: cacheKey, dirs, walkedAt: Date.now() };
   return [...dirs];
 }
 
@@ -556,10 +572,18 @@ async function scanCustomPlanDirs(coveredPaths: Set<string>, context: ScanContex
 
 let activeScan: Promise<void> | null = null;
 let followUpScanRequested = false;
+/** A queued follow-up pass must re-walk if any caller that queued it needs that. */
+let followUpRefreshesDiscovery = false;
 
 export interface ScanOptions {
   /** Passive polling can share an active traversal without extending the queue. */
   queueIfBusy?: boolean;
+  /**
+   * Periodic polling: reuse a `$HOME` project discovery walk younger than
+   * PROJECT_DISCOVERY_MAX_AGE_MS instead of re-walking on every pass. Explicit
+   * scans (startup, API, CLI) always re-walk.
+   */
+  reuseDiscoveredDirs?: boolean;
 }
 
 /**
@@ -587,7 +611,7 @@ async function scanAdapterSource(
   indexSourcePlans(context, sourcePath, plans, (plan) => planBelongsToAdapter(plan, adapter));
 }
 
-async function scanOnce(): Promise<void> {
+async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
   scanInFlight = true;
   rescannedDuringScan.clear();
   let replay: string[];
@@ -626,7 +650,9 @@ async function scanOnce(): Promise<void> {
       }
     }
 
-    const discovered = discoverProjectPlanDirs();
+    const discovered = discoverProjectPlanDirs(
+      reuseDiscoveredDirs ? { maxAgeMs: PROJECT_DISCOVERY_MAX_AGE_MS } : {},
+    );
     for (const { dir, agent } of discovered) {
       const resolvedDir = canonicalPath(dir);
       if (coveredPaths.has(resolvedDir)) continue;
@@ -675,20 +701,27 @@ async function scanOnce(): Promise<void> {
  */
 export function scan(options: ScanOptions = {}): Promise<void> {
   if (activeScan) {
-    if (options.queueIfBusy !== false) followUpScanRequested = true;
+    if (options.queueIfBusy !== false) {
+      followUpScanRequested = true;
+      if (!options.reuseDiscoveredDirs) followUpRefreshesDiscovery = true;
+    }
     return activeScan;
   }
 
   const drainScans = async (): Promise<void> => {
+    let reuseDiscoveredDirs = options.reuseDiscoveredDirs === true;
     do {
       followUpScanRequested = false;
-      await scanOnce();
+      await scanOnce(reuseDiscoveredDirs);
+      reuseDiscoveredDirs = !followUpRefreshesDiscovery;
+      followUpRefreshesDiscovery = false;
     } while (followUpScanRequested);
   };
   const pending = drainScans().finally(() => {
     if (activeScan === pending) {
       activeScan = null;
       followUpScanRequested = false;
+      followUpRefreshesDiscovery = false;
     }
   });
   activeScan = pending;

@@ -32,8 +32,19 @@ env:
   UI_CHANNEL_TAG: desktop-ui-channel
 
 jobs:
+  # The kill switch (pin_to_shipped) skips CI: it must work during the
+  # incident it exists for, even when main is red.
+  ci:
+    name: CI
+    if: ${{ inputs.pin_to_shipped != true }}
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   publish:
     name: Publish UI bundle
+    needs: ci
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || (inputs.pin_to_shipped == true && needs.ci.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -46,15 +57,13 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Check formatting and lint
-        run: bun run check
-
-      - name: Run UI bundle tests
-        run: bun test packages/desktop/src/main/ui-bundle packages/desktop/src/main/ui-updater.test.ts
+      # Format, lint, typecheck and the full test suite run in the `ci` job.
 
       - name: Verify signing key is present
         env:
@@ -87,11 +96,17 @@ jobs:
       # The kill switch publishes a manifest with no bundle attached. Shells
       # honour it on their next check by discarding any downloaded bundle and
       # reloading onto the UI they shipped with.
-      - name: Build and package the UI bundle
+      # The build runs Vite and every plugin/dependency it loads, so it gets no
+      # signing key; only the packaging step that signs the manifest sees it.
+      - name: Build the UI
+        if: ${{ inputs.pin_to_shipped != true }}
+        run: bun run --cwd ./packages/ee build
+
+      - name: Package and sign the UI bundle
         if: ${{ inputs.pin_to_shipped != true }}
         env:
           UI_BUNDLE_SIGNING_KEY: ${{ secrets.UI_BUNDLE_SIGNING_KEY }}
-        run: bun run release:ui:bundle
+        run: node ./scripts/build-ui-bundle.mjs
 
       - name: Compose the pin-to-shipped manifest
         if: ${{ inputs.pin_to_shipped == true }}

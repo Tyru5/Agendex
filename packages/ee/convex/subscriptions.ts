@@ -155,7 +155,10 @@ export const getMySubscriptionQuery = query({
 /** Shared DB read access for queries and mutations. */
 export type DbCtx = QueryCtx | MutationCtx;
 
-export async function hasActiveSubscriptionForUserId(ctx: DbCtx, userId: string): Promise<boolean> {
+export async function hasActiveSubscriptionForUserId(
+  ctx: Pick<DbCtx, 'db'>,
+  userId: string,
+): Promise<boolean> {
   if (isProBypassUserId(userId)) return true;
 
   const sub = await ctx.db

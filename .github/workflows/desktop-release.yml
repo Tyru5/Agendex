@@ -28,8 +28,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
   preflight:
     name: Preflight
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -50,6 +55,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -112,11 +119,9 @@ jobs:
             exit 1
           fi
 
-      - name: Check formatting and lint
-        run: bun run check
-
-      - name: Run desktop-related tests
-        run: bun test packages/desktop packages/app/src/server packages/shared/src/convex-url.test.ts packages/shared/src/desktop-auth-callback.test.ts packages/ee/src/lib/desktop.test.ts packages/ee/src/lib/desktop-auth-flow.test.ts packages/ee/src/lib/cli-auth-callback.test.ts packages/ee/src/lib/cloud-query-mode.test.ts scripts/prepare-desktop-release.test.mjs
+      # Format, lint, typecheck and the full test suite run in the `ci` job.
+      - name: Run release script tests
+        run: bun test scripts/prepare-desktop-release.test.mjs
 
   build-macos:
     name: Build macOS (signed)
@@ -133,6 +138,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -280,6 +287,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

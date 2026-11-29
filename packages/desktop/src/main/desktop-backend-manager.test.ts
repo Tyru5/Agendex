@@ -157,7 +157,8 @@ test('desktop backend recovers when a client directory update cannot be delivere
   expect(children[0]?.killed).toBe(true);
   expect(children[1]?.messages).toContainEqual({
     type: 'start',
-    port: 0,
+    // Restarts reuse the port the first worker bound, keeping the origin stable.
+    port: 49_001,
     hostname: 'localhost',
     clientDistDir: 'C:\\Agendex\\safe-client',
     parentPid: process.pid,
@@ -299,7 +300,8 @@ test('desktop backend restores its connection and latest client directory after 
   expect(errors).toEqual(['Initial plan scan failed']);
   expect(children[1]?.messages).toContainEqual({
     type: 'start',
-    port: 0,
+    // Restarts reuse the port the first worker bound, keeping the origin stable.
+    port: 49_001,
     hostname: 'localhost',
     clientDistDir: 'C:\\Agendex\\safe-client',
     parentPid: process.pid,
@@ -367,4 +369,41 @@ test('desktop backend stop cancels a pending automatic restart', async () => {
 
   expect(forks).toBe(1);
   expect(manager.getState()).toEqual({ status: 'idle' });
+});
+
+// A stable port keeps the renderer origin, and with it localStorage, across launches and restarts.
+test('desktop backend binds the picked port and restarts prefer the port already bound', async () => {
+  const children = [new FakeBackendProcess(), new FakeBackendProcess()];
+  let forks = 0;
+  const picked: number[] = [];
+  let restored = false;
+  const manager = new DesktopBackendManager({
+    workerEntry: 'backend-worker.js',
+    forkWorker: (() => {
+      const child = children[forks++];
+      if (!child) throw new Error('Unexpected backend fork');
+      queueMicrotask(() => child.emit('spawn'));
+      return child;
+    }) as never,
+    getWorkerEnv: () => ({}),
+    restartDelayMs: 1,
+    // First launch: preferred port is busy, fall back to ephemeral.
+    pickPort: async (port) => {
+      picked.push(port);
+      return port === 31_890 ? 0 : port;
+    },
+    onConnectionRestored: () => {
+      restored = true;
+    },
+    log: () => undefined,
+  });
+
+  await manager.start({ ...startOptions(), port: 31_890 });
+  expect(children[0]?.messages[0]).toMatchObject({ type: 'start', port: 0 });
+
+  children[0]?.exit(1);
+  await waitFor(() => restored);
+  expect(picked).toEqual([31_890, 49_001]);
+  expect(children[1]?.messages[0]).toMatchObject({ type: 'start', port: 49_001 });
+  await manager.stop();
 });

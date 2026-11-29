@@ -62,6 +62,8 @@ let reloads: number;
 let promptAnswer: boolean;
 let prompts: number;
 let sentinels: (() => void)[];
+let bundleDownloads: number;
+let feedOffline: boolean;
 
 function publish(revision: number, minShellVersion = '1.0.0') {
   const bundle = makeBundle(revision, minShellVersion);
@@ -79,7 +81,9 @@ function publish(revision: number, minShellVersion = '1.0.0') {
 }
 
 const fakeFetch: FetchLike = async (url) => {
+  if (feedOffline) throw new Error('network down');
   if (url.startsWith(BUNDLE_URL)) {
+    bundleDownloads += 1;
     return feed.bundle
       ? new Response(new Uint8Array(feed.bundle), { status: 200 })
       : new Response('missing', { status: 404 });
@@ -143,6 +147,8 @@ beforeEach(() => {
   prompts = 0;
   promptAnswer = false;
   sentinels = [];
+  bundleDownloads = 0;
+  feedOffline = false;
   publish(SHIPPED_REVISION + 100);
 });
 
@@ -420,4 +426,147 @@ test('reconcile quarantines a bundle that never confirmed in a previous run', ()
 
   expect(store.readState().quarantined).toContain(SHIPPED_REVISION + 100);
   expect(store.resolveActiveDir()).toBe(shippedDir);
+});
+
+test('"Later" neither re-downloads nor re-prompts on the next hourly check', async () => {
+  const updater = makeUpdater();
+  await updater.checkForUpdates();
+  expect(prompts).toBe(1);
+  expect(bundleDownloads).toBe(1);
+  expect(store.readState().deferredRevision).toBe(SHIPPED_REVISION + 100);
+
+  await updater.checkForUpdates();
+  await updater.checkForUpdates();
+
+  expect(prompts).toBe(1);
+  expect(bundleDownloads).toBe(1);
+  expect(updater.getState()).toMatchObject({ status: 'ready', revision: SHIPPED_REVISION + 100 });
+  expect(store.resolveActiveDir()).toBe(shippedDir);
+});
+
+test('a bundle deferred with "Later" is applied at the next launch, as the prompt says', async () => {
+  await makeUpdater().checkForUpdates();
+  expect(store.resolveActiveDir()).toBe(shippedDir);
+
+  // Next launch: a fresh updater over the same userData.
+  const relaunched = makeUpdater();
+  relaunched.reconcilePendingVerify();
+  await relaunched.activateDeferredAtBoot();
+
+  expect(store.resolveActiveDir()).toBe(store.bundleDir(SHIPPED_REVISION + 100));
+  expect(store.readState()).toMatchObject({ pendingVerify: true, deferredRevision: null });
+  await relaunched.checkForUpdates();
+  expect(prompts).toBe(1);
+  expect(bundleDownloads).toBe(1);
+
+  // A load failure of the deferred bundle still rolls back right away.
+  relaunched.notifyLoadFailure();
+  expect(store.readState().quarantined).toContain(SHIPPED_REVISION + 100);
+  expect(store.resolveActiveDir()).toBe(shippedDir);
+});
+
+test('a deferred bundle that is gone or quarantined is discarded at launch', async () => {
+  await makeUpdater().checkForUpdates();
+  rmSync(store.bundleDir(SHIPPED_REVISION + 100), { recursive: true, force: true });
+
+  await makeUpdater().activateDeferredAtBoot();
+
+  expect(store.resolveActiveDir()).toBe(shippedDir);
+  expect(store.readState().deferredRevision).toBeNull();
+});
+
+test('the kill switch also drops a bundle deferred with "Later"', async () => {
+  const updater = makeUpdater();
+  await updater.checkForUpdates();
+  feed = {
+    bundle: null,
+    manifest: {
+      revision: SHIPPED_REVISION + 200,
+      label: 'pinned',
+      minShellVersion: '1.0.0',
+      pinToShipped: true,
+    },
+  };
+  await updater.checkForUpdates();
+  expect(store.readState().deferredRevision).toBeNull();
+
+  await makeUpdater().activateDeferredAtBoot();
+  expect(store.resolveActiveDir()).toBe(shippedDir);
+});
+
+test('a newer publish after "Later" is downloaded and offered again', async () => {
+  const updater = makeUpdater();
+  await updater.checkForUpdates();
+  publish(SHIPPED_REVISION + 300);
+  await updater.checkForUpdates();
+
+  expect(prompts).toBe(2);
+  expect(bundleDownloads).toBe(2);
+  expect(store.readState().deferredRevision).toBe(SHIPPED_REVISION + 300);
+});
+
+test('a deferred bundle the feed later withdraws is not activated at the next launch', async () => {
+  // Serving 100, user defers 200, then the signed feed rolls back to 100.
+  promptAnswer = true;
+  const updater = makeUpdater();
+  await updater.checkForUpdates();
+  updater.notifyRendererReady();
+  promptAnswer = false;
+  publish(SHIPPED_REVISION + 200);
+  await updater.checkForUpdates();
+  expect(store.readState().deferredRevision).toBe(SHIPPED_REVISION + 200);
+
+  publish(SHIPPED_REVISION + 100);
+  await updater.checkForUpdates();
+  expect(store.readState().deferredRevision).toBeNull();
+
+  await makeUpdater().activateDeferredAtBoot();
+  expect(store.resolveActiveDir()).toBe(store.bundleDir(SHIPPED_REVISION + 100));
+});
+
+test('a deferred bundle withdrawn while the app was closed is discarded at launch', async () => {
+  promptAnswer = true;
+  const updater = makeUpdater();
+  await updater.checkForUpdates();
+  updater.notifyRendererReady();
+  promptAnswer = false;
+  publish(SHIPPED_REVISION + 200);
+  await updater.checkForUpdates();
+  expect(store.readState().deferredRevision).toBe(SHIPPED_REVISION + 200);
+
+  // App quits; the signed feed rolls back before the next launch.
+  publish(SHIPPED_REVISION + 100);
+  await makeUpdater().activateDeferredAtBoot();
+
+  expect(store.readState().deferredRevision).toBeNull();
+  expect(store.resolveActiveDir()).toBe(store.bundleDir(SHIPPED_REVISION + 100));
+});
+
+test('an unreachable feed at launch keeps the bundle deferred instead of activating it', async () => {
+  await makeUpdater().checkForUpdates();
+  feedOffline = true;
+
+  await makeUpdater().activateDeferredAtBoot();
+
+  expect(store.resolveActiveDir()).toBe(shippedDir);
+  expect(store.readState().deferredRevision).toBe(SHIPPED_REVISION + 100);
+  feedOffline = false;
+  await makeUpdater().activateDeferredAtBoot();
+  expect(store.resolveActiveDir()).toBe(store.bundleDir(SHIPPED_REVISION + 100));
+});
+
+test('a window that loads during the launch feed check keeps the bundle deferred', async () => {
+  await makeUpdater().checkForUpdates();
+
+  const relaunched = makeUpdater();
+  const settling = relaunched.activateDeferredAtBoot();
+  // E.g. a second-instance launch rendered the current UI before the check finished.
+  relaunched.notifyRendererReady();
+  await settling;
+
+  expect(store.resolveActiveDir()).toBe(shippedDir);
+  expect(store.readState()).toMatchObject({
+    pendingVerify: false,
+    deferredRevision: SHIPPED_REVISION + 100,
+  });
 });

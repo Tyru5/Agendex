@@ -8,7 +8,9 @@ import { authComponent } from './auth';
 import { requireFeature } from './entitlements';
 import { deletePlanRelatedData } from './planDeletion';
 import { refreshFilePlanMentions } from './filePlanMentionIndex';
+import { approximatePlanBytes } from './ownerPlanScan';
 import { normalizePlanSourcePath, planMatchesSource } from './planSourcePath';
+import { plannotatorIndexFields } from './plannotatorLive';
 import { findSharedPlanAccess, shareAccessProofValidator } from './shareAccess';
 import {
   dedupeVisiblePlans,
@@ -76,7 +78,10 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
     await ctx.db.patch(existing._id, {
       ...(args.workspace !== undefined && { workspace: args.workspace }),
       ...(args.filePath !== undefined && { filePath: args.filePath }),
-      ...(args.metadata !== undefined && { metadata }),
+      ...(args.metadata !== undefined && {
+        metadata,
+        ...plannotatorIndexFields(metadata, args.filePath ?? existing.filePath),
+      }),
     });
     planId = existing._id;
   } else if (existing) {
@@ -109,6 +114,7 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
       titleNormalized: normalizePlanLookupText(args.title),
       agentNormalized: canonicalPlanAgent(args.agent),
       ...snapshot,
+      ...plannotatorIndexFields(metadata, args.filePath),
       version: newVersion,
       updatedAt: now,
     });
@@ -134,6 +140,7 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
       filePath: args.filePath,
       workspace: args.workspace,
       metadata,
+      ...plannotatorIndexFields(metadata, args.filePath, { insert: true }),
       version: 1,
       createdAt: now,
       updatedAt: now,
@@ -528,8 +535,7 @@ export const deletePlan = mutation({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireFeature(ctx, ProFeature.CLOUD_SYNC);
-
+    // Deleting is cleanup: owners can do it without an active subscription.
     const plan = await ctx.db.get(args.planId);
     if (!plan) {
       throw new ConvexError('Plan not found');
@@ -554,35 +560,74 @@ export const deletePlan = mutation({
 const DELETE_SOURCE_BATCH_SIZE = 3;
 
 /**
+ * Plans read per call. Each plan doc carries its full content (up to ~1MB),
+ * so this matches the dashboard's list page size to stay inside the
+ * per-transaction read budget even when few rows match the source.
+ */
+const DELETE_SOURCE_SCAN_LIMIT = 25;
+/** Approximate plan bytes read per call (see OWNER_PLAN_SCAN_MAX_BYTES). */
+const DELETE_SOURCE_SCAN_MAX_BYTES = 4 * 1024 * 1024;
+
+/**
  * Deletes a bounded batch of the caller's plans synced from one custom source
  * dir. Callers repeat until `done` is true: matching server-side covers rows
  * beyond whatever page of plans the client has loaded, and the batch bound
- * keeps each call inside transaction limits for large sources.
+ * keeps each call's deletes inside transaction limits for large sources.
+ *
+ * Callers start with `cursor: 0` and pass back the returned `cursor`. Each call
+ * then resumes where the last stopped (an `_creationTime` lower bound on the
+ * owner index) and reads at most DELETE_SOURCE_SCAN_LIMIT plans or
+ * DELETE_SOURCE_SCAN_MAX_BYTES, whichever comes first. Calls without a cursor
+ * (dashboards built before it existed) keep the old rescan-from-the-start
+ * behaviour, which their loop relies on to finish.
+ *
+ * Owners can run this without an active subscription: removing data is cleanup.
  */
 export const deleteMyPlansBySource = mutation({
-  args: { customDir: v.string() },
-  returns: v.object({ deleted: v.number(), done: v.boolean() }),
+  args: { customDir: v.string(), cursor: v.optional(v.number()) },
+  returns: v.object({ deleted: v.number(), done: v.boolean(), cursor: v.optional(v.number()) }),
   handler: async (ctx, args) => {
     const user = await authComponent.getAuthUser(ctx);
     if (!user) {
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireFeature(ctx, ProFeature.CLOUD_SYNC);
-
     const target = normalizePlanSourcePath(args.customDir);
     if (!target) {
       throw new ConvexError('customDir is required');
     }
 
+    const cursor = args.cursor;
+    const bounded = cursor !== undefined;
     const matches: Array<Id<'plans'>> = [];
+    let scanned = 0;
+    let bytes = 0;
+    let lastScannedCreationTime: number | undefined;
     let scanComplete = true;
+    // `gte` (not `gt`): a non-matching row at the cursor is re-read once, but a
+    // row sharing that `_creationTime` can never be skipped.
     for await (const plan of ctx.db
       .query('plans')
-      .withIndex('by_owner', (q) => q.eq('ownerId', user._id))) {
-      if (!planMatchesSource(plan.metadata, target)) continue;
-      matches.push(plan._id);
+      .withIndex('by_owner', (q) =>
+        bounded
+          ? q.eq('ownerId', user._id).gte('_creationTime', cursor)
+          : q.eq('ownerId', user._id),
+      )) {
+      scanned++;
+      bytes += approximatePlanBytes(plan);
+      lastScannedCreationTime = plan._creationTime;
+      if (planMatchesSource(plan.metadata, target)) {
+        matches.push(plan._id);
+      }
       if (matches.length >= DELETE_SOURCE_BATCH_SIZE) {
+        scanComplete = false;
+        break;
+      }
+      const overBudget =
+        scanned >= DELETE_SOURCE_SCAN_LIMIT || bytes >= DELETE_SOURCE_SCAN_MAX_BYTES;
+      // Only stop where the next call's cursor moves forward; otherwise rows
+      // sharing one `_creationTime` could make every call re-read the same set.
+      if (bounded && overBudget && plan._creationTime > cursor) {
         scanComplete = false;
         break;
       }
@@ -593,6 +638,12 @@ export const deleteMyPlansBySource = mutation({
       await ctx.db.delete(planId);
     }
 
-    return { deleted: matches.length, done: scanComplete };
+    return {
+      deleted: matches.length,
+      done: scanComplete,
+      ...(bounded && !scanComplete && lastScannedCreationTime !== undefined
+        ? { cursor: lastScannedCreationTime }
+        : {}),
+    };
   },
 });

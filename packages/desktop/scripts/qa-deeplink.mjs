@@ -10,7 +10,6 @@ import {
   FIXTURE_ROTATED_TOKEN,
   FIXTURE_TOKEN,
   portReport,
-  REDACTED,
   redactText,
   REFRESH_ORIGIN,
   runCommand,

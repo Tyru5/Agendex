@@ -38,3 +38,24 @@ export function canUsePersonalCloudMetadata(
 ): boolean {
   return canUseCloudPlanMetadata(mode, isPro) && role === 'owner';
 }
+
+/**
+ * Whether the cloud plan list shows the caller's own plans, so cleanup (delete,
+ * revoke share links, delete comments) applies even after Pro lapses. Mirrors
+ * `resolvePublishedPlansOwnerId`: only a member of a workspace whose owner is
+ * active sees someone else's plans; a member of a lapsed workspace, like
+ * everyone else, sees their own.
+ */
+export function listsOwnCloudPlans({
+  mode,
+  isLoading,
+  role,
+  canAccessCloud,
+}: {
+  readonly mode: CloudQueryMode;
+  readonly isLoading: boolean;
+  readonly role: 'owner' | 'member' | 'none';
+  readonly canAccessCloud: boolean;
+}): boolean {
+  return mode === 'cloud' && !isLoading && !(role === 'member' && canAccessCloud);
+}

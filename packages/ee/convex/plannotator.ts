@@ -11,6 +11,14 @@ import {
 } from './_generated/server';
 import { authComponent } from './auth';
 import { refreshFilePlanMentionDuplicates } from './filePlanMentionIndex';
+import { plannotatorContinuityKeys as continuityKeysFor } from './plannotatorLive';
+import {
+  chargePlanRead,
+  createPlanReadBudget,
+  takeLiveByContinuityKeys,
+  takeNewestByContinuityKeys,
+  takeNewestOwnerPlansFromBudget,
+} from './ownerPlanScan';
 import { requireFeature } from './entitlements';
 import { plannotatorWritebackValidator } from './validators';
 
@@ -18,7 +26,6 @@ const WRITEBACK_TTL_MS = 24 * 60 * 60 * 1000;
 const WRITEBACK_EXPIRED_ERROR = 'Write-back expired before a daemon could send it.';
 const MAX_POLL_LIMIT = 25;
 const MAX_EXPIRED_WRITEBACK_SWEEP = 200;
-const MAX_LIVE_RESOLVE_SCAN = 2_000;
 
 const planAnnotation = v.object({
   id: v.optional(v.string()),
@@ -85,35 +92,10 @@ function planHasLivePlannotatorMetadata(plan: { metadata?: unknown }): boolean {
   );
 }
 
-// All continuity keys a session could be indexed under, in descending
-// specificity. Must mirror `plannotatorContinuityKeys` in cli.ts so resolution
-// and superseding agree. The first entry is the canonical key.
+// All continuity keys a session could be indexed under (shared with sync, so
+// resolution and superseding agree). The first entry is the canonical key.
 function plannotatorContinuityKeys(plan: { metadata?: unknown; filePath?: string }): string[] {
-  const plannotator = getPlannotatorMetadata(plan);
-  if (plannotator?.kind !== 'live-session') return [];
-
-  const keys: string[] = [];
-
-  const sourcePlanPath =
-    typeof plannotator.sourcePlanPath === 'string' ? plannotator.sourcePlanPath.trim() : '';
-  if (sourcePlanPath) keys.push(`source:${sourcePlanPath}`);
-
-  const reviewId = typeof plannotator.reviewId === 'string' ? plannotator.reviewId.trim() : '';
-  if (reviewId) keys.push(`review:${reviewId}`);
-
-  const project = typeof plannotator.project === 'string' ? plannotator.project.trim() : '';
-  const label = typeof plannotator.label === 'string' ? plannotator.label.trim() : '';
-  const mode = typeof plannotator.mode === 'string' ? plannotator.mode.trim() : '';
-  if (project && label) keys.push(`project:${project}:label:${label}:mode:${mode}`);
-
-  const path = plan.filePath?.trim();
-  if (path) keys.push(`path:${path}`);
-
-  const sessionPath =
-    typeof plannotator.sessionPath === 'string' ? plannotator.sessionPath.trim() : '';
-  if (sessionPath) keys.push(`path:${sessionPath}`);
-
-  return keys;
+  return continuityKeysFor(plan.metadata, plan.filePath);
 }
 
 function getSupersededByPlanId(plan: { metadata?: unknown }): string | undefined {
@@ -135,28 +117,67 @@ async function findCurrentLivePlannotatorPlan(
 ): Promise<Doc<'plans'>> {
   const liveCandidates: Doc<'plans'>[] = [];
   const seen = new Set<string>();
+  // Every plan doc carries its full content, so all three steps share one read
+  // budget to stay inside the per-transaction read limit.
+  const budget = createPlanReadBudget();
+  chargePlanRead(budget, plan);
   // Candidate keys span the requested plan AND every row reached via supersession
   // pointers, so resolution covers continuity-key scheme changes (e.g. legacy
   // `path:` rows superseded by `source:` rows) that key lookups alone cannot
   // bridge. We never short-circuit on a pointer target: it is just another
   // candidate, so a stale-but-live pointer row cannot beat a newer replacement.
   const keySet = new Set<string>(plannotatorContinuityKeys(plan));
+  // Live rows whose keys do not (yet) match: not marked seen, so a pointer hop
+  // can still accept them and the key set grown by later hops can re-check them.
+  const keyMismatched = new Map<string, Doc<'plans'>>();
   const consider = (candidate: Doc<'plans'>): void => {
     if (seen.has(candidate._id)) return;
     seen.add(candidate._id);
+    keyMismatched.delete(candidate._id);
     if (planHasLivePlannotatorMetadata(candidate)) liveCandidates.push(candidate);
+  };
+  const considerKeyed = (row: Doc<'plans'>): void => {
+    if (seen.has(row._id)) return;
+    if (!planHasLivePlannotatorMetadata(row)) {
+      seen.add(row._id);
+      return;
+    }
+    if (!plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey))) {
+      keyMismatched.set(row._id, row);
+      return;
+    }
+    seen.add(row._id);
+    keyMismatched.delete(row._id);
+    liveCandidates.push(row);
+  };
+  // Rows flagged live (indexed) are looked up before anything else can spend
+  // the budget, for each key once.
+  const liveKeysQueried = new Set<string>();
+  const lookUpLive = async (): Promise<void> => {
+    const fresh = [...keySet].filter((key) => !liveKeysQueried.has(key));
+    for (const key of fresh) liveKeysQueried.add(key);
+    for (const row of await takeLiveByContinuityKeys(ctx, ownerId, fresh, budget)) {
+      considerKeyed(row);
+    }
   };
 
   // 1) Follow explicit supersession pointers, collecting each hop as a candidate
-  //    and folding its continuity keys into the search set.
+  //    and folding its continuity keys into the search set. Each key's live
+  //    rows are looked up as soon as the key is known (the requested plan's
+  //    own keys before any hop), so large superseded rows on the chain cannot
+  //    spend the budget first.
   let current: Doc<'plans'> | undefined = plan;
   const visited = new Set<string>([plan._id]);
   for (let hops = 0; hops < 16 && current; hops++) {
     consider(current);
     for (const key of plannotatorContinuityKeys(current)) keySet.add(key);
+    // A hop can introduce a key (e.g. `source:` after a `path:`-only row): look
+    // its live rows up now, before further hops spend the budget.
+    await lookUpLive();
     const nextId = getSupersededByPlanId(current);
-    if (!nextId || visited.has(nextId)) break;
+    if (!nextId || visited.has(nextId) || budget.remainingBytes <= 0) break;
     const next = await ctx.db.get(nextId as Id<'plans'>);
+    if (next) chargePlanRead(budget, next);
     if (!next || next.ownerId !== ownerId) break;
     visited.add(next._id);
     current = next;
@@ -169,21 +190,13 @@ async function findCurrentLivePlannotatorPlan(
   //    set intersection so a replacement indexed under any shared key — across
   //    `source:`/`path:` scheme changes — is found. Symmetric with cli.ts.
   if (keySet.size === 0) return plan;
-  for (const key of keySet) {
-    const rows = await ctx.db
-      .query('plans')
-      .withIndex('by_owner_plannotatorContinuityKey', (q) =>
-        q.eq('ownerId', ownerId).eq('plannotatorContinuityKey', key),
-      )
-      .collect();
-    for (const row of rows) {
-      if (seen.has(row._id)) continue;
-      seen.add(row._id);
-      if (!planHasLivePlannotatorMetadata(row)) continue;
-      if (!plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey))) continue;
-      liveCandidates.push(row);
-    }
+  // Live rows were looked up per key during the hops; now newest first per key
+  // for rows synced before the live flag existed.
+  for (const row of await takeNewestByContinuityKeys(ctx, ownerId, keySet, budget)) {
+    considerKeyed(row);
   }
+  // Re-check live rows rejected earlier against the final key set.
+  for (const row of Array.from(keyMismatched.values())) considerKeyed(row);
 
   // Last resort: when nothing was found via pointers or the continuity-key index,
   // scan the owner's recent plans for a live row that shares any candidate key.
@@ -191,11 +204,7 @@ async function findCurrentLivePlannotatorPlan(
   // under `source:` is invisible to a lookup by an ended row's `path:` key — the
   // scan recovers that link.
   if (deepScan && liveCandidates.length === 0) {
-    const ownerPlans = await ctx.db
-      .query('plans')
-      .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
-      .order('desc')
-      .take(MAX_LIVE_RESOLVE_SCAN);
+    const ownerPlans = await takeNewestOwnerPlansFromBudget(ctx, ownerId, budget);
     for (const row of ownerPlans) {
       if (seen.has(row._id)) continue;
       seen.add(row._id);
@@ -251,6 +260,7 @@ async function markSupersededPlannotatorPlan(
   if (!plannotator) return;
 
   await ctx.db.patch(plan._id, {
+    plannotatorLive: undefined,
     metadata: {
       ...metadata,
       plannotator: {

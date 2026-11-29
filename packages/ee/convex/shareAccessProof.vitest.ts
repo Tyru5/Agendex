@@ -26,6 +26,18 @@ async function setup() {
   const passwordHash = await legacyPasswordHash('hunter2');
   const shareLinkId = await t.run(async (ctx) => {
     const now = Date.now();
+    // Share links only serve while the owner's subscription is active.
+    await ctx.db.insert('subscriptions', {
+      userId: 'owner',
+      stripeCustomerId: 'cus_1',
+      stripeSubscriptionId: 'sub_1',
+      status: 'active',
+      plan: 'monthly',
+      currentPeriodEnd: now + 365 * 24 * 60 * 60 * 1000,
+      cancelAtPeriodEnd: false,
+      createdAt: now,
+      updatedAt: now,
+    });
     const planId = await ctx.db.insert('plans', {
       ownerId: 'owner',
       agent: 'claude',

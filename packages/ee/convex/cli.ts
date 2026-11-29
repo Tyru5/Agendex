@@ -23,6 +23,7 @@ import {
   mutation,
   type MutationCtx,
   query,
+  type QueryCtx,
 } from './_generated/server';
 import { authComponent, createAuth } from './auth';
 import { deletePlanRelatedData } from './planDeletion';
@@ -34,15 +35,27 @@ import {
   metadataWithPlanValueAssessment,
 } from './planVisibility';
 import { ensureBaselinePlanVersion, planContentChanged, recordPlanVersion } from './planVersioning';
+import {
+  createPlanReadBudget,
+  takeLiveByContinuityKeys,
+  takeNewestByContinuityKeys,
+  takeNewestOwnerPlansFromBudget,
+} from './ownerPlanScan';
+import {
+  plannotatorContinuityKey,
+  plannotatorContinuityKeys,
+  plannotatorLiveHint,
+} from './plannotatorLive';
 import { stripLocalIpFromMetadata } from './privacy';
 import { resolvePublishedPlansOwnerId } from './plans';
 import { hasActiveSubscriptionForUserId } from './subscriptions';
 
 const DAEMON_HEARTBEAT_RETENTION_MS = 7 * 86_400_000;
 const DAEMON_HEARTBEAT_CLEANUP_INTERVAL_MS = 6 * 3_600_000;
+/** Expired rows deleted per cleanup run; 20 x 512 KB snapshots stays under the read limit. */
+const DAEMON_HEARTBEAT_CLEANUP_BATCH = 20;
 const MAX_USAGE_SNAPSHOT_BYTES = 512_000;
 const USAGE_WINDOW_KEYS = new Set(['1', '7', '30', '90']);
-const MAX_SUPERSEDE_SCAN = 2_000;
 // Convex documents are capped at 1 MiB; plans and their version snapshots
 // store content + title + metadata together, so keep the sum well under it.
 export const MAX_SYNC_CONTENT_BYTES = 900_000;
@@ -846,49 +859,6 @@ function getPlannotatorMetadata(metadata: unknown): Record<string, unknown> | un
   return isRecord(plannotator) ? plannotator : undefined;
 }
 
-// All continuity keys this session could be indexed under, in descending
-// specificity. The first entry is the canonical key written to the
-// `plannotatorContinuityKey` column; the rest are legacy fallbacks the same
-// logical session may have been indexed under before more specific identifiers
-// (e.g. a stable `sourcePlanPath`) existed. Superseding must consider every
-// candidate so a legacy `path:` row is still ended when its replacement now
-// derives a `source:` key.
-function plannotatorContinuityKeys(metadata: unknown, filePath?: string): string[] {
-  const plannotator = getPlannotatorMetadata(metadata);
-  if (plannotator?.kind !== 'live-session') return [];
-
-  const keys: string[] = [];
-
-  const sourcePlanPath =
-    typeof plannotator.sourcePlanPath === 'string' ? plannotator.sourcePlanPath.trim() : '';
-  if (sourcePlanPath) keys.push(`source:${sourcePlanPath}`);
-
-  const reviewId = typeof plannotator.reviewId === 'string' ? plannotator.reviewId.trim() : '';
-  if (reviewId) keys.push(`review:${reviewId}`);
-
-  const project = typeof plannotator.project === 'string' ? plannotator.project.trim() : '';
-  const label = typeof plannotator.label === 'string' ? plannotator.label.trim() : '';
-  const mode = typeof plannotator.mode === 'string' ? plannotator.mode.trim() : '';
-  if (project && label) keys.push(`project:${project}:label:${label}:mode:${mode}`);
-
-  const path = filePath?.trim();
-  if (path) keys.push(`path:${path}`);
-
-  // Legacy fallback: before a stable `sourcePlanPath` existed, a live session
-  // was keyed by its session JSON path. Older cloud rows for the same logical
-  // session are indexed under `path:<sessionPath>`, so include it as a candidate
-  // (never as the canonical key, which stays first) to supersede them.
-  const sessionPath =
-    typeof plannotator.sessionPath === 'string' ? plannotator.sessionPath.trim() : '';
-  if (sessionPath) keys.push(`path:${sessionPath}`);
-
-  return keys;
-}
-
-function plannotatorContinuityKey(metadata: unknown, filePath?: string): string | undefined {
-  return plannotatorContinuityKeys(metadata, filePath)[0];
-}
-
 function isLivePlannotatorMetadata(metadata: unknown): boolean {
   const plannotator = getPlannotatorMetadata(metadata);
   // Require positive proof of liveness, consistent with
@@ -928,23 +898,32 @@ async function markSupersededPlannotatorSessions(
   const candidateKeys = new Set(plannotatorContinuityKeys(metadata, filePath));
   if (candidateKeys.size === 0) return;
 
-  // Scan the owner's plans rather than relying solely on the
-  // `by_owner_plannotatorContinuityKey` index: legacy rows synced before that
-  // column existed are indexed under `undefined`, and rows whose local identity
-  // changed may have been indexed under a different fallback key (e.g. `path:`
-  // before a stable `source:` existed). Matching on each row's freshly derived
-  // canonical key against the candidate set catches all of these. Only
-  // live-session upserts reach this path, so the scan is bounded in practice and
-  // additionally capped for safety.
-  const ownerPlans = await ctx.db
-    .query('plans')
-    .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
-    // Newest first: live sessions being superseded are recent, so the cap only
-    // ever excludes old plans that cannot be active live sessions.
-    .order('desc')
-    .take(MAX_SUPERSEDE_SCAN);
+  // Rows stored under any candidate key come straight from the
+  // `by_owner_plannotatorContinuityKey` index, so they are found however many
+  // (or however large) newer plans exist. The index alone is not enough:
+  // legacy rows synced before that column existed are indexed under
+  // `undefined`, and rows whose local identity changed may be indexed under a
+  // different fallback key (e.g. `path:` before a stable `source:` existed).
+  // A newest-first owner scan covers those; live sessions being superseded are
+  // recent, so its cap only excludes old plans. Both reads share one byte
+  // budget (every plan doc carries its full content) and run newest first, so
+  // ended sessions piling up under a key cannot hide the live one.
+  const budget = createPlanReadBudget();
+  const candidates = new Map<Id<'plans'>, Doc<'plans'>>();
+  // Rows flagged live come first, so ended rows can never crowd them out.
+  for (const plan of await takeLiveByContinuityKeys(ctx, ownerId, candidateKeys, budget)) {
+    candidates.set(plan._id, plan);
+  }
+  for (const plan of await takeNewestByContinuityKeys(ctx, ownerId, candidateKeys, budget)) {
+    candidates.set(plan._id, plan);
+  }
+  // If the indexed rows used up the budget, the fallback is skipped: rows under
+  // a legacy or empty key are then left for a later sync to supersede.
+  for (const plan of await takeNewestOwnerPlansFromBudget(ctx, ownerId, budget)) {
+    candidates.set(plan._id, plan);
+  }
 
-  for (const plan of ownerPlans) {
+  for (const plan of candidates.values()) {
     if (plan._id === canonicalPlanId || plan.localPlanId === canonicalLocalPlanId) continue;
     if (!isLivePlannotatorMetadata(plan.metadata)) continue;
     // Supersede when the two rows share ANY continuity identifier, not just when
@@ -958,6 +937,7 @@ async function markSupersededPlannotatorSessions(
     const planMetadata = isRecord(plan.metadata) ? plan.metadata : {};
     const plannotator = getPlannotatorMetadata(plan.metadata) ?? {};
     await ctx.db.patch(plan._id, {
+      plannotatorLive: undefined,
       metadata: {
         ...planMetadata,
         plannotator: {
@@ -1137,7 +1117,12 @@ export const patchPlanSyncIdentity = internalMutation({
       ...(args.plannotatorContinuityKey
         ? { plannotatorContinuityKey: args.plannotatorContinuityKey }
         : {}),
-      ...(args.metadata !== undefined ? { metadata: args.metadata } : {}),
+      ...(args.metadata !== undefined
+        ? {
+            metadata: args.metadata,
+            plannotatorLive: plannotatorLiveHint(args.metadata),
+          }
+        : {}),
       ...(args.filePath !== undefined ? { filePath: args.filePath } : {}),
       ...(args.workspace !== undefined ? { workspace: args.workspace } : {}),
       ...(args.updatedAt !== undefined ? { updatedAt: args.updatedAt } : {}),
@@ -1174,6 +1159,7 @@ export const upsertPlan = internalMutation({
     }
     const now = Date.now();
     const continuityKey = plannotatorContinuityKey(args.metadata, args.filePath);
+    const liveHint = plannotatorLiveHint(args.metadata);
     const updatedAt = args.updatedAt ?? now;
 
     // The sync httpAction looks up existing plans in separate queries, so two
@@ -1215,6 +1201,7 @@ export const upsertPlan = internalMutation({
           workspace: args.workspace,
           metadata: args.metadata,
           ...(continuityKey ? { plannotatorContinuityKey: continuityKey } : {}),
+          plannotatorLive: liveHint,
           syncIdentityKey: args.syncIdentityKey,
           contentHash: args.contentHash,
           identityVersion: args.identityVersion,
@@ -1265,6 +1252,7 @@ export const upsertPlan = internalMutation({
         agentNormalized: canonicalPlanAgent(args.agent),
         ...snapshot,
         ...(continuityKey ? { plannotatorContinuityKey: continuityKey } : {}),
+        plannotatorLive: liveHint,
         syncIdentityKey: args.syncIdentityKey,
         contentHash: args.contentHash,
         identityVersion: args.identityVersion,
@@ -1306,6 +1294,7 @@ export const upsertPlan = internalMutation({
       workspace: args.workspace,
       metadata: args.metadata,
       ...(continuityKey ? { plannotatorContinuityKey: continuityKey } : {}),
+      ...(liveHint ? { plannotatorLive: true } : {}),
       syncIdentityKey: args.syncIdentityKey,
       contentHash: args.contentHash,
       identityVersion: args.identityVersion,
@@ -1681,11 +1670,12 @@ export const upsertHeartbeat = internalMutation({
     } else {
       // Without a deviceId we can only safely match a row that also lacks one;
       // grabbing an arbitrary owner row would clobber a different machine's record.
-      const candidates = await ctx.db
+      existing = await ctx.db
         .query('daemonHeartbeats')
-        .withIndex('by_owner', (q) => q.eq('ownerId', args.ownerId))
-        .collect();
-      existing = candidates.find((hb) => !hb.deviceId) ?? null;
+        .withIndex('by_owner_device', (q) =>
+          q.eq('ownerId', args.ownerId).eq('deviceId', undefined),
+        )
+        .first();
     }
 
     let lastCleanedAt = existing?.lastCleanedAt ?? 0;
@@ -1698,23 +1688,30 @@ export const upsertHeartbeat = internalMutation({
     }
     const shouldCleanup = now - lastCleanedAt >= DAEMON_HEARTBEAT_CLEANUP_INTERVAL_MS;
 
+    // Stamp `lastCleanedAt` only once the backlog is drained, so a full batch
+    // means the next heartbeat continues the cleanup instead of waiting 6h.
+    let cleanupFinished = false;
     if (shouldCleanup) {
-      const allRows = await ctx.db
-        .query('daemonHeartbeats')
-        .withIndex('by_owner', (q) => q.eq('ownerId', args.ownerId))
-        .collect();
+      // Read only expired rows, a bounded batch per run: each row may carry up
+      // to MAX_USAGE_SNAPSHOT_BYTES of usage data, so collecting every row of an
+      // owner with many devices could exceed the transaction read limit and
+      // fail the heartbeat (and with it, the cleanup) forever. Later runs pick
+      // up any remainder.
       const cutoff = now - DAEMON_HEARTBEAT_RETENTION_MS;
-      for (const row of allRows) {
-        if (row._id !== existing?._id && row.lastSeenAt < cutoff) {
-          await ctx.db.delete(row._id);
-        } else if (row._id !== existing?._id) {
-          await ctx.db.patch(row._id, { lastCleanedAt: now });
-        }
+      const expired = await ctx.db
+        .query('daemonHeartbeats')
+        .withIndex('by_owner_lastSeenAt', (q) =>
+          q.eq('ownerId', args.ownerId).lt('lastSeenAt', cutoff),
+        )
+        .take(DAEMON_HEARTBEAT_CLEANUP_BATCH);
+      for (const row of expired) {
+        if (row._id !== existing?._id) await ctx.db.delete(row._id);
       }
+      cleanupFinished = expired.length < DAEMON_HEARTBEAT_CLEANUP_BATCH;
     }
 
     const patch: Record<string, unknown> = { lastSeenAt: now };
-    if (shouldCleanup) patch.lastCleanedAt = now;
+    if (cleanupFinished) patch.lastCleanedAt = now;
     if (args.deviceId !== undefined) patch.deviceId = args.deviceId;
     if (args.hostname !== undefined) patch.hostname = args.hostname;
     if (args.ipAddress !== undefined) patch.ipAddress = args.ipAddress ?? undefined;
@@ -1733,7 +1730,7 @@ export const upsertHeartbeat = internalMutation({
       await ctx.db.insert('daemonHeartbeats', {
         ownerId: args.ownerId,
         lastSeenAt: now,
-        lastCleanedAt: shouldCleanup ? now : lastCleanedAt,
+        lastCleanedAt: cleanupFinished ? now : lastCleanedAt,
         ...(args.deviceId !== undefined && { deviceId: args.deviceId }),
         ...(args.hostname !== undefined && { hostname: args.hostname }),
         ...(args.ipAddress ? { ipAddress: args.ipAddress } : {}),
@@ -1816,6 +1813,24 @@ export const deleteDaemonsHttp = httpAction(async (ctx, request) => {
   return jsonResponse({ ok: true, deleted: result.deleted });
 });
 
+/**
+ * Most-recently-seen heartbeat rows for an owner. Each row may hold up to
+ * MAX_USAGE_SNAPSHOT_BYTES of usage data, so reads are capped rather than
+ * collecting every device ever registered.
+ */
+const DAEMON_HEARTBEAT_READ_LIMIT = 24;
+
+async function readRecentHeartbeats(
+  ctx: Pick<QueryCtx, 'db'>,
+  ownerId: string,
+): Promise<Doc<'daemonHeartbeats'>[]> {
+  return ctx.db
+    .query('daemonHeartbeats')
+    .withIndex('by_owner_lastSeenAt', (q) => q.eq('ownerId', ownerId))
+    .order('desc')
+    .take(DAEMON_HEARTBEAT_READ_LIMIT);
+}
+
 export const getDaemonStatus = query({
   args: {},
   returns: v.object({ devices: v.array(heartbeatDeviceValidator) }),
@@ -1823,10 +1838,7 @@ export const getDaemonStatus = query({
     const user = await authComponent.safeGetAuthUser(ctx);
     if (!user) return { devices: [] as HeartbeatDevice[] };
     const ownerId: string = String(user._id);
-    const heartbeats = await ctx.db
-      .query('daemonHeartbeats')
-      .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
-      .collect();
+    const heartbeats = await readRecentHeartbeats(ctx, ownerId);
     return { devices: collectDevices(heartbeats) };
   },
 });
@@ -1840,10 +1852,7 @@ export const getUsage = query({
     const user = await authComponent.safeGetAuthUser(ctx);
     if (!user) return null;
 
-    const heartbeats = await ctx.db
-      .query('daemonHeartbeats')
-      .withIndex('by_owner', (q) => q.eq('ownerId', String(user._id)))
-      .collect();
+    const heartbeats = await readRecentHeartbeats(ctx, String(user._id));
 
     const windowSummaries: Array<Record<string, unknown>> = [];
     for (const heartbeat of heartbeats) {
@@ -1957,10 +1966,7 @@ export const devices = httpAction(async (ctx, request) => {
 export const getDaemonHeartbeats = internalQuery({
   args: { ownerId: v.string() },
   handler: async (ctx, args) => {
-    const heartbeats = await ctx.db
-      .query('daemonHeartbeats')
-      .withIndex('by_owner', (q) => q.eq('ownerId', args.ownerId))
-      .collect();
+    const heartbeats = await readRecentHeartbeats(ctx, args.ownerId);
     return collectDevices(heartbeats);
   },
 });

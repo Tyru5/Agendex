@@ -93,6 +93,10 @@ export default defineSchema({
     workspace: v.optional(v.string()),
     metadata: v.optional(v.any()),
     plannotatorContinuityKey: v.optional(v.string()),
+    // True while the row is a live Plannotator session (cleared when it ends);
+    // lets resolution find live rows without reading ended ones. A hint only:
+    // readers still check metadata, and rows synced before it lack it.
+    plannotatorLive: v.optional(v.boolean()),
     syncIdentityKey: v.optional(v.string()),
     contentHash: v.optional(v.string()),
     identityVersion: v.optional(v.number()),
@@ -118,6 +122,11 @@ export default defineSchema({
     .index('by_owner_and_agent', ['ownerId', 'agent'])
     .index('by_owner_localPlanId', ['ownerId', 'localPlanId'])
     .index('by_owner_plannotatorContinuityKey', ['ownerId', 'plannotatorContinuityKey'])
+    .index('by_owner_plannotatorContinuityKey_live', [
+      'ownerId',
+      'plannotatorContinuityKey',
+      'plannotatorLive',
+    ])
     .index('by_owner_syncIdentityKey', ['ownerId', 'syncIdentityKey'])
     .index('by_owner_contentHash', ['ownerId', 'contentHash'])
     // Transitional missing-key index used by the bounded lookup-key backfill.
@@ -512,7 +521,8 @@ export default defineSchema({
     usageUpdatedAt: v.optional(v.number()),
   })
     .index('by_owner', ['ownerId'])
-    .index('by_owner_device', ['ownerId', 'deviceId']),
+    .index('by_owner_device', ['ownerId', 'deviceId'])
+    .index('by_owner_lastSeenAt', ['ownerId', 'lastSeenAt']),
 
   plannotatorWritebacks: defineTable({
     ownerId: v.string(),

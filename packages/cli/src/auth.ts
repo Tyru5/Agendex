@@ -290,20 +290,45 @@ function callbackPage(success: boolean): string {
 </html>`;
 }
 
+/**
+ * Parses a URL the CLI may hand to the OS opener: http(s) only, so a crafted
+ * value can never launch `file:`, `javascript:` or a custom protocol handler.
+ */
+export function parseBrowserUrl(url: string): URL | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed : null;
+}
+
+/**
+ * Argv for the platform URL opener. Never routed through a shell: on Windows
+ * `cmd /c start` would parse `&`, `|`, `^` and `%` in the URL as commands, so
+ * the URL goes to the protocol handler directly via rundll32.
+ */
+export function browserLaunchCommand(
+  url: URL,
+  platform: NodeJS.Platform = process.platform,
+): { command: string; args: string[] } {
+  if (platform === 'darwin') return { command: 'open', args: [url.href] };
+  if (platform === 'win32') {
+    return { command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', url.href] };
+  }
+  return { command: 'xdg-open', args: [url.href] };
+}
+
 export function openBrowser(url: string): void {
-  if (process.platform === 'darwin') {
-    spawnBrowser('open', [url]);
+  const parsed = parseBrowserUrl(url);
+  if (!parsed) {
+    console.error(`[agendex] refusing to open a non-http(s) URL: ${url}`);
     return;
   }
 
-  if (process.platform === 'win32') {
-    spawnBrowser('cmd', ['/c', 'start', '', url], {
-      windowsHide: true,
-    });
-    return;
-  }
-
-  spawnBrowser('xdg-open', [url]);
+  const { command, args } = browserLaunchCommand(parsed);
+  spawnBrowser(command, args, process.platform === 'win32' ? { windowsHide: true } : {});
 }
 
 function spawnBrowser(

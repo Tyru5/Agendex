@@ -38,7 +38,6 @@ function getStopRequestPath(pid: number, options: DaemonPathOptions): string {
 const INVALID_START_LOCK_STALE_MS = 15_000;
 const START_LOCK_LEASE_MS = 30_000;
 const START_LOCK_HEARTBEAT_MS = 5_000;
-let cachedBootId: string | null | undefined;
 
 export interface DaemonPidInfo {
   pid: number;
@@ -569,7 +568,6 @@ function getSystemBootIds(): string[] {
     cachedBootIds = [];
   }
 
-  cachedBootId = cachedBootIds[0] ?? null;
   return cachedBootIds;
 }
 

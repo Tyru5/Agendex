@@ -18,9 +18,20 @@ export interface UiStoreState {
   readonly pendingVerify: boolean;
   /** Revisions that failed to boot and must never be activated again. */
   readonly quarantined: readonly number[];
+  /**
+   * A downloaded bundle the user chose to apply "Later": activated at the next
+   * launch, before the server serves anything. Not activated in-session, since
+   * the running UI would start fetching its lazy chunks from a new build.
+   */
+  readonly deferredRevision: number | null;
 }
 
-const EMPTY_STATE: UiStoreState = { revision: null, pendingVerify: false, quarantined: [] };
+const EMPTY_STATE: UiStoreState = {
+  revision: null,
+  pendingVerify: false,
+  quarantined: [],
+  deferredRevision: null,
+};
 
 export interface UiBundleStoreOptions {
   /** Directory holding bundles and state, normally `userData/ui`. */
@@ -52,12 +63,26 @@ export interface UiBundleStore {
   stagingDir: (revision: number) => string;
   /** Points the store at a freshly extracted bundle, pending boot confirmation. */
   activate: (revision: number) => void;
+  /** Whether `revision` is extracted with a readable stamp. */
+  hasBundle: (revision: number) => boolean;
+  /** Remembers an installed bundle to activate at the next launch. */
+  defer: (revision: number) => void;
+  /** Forgets the deferred bundle, e.g. once the feed no longer offers it. */
+  discardDeferred: () => void;
+  /**
+   * Boot only: activates the deferred bundle if it is still installed, not
+   * quarantined and would actually be served. Returns the activated revision.
+   */
+  activateDeferred: () => number | null;
   /** Renderer booted successfully on the active bundle. */
   confirmActive: () => void;
   /** Bundle failed to boot: blocklist it and fall back to the shipped floor. */
   quarantine: (revision: number) => void;
-  /** Kill switch: drop the active bundle and serve the shipped floor. */
-  revertToShipped: () => void;
+  /**
+   * Drop the active bundle and serve the shipped floor. The kill switch also
+   * passes `discardDeferred` so a "Later" bundle cannot come back next launch.
+   */
+  revertToShipped: (options?: { discardDeferred?: boolean }) => void;
   /** Deletes staging leftovers and all but the active + previous bundle. */
   prune: () => void;
 }
@@ -71,19 +96,25 @@ function readJsonFile(path: string): unknown {
   }
 }
 
+function parseRevision(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
 function parseState(value: unknown): UiStoreState {
   if (typeof value !== 'object' || value === null) return EMPTY_STATE;
   const raw = value as Record<string, unknown>;
-  const revision =
-    typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision) && raw.revision > 0
-      ? raw.revision
-      : null;
+  const revision = parseRevision(raw.revision);
   const quarantined = Array.isArray(raw.quarantined)
     ? raw.quarantined.filter(
         (entry): entry is number => typeof entry === 'number' && Number.isSafeInteger(entry),
       )
     : [];
-  return { revision, pendingVerify: raw.pendingVerify === true, quarantined };
+  return {
+    revision,
+    pendingVerify: raw.pendingVerify === true,
+    quarantined,
+    deferredRevision: parseRevision(raw.deferredRevision),
+  };
 }
 
 export function createUiBundleStore(options: UiBundleStoreOptions): UiBundleStore {
@@ -190,7 +221,48 @@ export function createUiBundleStore(options: UiBundleStoreOptions): UiBundleStor
         revision,
         pendingVerify: true,
         quarantined: state.quarantined,
+        deferredRevision: null,
       });
+    },
+
+    hasBundle(revision) {
+      return readStamp(bundleDir(revision))?.revision === revision;
+    },
+
+    defer(revision) {
+      const state = readState();
+      if (state.deferredRevision === revision) return;
+      writeState({ ...state, deferredRevision: revision });
+    },
+
+    discardDeferred() {
+      const state = readState();
+      if (state.deferredRevision === null) return;
+      writeState({ ...state, deferredRevision: null });
+    },
+
+    activateDeferred() {
+      const state = readState();
+      const revision = state.deferredRevision;
+      if (revision === null) return null;
+      const stamp = readStamp(bundleDir(revision));
+      const usable =
+        stamp?.revision === revision &&
+        !state.quarantined.includes(revision) &&
+        satisfiesMinShellVersion(shellVersion, stamp.minShellVersion) &&
+        revision > shippedStamp().revision;
+      if (!usable) {
+        log(`ui-update: deferred bundle ${revision} is no longer usable; discarding`);
+        writeState({ ...state, deferredRevision: null });
+        return null;
+      }
+      writeState({
+        revision,
+        pendingVerify: true,
+        quarantined: state.quarantined,
+        deferredRevision: null,
+      });
+      return revision;
     },
 
     confirmActive() {
@@ -205,19 +277,36 @@ export function createUiBundleStore(options: UiBundleStoreOptions): UiBundleStor
         ? state.quarantined
         : [...state.quarantined, revision];
       log(`ui-update: quarantining bundle ${revision}; reverting to shipped UI`);
-      writeState({ revision: null, pendingVerify: false, quarantined });
+      writeState({
+        revision: null,
+        pendingVerify: false,
+        quarantined,
+        deferredRevision: state.deferredRevision === revision ? null : state.deferredRevision,
+      });
     },
 
-    revertToShipped() {
+    revertToShipped(options = {}) {
       const state = readState();
-      if (state.revision === null && !state.pendingVerify) return;
-      writeState({ revision: null, pendingVerify: false, quarantined: state.quarantined });
+      const deferredRevision = options.discardDeferred ? null : state.deferredRevision;
+      if (
+        state.revision === null &&
+        !state.pendingVerify &&
+        state.deferredRevision === deferredRevision
+      ) {
+        return;
+      }
+      writeState({
+        revision: null,
+        pendingVerify: false,
+        quarantined: state.quarantined,
+        deferredRevision,
+      });
     },
 
     prune() {
       try {
         if (!existsSync(rootDir)) return;
-        const active = readState().revision;
+        const { revision: active, deferredRevision } = readState();
         const revisions = readdirSync(rootDir, { withFileTypes: true })
           .filter((entry) => entry.isDirectory())
           .map((entry) => entry.name);
@@ -231,6 +320,7 @@ export function createUiBundleStore(options: UiBundleStoreOptions): UiBundleStor
         // something recent to fall back to without re-downloading.
         const keep = new Set<number>();
         if (active !== null) keep.add(active);
+        if (deferredRevision !== null) keep.add(deferredRevision);
         for (const revision of numeric) {
           if (keep.size >= 2) break;
           keep.add(revision);

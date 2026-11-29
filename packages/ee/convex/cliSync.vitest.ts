@@ -2,6 +2,7 @@
 import { convexTest } from 'convex-test';
 import { expect, test } from 'vitest';
 import { internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
 import {
   MAX_SYNC_CONTENT_BYTES,
   MAX_SYNC_METADATA_BYTES,
@@ -111,4 +112,272 @@ test('sync payload size limits measure bytes and name the offending field', () =
       metadata: { blob: 'x'.repeat(MAX_SYNC_METADATA_BYTES) },
     }),
   ).toMatchObject({ field: 'metadata' });
+});
+
+test('a new live session supersedes its predecessor even behind many large newer plans', async () => {
+  const t = await subscribedT();
+  const live = (localSession: string) => ({
+    plannotator: {
+      kind: 'live-session',
+      writebackCapable: true,
+      liveness: 'live',
+      sourcePlanPath: '/repo/plans/auth.md',
+      sessionPath: `/tmp/${localSession}.json`,
+    },
+  });
+  const oldId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-old',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth',
+    format: 'markdown',
+    metadata: live('old'),
+  });
+  await t.run(async (ctx) => {
+    await ctx.db.insert('plannotatorWritebacks', {
+      ownerId: 'owner',
+      planId: oldId,
+      localPlanId: 'session-old',
+      feedback: 'Please revise',
+      source: 'agendex-cloud',
+      status: 'pending',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    });
+  });
+  // Six newer ~900 KB plans push the old session past the byte-capped scan.
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 6; i++) {
+      await ctx.db.insert('plans', {
+        ownerId: 'owner',
+        localPlanId: `big-${i}`,
+        agent: 'claude',
+        title: `Big ${i}`,
+        content: 'x'.repeat(900_000),
+        format: 'markdown',
+        version: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+  });
+
+  const newId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-new',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth v2',
+    format: 'markdown',
+    metadata: live('new'),
+  });
+
+  const old = await t.run((ctx) => ctx.db.get(oldId));
+  expect(old?.metadata).toMatchObject({
+    plannotator: { liveness: 'ended', supersededByPlanId: newId },
+  });
+  const writebacks = await t.run((ctx) => ctx.db.query('plannotatorWritebacks').collect());
+  expect(writebacks.map((row) => row.localPlanId)).toEqual(['session-new']);
+});
+
+const SOURCE_KEY = 'source:/repo/plans/auth.md';
+
+function liveSession(localSession: string) {
+  return {
+    plannotator: {
+      kind: 'live-session',
+      writebackCapable: true,
+      liveness: 'live',
+      sourcePlanPath: '/repo/plans/auth.md',
+      sessionPath: `/tmp/${localSession}.json`,
+    },
+  };
+}
+
+async function limitedT(transactionLimits: { bytesRead: number } | true = true) {
+  const t = convexTest({ schema, modules, transactionLimits });
+  await t.run(async (ctx) => {
+    const now = Date.now();
+    await ctx.db.insert('subscriptions', {
+      userId: 'owner',
+      stripeCustomerId: 'cus_1',
+      stripeSubscriptionId: 'sub_1',
+      status: 'active',
+      plan: 'monthly',
+      currentPeriodEnd: now + 1_000_000,
+      cancelAtPeriodEnd: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+  return t;
+}
+
+async function insertEndedSessions(
+  t: Awaited<ReturnType<typeof limitedT>>,
+  count: number,
+  content: string,
+) {
+  // One transaction per row: fixtures are subject to the same write limits.
+  for (let i = 0; i < count; i++) {
+    await t.run(async (ctx) => {
+      await ctx.db.insert('plans', {
+        ownerId: 'owner',
+        localPlanId: `ended-${i}`,
+        agent: 'plannotator',
+        title: 'Auth plan',
+        content,
+        format: 'markdown',
+        version: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        plannotatorContinuityKey: SOURCE_KEY,
+        metadata: {
+          plannotator: {
+            ...liveSession(`ended-${i}`).plannotator,
+            liveness: 'ended',
+            writebackCapable: false,
+          },
+        },
+      });
+    });
+  }
+}
+
+test('many large ended sessions under one key stay within the transaction read limit', async () => {
+  // Tighter than Convex's 16 MiB so the budget (~4 MB plus one plan) is what passes.
+  const t = await limitedT({ bytesRead: 8 * 1024 * 1024 });
+  await insertEndedSessions(t, 20, 'x'.repeat(900_000));
+
+  await expect(
+    t.mutation(internal.cli.upsertPlan, {
+      ownerId: 'owner',
+      localPlanId: 'session-new',
+      agent: 'plannotator',
+      title: 'Auth plan',
+      content: '# Auth',
+      format: 'markdown',
+      metadata: liveSession('new'),
+    }),
+  ).resolves.toBeTruthy();
+});
+
+test('the live predecessor is found newest-first behind piled-up ended sessions', async () => {
+  const t = await limitedT();
+  await insertEndedSessions(t, 60, '# Auth (ended)');
+  const oldId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-old',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth',
+    format: 'markdown',
+    metadata: liveSession('old'),
+  });
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 6; i++) {
+      await ctx.db.insert('plans', {
+        ownerId: 'owner',
+        localPlanId: `big-${i}`,
+        agent: 'claude',
+        title: `Big ${i}`,
+        content: 'x'.repeat(900_000),
+        format: 'markdown',
+        version: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+  });
+
+  const newId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-new',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth v2',
+    format: 'markdown',
+    metadata: liveSession('new'),
+  });
+
+  expect((await t.run((ctx) => ctx.db.get(oldId)))?.metadata).toMatchObject({
+    plannotator: { liveness: 'ended', supersededByPlanId: newId },
+  });
+});
+
+test('sync keeps the indexed live hint and supersedes a live predecessor behind newer ended rows', async () => {
+  const t = await limitedT();
+  const oldId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-old',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth',
+    format: 'markdown',
+    metadata: liveSession('old'),
+  });
+  expect((await t.run((ctx) => ctx.db.get(oldId)))?.plannotatorLive).toBe(true);
+  // Ended sessions backfilled after it (e.g. from another device), each ~900 KB.
+  await insertEndedSessions(t, 6, 'x'.repeat(900_000));
+
+  const newId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-new',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth v2',
+    format: 'markdown',
+    metadata: liveSession('new'),
+  });
+
+  const old = await t.run((ctx) => ctx.db.get(oldId));
+  expect(old?.metadata).toMatchObject({
+    plannotator: { liveness: 'ended', supersededByPlanId: newId },
+  });
+  expect(old?.plannotatorLive).toBeUndefined();
+  expect((await t.run((ctx) => ctx.db.get(newId)))?.plannotatorLive).toBe(true);
+});
+
+test('the live hint follows liveness through sync updates and identity patches', async () => {
+  const t = await subscribedT();
+  const base = {
+    ownerId: 'owner',
+    localPlanId: 'session-1',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth',
+    format: 'markdown',
+  };
+  const ended = {
+    plannotator: { ...liveSession('one').plannotator, liveness: 'ended', writebackCapable: false },
+  };
+  const hint = async (id: Id<'plans'>) => (await t.run((ctx) => ctx.db.get(id)))?.plannotatorLive;
+
+  const planId = await t.mutation(internal.cli.upsertPlan, {
+    ...base,
+    metadata: liveSession('one'),
+  });
+  expect(await hint(planId)).toBe(true);
+
+  // The same session syncing as ended (no content change) clears it.
+  await t.mutation(internal.cli.upsertPlan, { ...base, existingId: planId, metadata: ended });
+  expect(await hint(planId)).toBeUndefined();
+
+  // Identity-only patches that carry metadata keep it in step too.
+  await t.mutation(internal.cli.patchPlanSyncIdentity, {
+    ownerId: 'owner',
+    planId,
+    localPlanId: 'session-1',
+    metadata: liveSession('one'),
+  });
+  expect(await hint(planId)).toBe(true);
+  await t.mutation(internal.cli.patchPlanSyncIdentity, {
+    ownerId: 'owner',
+    planId,
+    localPlanId: 'session-1',
+    metadata: ended,
+  });
+  expect(await hint(planId)).toBeUndefined();
 });

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { SyncPlanPayload } from './api.ts';
 import { computePayloadHash } from './sync-cache.ts';
 import {
+  attemptPlanSync,
   createSyncPayloadOrder,
   dedupeSyncPayloads,
   filterPayloadsNeedingSync,
@@ -83,4 +84,43 @@ test('sync order lets metadata-only changes with the same updatedAt supersede ol
   expect(order.isSuperseded(payload({ updatedAt: 99 }), restoredRef)).toBe(true);
   expect(order.isSuperseded(payload({ updatedAt: 101 }), restoredRef)).toBe(false);
   expect(order.isSuperseded(restored, undefined)).toBe(false);
+});
+
+test('attemptPlanSync reports a throwing sync as a failure so it takes the retry backoff', async () => {
+  const plan = payload();
+  let refreshes = 0;
+  const refreshToken = async () => {
+    refreshes++;
+    return true;
+  };
+
+  await expect(
+    attemptPlanSync(plan, {
+      syncPlan: async () => {
+        throw new Error('connect ECONNREFUSED 127.0.0.1:443');
+      },
+      refreshToken,
+    }),
+  ).resolves.toEqual({ ok: false, error: 'connect ECONNREFUSED 127.0.0.1:443' });
+
+  await expect(
+    attemptPlanSync(plan, {
+      syncPlan: () => Promise.reject(new Error('Not logged in. Run `agendex login` first.')),
+      refreshToken,
+    }),
+  ).resolves.toMatchObject({ ok: false, error: expect.stringContaining('Not logged in') });
+  expect(refreshes).toBe(0);
+  // The backoff schedule those failures enter is bounded, never immediate.
+  expect(nextRetryDelayMs(0)).toBeGreaterThan(0);
+});
+
+test('attemptPlanSync refreshes once on 401 and retries', async () => {
+  let calls = 0;
+  const result = await attemptPlanSync(payload(), {
+    syncPlan: async () =>
+      ++calls === 1 ? { ok: false, status: 401, error: '401: Unauthorized' } : { ok: true },
+    refreshToken: async () => true,
+  });
+  expect(result).toEqual({ ok: true });
+  expect(calls).toBe(2);
 });

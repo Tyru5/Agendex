@@ -5,6 +5,7 @@ import {
   createPlanHtmlDocument,
   createPlanMarkdownContent,
   type PlanDownloadFormat,
+  printPlanPdf,
 } from './plan-download.ts';
 
 function makePlan(overrides: Partial<Plan>): Plan {
@@ -98,4 +99,90 @@ test('createPlanHtmlDocument includes readable export metadata', () => {
   expect(html).toContain('2026-07-06T18:30:00.000Z');
   expect(html).toContain('<dt>Path</dt>');
   expect(html).toContain('/repo/plans/metadata.md');
+});
+
+function fakePrintDocument() {
+  const written: string[] = [];
+  const calls: string[] = [];
+  const listeners = new Map<string, () => void>();
+  const frameDocument = {
+    open: () => calls.push('open'),
+    write: (html: string) => written.push(html),
+    close: () => calls.push('close'),
+    readyState: 'complete' as DocumentReadyState,
+  };
+  const frameWindow = {
+    addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
+    focus: () => calls.push('focus'),
+    print: () => calls.push('print'),
+  };
+  const frame = {
+    style: {} as Record<string, string>,
+    tabIndex: 0,
+    title: '',
+    attributes: {} as Record<string, string>,
+    setAttribute(name: string, value: string) {
+      this.attributes[name] = value;
+    },
+    contentWindow: frameWindow,
+    contentDocument: frameDocument,
+    remove: () => calls.push('remove'),
+  };
+  const timeouts: Array<() => void> = [];
+  const doc = {
+    createElement: (tag: string) => {
+      expect(tag).toBe('iframe');
+      return frame;
+    },
+    body: { appendChild: () => calls.push('append') },
+    defaultView: { setTimeout: (fn: () => void) => timeouts.push(fn) },
+  };
+  return {
+    doc: doc as unknown as Document,
+    frame,
+    frameDocument,
+    written,
+    calls,
+    listeners,
+    timeouts,
+  };
+}
+
+const printablePlan = makePlan({ title: 'Deploy <plan> & "release"' });
+
+test('printPlanPdf prints the plan document from a hidden iframe, not a popup', () => {
+  const fake = fakePrintDocument();
+  const originalOpen = globalThis.window?.open;
+  printPlanPdf(printablePlan, fake.doc);
+
+  expect(fake.calls).toEqual(['append', 'open', 'close', 'focus', 'print']);
+  expect(fake.written).toHaveLength(1);
+  expect(fake.written[0]).toContain('<h1>Deploy &lt;plan&gt; &amp; &quot;release&quot;</h1>');
+  expect(fake.written[0]).toBe(createPlanHtmlDocument(printablePlan));
+  expect(fake.frame.attributes['aria-hidden']).toBe('true');
+  expect(fake.frame.style.visibility).toBe('hidden');
+  expect(globalThis.window?.open).toBe(originalOpen);
+
+  fake.listeners.get('afterprint')?.();
+  fake.timeouts.forEach((fn) => fn());
+  expect(fake.calls.filter((call) => call === 'remove')).toHaveLength(1);
+});
+
+test('printPlanPdf removes the frame when printing throws', () => {
+  const fake = fakePrintDocument();
+  fake.frame.contentWindow.print = () => {
+    throw new Error('print blocked');
+  };
+  expect(() => printPlanPdf(printablePlan, fake.doc)).toThrow('print blocked');
+  expect(fake.calls).toContain('remove');
+});
+
+test('printPlanPdf waits for the frame to load when the document is not complete yet', () => {
+  const fake = fakePrintDocument();
+  fake.frameDocument.readyState = 'loading';
+  printPlanPdf(printablePlan, fake.doc);
+  expect(fake.calls).not.toContain('print');
+
+  fake.listeners.get('load')?.();
+  expect(fake.calls.slice(-2)).toEqual(['focus', 'print']);
 });

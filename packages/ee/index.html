@@ -53,18 +53,8 @@
     <title>Agendex: search every plan your coding agents write</title>
   </head>
   <body>
-    <script>
-      (() => {
-        var t = localStorage.getItem('agendex.theme') || 'system';
-        var d =
-          t === 'system'
-            ? window.matchMedia('(prefers-color-scheme: dark)').matches
-              ? 'dark'
-              : 'light'
-            : t;
-        document.documentElement.classList.add(d);
-      })();
-    </script>
+    <!-- External, not inline: the cloud CSP (vercel.json) allows only script-src 'self'. -->
+    <script src="/theme-init.js"></script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

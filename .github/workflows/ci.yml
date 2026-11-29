@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - main
+  # Release workflows call this so nothing ships without the full suite
+  # (format, lint, typecheck, Bun + Convex tests, CLI smoke) passing on that commit.
+  workflow_call:
 
 permissions:
   contents: read

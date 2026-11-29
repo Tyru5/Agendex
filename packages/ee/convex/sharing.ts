@@ -4,7 +4,7 @@ import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { action, internalMutation, internalQuery, mutation, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireFeature, requireFeatureForUserId } from './entitlements';
+import { requireFeatureForUserId } from './entitlements';
 import { isVisiblePlan } from './planVisibility';
 import {
   formatShareAccessProof,
@@ -265,8 +265,7 @@ export const revokeShareLink = mutation({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireFeature(ctx, ProFeature.SHARE_LINKS);
-
+    // Revoking is cleanup: owners can do it without an active subscription.
     const shareLink = await ctx.db.get(args.shareLinkId);
     if (!shareLink) {
       throw new ConvexError('Share link not found');
@@ -299,8 +298,7 @@ export const getShareLinks = query({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireFeature(ctx, ProFeature.SHARE_LINKS);
-
+    // Listing is needed to revoke, so it works without an active subscription.
     const plan = await ctx.db.get(args.planId);
     if (!plan || !isVisiblePlan(plan)) {
       throw new ConvexError('Plan not found');

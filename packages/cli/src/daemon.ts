@@ -34,6 +34,7 @@ import {
   syncPlan,
 } from './api.ts';
 import {
+  attemptPlanSync,
   createSyncPayloadOrder,
   dedupeSyncPayloads,
   DEFAULT_LIVE_SESSION_POLL_MS,
@@ -299,8 +300,11 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     let lowValueDeletedCount = 0;
     let failedCount = 0;
     const failedPayloads: SyncPlanPayload[] = [];
+    let batchIndex = 0;
     try {
-      for (const payload of batch) {
+      for (; batchIndex < batch.length; batchIndex++) {
+        const payload = batch[batchIndex];
+        if (!payload) continue;
         // Re-check freshness right before syncing: a newer edit for this plan
         // may have synced successfully after this (possibly stale, retried)
         // payload was queued but before its turn in this batch came up.
@@ -310,14 +314,12 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
         }
 
         const requestScope = getDaemonCloudScope() ?? 'unconfigured';
-        let result = await syncPlan(payload);
-
-        if (!result.ok && result.error?.includes('401')) {
-          const refreshed = await tryRefreshToken();
-          if (refreshed) {
-            result = await syncPlan(payload);
-          }
-        }
+        // Never throws: transport and logged-out errors come back as failures
+        // and take the retry backoff below.
+        const result = await attemptPlanSync(payload, {
+          syncPlan,
+          refreshToken: tryRefreshToken,
+        });
 
         const responseScope = getDaemonCloudScope() ?? 'unconfigured';
         if (responseScope !== requestScope) {
@@ -363,8 +365,10 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
         }
       }
     } catch (err) {
+      // Unexpected (non-sync) error: back off the payload that hit it and the
+      // rest of the batch instead of requeueing them for an immediate rerun.
       console.error('[agendex] sync error:', err);
-      pushToSyncQueue(...batch.slice(syncedCount + lowValueSkippedCount + failedCount));
+      failedPayloads.push(...batch.slice(batchIndex));
     } finally {
       syncing = false;
     }
@@ -694,7 +698,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
   if (SYNC_RESCAN_INTERVAL_MS > 0) {
     setInterval(() => {
       void (async () => {
-        await scan({ queueIfBusy: false });
+        await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
         await enqueueChangedPlans(getAll());
         await reconcileLivePlannotatorSessions(getAll());
       })().catch((err) => {
@@ -722,7 +726,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     // drops them once the PID is gone) and publish their "ended" state.
     setInterval(() => {
       void (async () => {
-        await scan({ queueIfBusy: false });
+        await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
         await enqueueChangedPlans(getAll());
         await reconcileLivePlannotatorSessions(getAll());
       })().catch((err) => {
@@ -737,7 +741,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
         pollingLiveSessions = true;
         void (async () => {
           if (!getAll().some((plan) => isLivePlannotatorMetadata(plan.metadata))) return;
-          await scan({ queueIfBusy: false });
+          await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
           const refreshedLive = getAll().filter((plan) => isLivePlannotatorMetadata(plan.metadata));
           await enqueueChangedPlans(refreshedLive);
         })()

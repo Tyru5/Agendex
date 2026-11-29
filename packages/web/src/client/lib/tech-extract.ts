@@ -475,7 +475,7 @@ function categorizeUnknownPackage(name: string): TechCategory {
   if (name.startsWith('@types/')) return 'tooling';
   if (/^eslint[-/]/.test(name) || /^prettier[-/]/.test(name)) return 'tooling';
   if (/^vite-plugin[-/]/.test(name) || /^rollup-plugin[-/]/.test(name)) return 'tooling';
-  if (/^@aws-sdk\//.test(name)) return 'cloud';
+  if (name.startsWith('@aws-sdk/')) return 'cloud';
   return 'library';
 }
 

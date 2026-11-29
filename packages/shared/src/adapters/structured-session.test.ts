@@ -139,3 +139,48 @@ test('OpenCode indexes the latest assistant text emitted by the Plan agent', asy
   expect(plans[0]?.metadata.planMessageCount).toBe(2);
   expect(plans[0]?.workspace).toBe('/workspace/project');
 });
+
+test('OpenCode filters plan text in SQLite and tolerates malformed rows', async () => {
+  tempRoot = await mkdtemp(join(tmpdir(), 'agendex-opencode-filter-'));
+  process.env.HOME = tempRoot;
+  delete process.env.XDG_DATA_HOME;
+  const dataDir = join(tempRoot, '.local', 'share', 'opencode');
+  const databasePath = join(dataDir, 'opencode.db');
+  await mkdir(dataDir, { recursive: true });
+
+  const database = new Database(databasePath);
+  database.exec(`
+    CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT NOT NULL, directory TEXT NOT NULL,
+      time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+    CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
+      time_created INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, data TEXT NOT NULL);
+  `);
+  const insertSession = database.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?)');
+  const insertMessage = database.prepare('INSERT INTO message VALUES (?, ?, ?, ?)');
+  const insertPart = database.prepare('INSERT INTO part VALUES (?, ?, ?)');
+  insertSession.run('s1', 'Mode plan', '/w', 1000, 2000);
+  insertSession.run('s2', 'Only noise', '/w', 1000, 3000);
+  // Legacy `mode: 'plan'` messages count; synthetic, ignored and non-string parts do not.
+  insertMessage.run('m1', 's1', 1500, JSON.stringify({ role: 'assistant', mode: 'plan' }));
+  insertPart.run('p1', 'm1', JSON.stringify({ type: 'text', text: '# Mode plan' }));
+  insertPart.run('p2', 'm1', JSON.stringify({ type: 'text', text: 'injected', synthetic: true }));
+  insertPart.run('p3', 'm1', JSON.stringify({ type: 'text', text: 'skipped', ignored: true }));
+  insertPart.run('p4', 'm1', JSON.stringify({ type: 'text', text: 42 }));
+  insertPart.run('p5', 'm1', '{not json');
+  // A malformed message and a huge tool output must not break or bloat the parse.
+  insertMessage.run('m2', 's2', 1500, '{not json');
+  insertPart.run('p6', 'm2', JSON.stringify({ type: 'text', text: 'orphan' }));
+  insertMessage.run('m3', 's2', 1600, JSON.stringify({ role: 'assistant', agent: 'build' }));
+  insertPart.run('p7', 'm3', JSON.stringify({ type: 'tool', output: 'x'.repeat(200_000) }));
+  insertSession.finalize();
+  insertMessage.finalize();
+  insertPart.finalize();
+  database.close(true);
+
+  const plans = await openCodeAdapter.parse(databasePath);
+  expect(plans).toHaveLength(1);
+  expect(plans[0]?.title).toBe('Mode plan');
+  expect(plans[0]?.content).toBe('# Mode plan');
+  expect(plans[0]?.metadata.planMessageCount).toBe(1);
+});

@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { resolveNavigationAction, shouldOpenWindowExternally } from './desktop-navigation.ts';
+import {
+  createNavigationGuard,
+  resolveNavigationAction,
+  shouldOpenWindowExternally,
+} from './desktop-navigation.ts';
 
 describe('desktop external navigation policy', () => {
   test('keeps same-origin dashboard navigations inside Electron', () => {
@@ -39,4 +43,27 @@ describe('desktop external navigation policy', () => {
   test('opens popup URLs outside Electron', () => {
     expect(shouldOpenWindowExternally('https://github.com/login/oauth/authorize')).toBe(true);
   });
+});
+
+test('the navigation guard follows the app origin after a local API restart', () => {
+  let appUrl = 'http://localhost:31890/dashboard';
+  const opened: string[] = [];
+  const guard = createNavigationGuard(
+    () => appUrl,
+    (url) => opened.push(url),
+  );
+  const navigate = (url: string) => {
+    let prevented = false;
+    guard({ preventDefault: () => (prevented = true) }, url);
+    return prevented;
+  };
+
+  expect(navigate('http://localhost:31890/dashboard/plans')).toBe(false);
+  // Worker restarted on a fallback port: the new origin is in-app, the old one is not.
+  appUrl = 'http://localhost:52011/dashboard';
+  expect(navigate('http://localhost:52011/dashboard/plans')).toBe(false);
+  expect(navigate('http://localhost:31890/dashboard/plans')).toBe(true);
+  expect(opened).toEqual(['http://localhost:31890/dashboard/plans']);
+  expect(navigate('file:///etc/passwd')).toBe(true);
+  expect(opened).toHaveLength(1);
 });

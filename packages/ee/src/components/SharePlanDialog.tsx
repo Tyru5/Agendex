@@ -70,10 +70,20 @@ async function trySystemShare(url: string, title: string): Promise<boolean> {
 type SharePlanDialogProps = {
   plan: Plan;
   mode: 'local' | 'cloud';
+  /**
+   * False when the owner's Cloud Pro has lapsed: existing links stay listed so
+   * they can be revoked, but no new link can be created (and none serve).
+   */
+  canCreateLinks?: boolean;
   onClose: () => void;
 };
 
-export function SharePlanDialog({ plan, mode, onClose }: SharePlanDialogProps) {
+export function SharePlanDialog({
+  plan,
+  mode,
+  canCreateLinks = true,
+  onClose,
+}: SharePlanDialogProps) {
   const titleId = useId();
   const descId = useId();
   const { publish } = usePublishing();
@@ -279,7 +289,9 @@ export function SharePlanDialog({ plan, mode, onClose }: SharePlanDialogProps) {
               {plan.title}
             </p>
             <p id={descId} className="text-[13px] text-tertiary mt-2 leading-[1.5]">
-              Anyone with the link can view this plan. Links are unlisted and not searchable.
+              {canCreateLinks
+                ? 'Anyone with the link can view this plan. Links are unlisted and not searchable.'
+                : 'Sharing needs Cloud Pro. Your links are paused and resume if you resubscribe. You can still revoke them.'}
             </p>
           </div>
         </div>
@@ -348,10 +360,16 @@ export function SharePlanDialog({ plan, mode, onClose }: SharePlanDialogProps) {
           </div>
         )}
 
+        {!canCreateLinks && !hasLinks && (
+          <p className="share-reveal mt-5 mb-2 text-[12.5px] text-tertiary" role="status">
+            {shareLinks === undefined ? 'Loading share links…' : 'This plan has no share links.'}
+          </p>
+        )}
+
         {hasLinks && (
           <div className="share-reveal mb-5 [--share-delay:60ms]">
             <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-tertiary mb-2">
-              Active links
+              {canCreateLinks ? 'Active links' : 'Paused links'}
             </p>
             <div className="rounded-xl border border-border divide-y divide-border bg-bg overflow-hidden">
               {shareLinks.map((link: ShareLinkRow, rowIndex: number) => {
@@ -429,14 +447,17 @@ export function SharePlanDialog({ plan, mode, onClose }: SharePlanDialogProps) {
                       </div>
                     ) : (
                       <div key="revoke-actions" className="share-reveal flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyLink(link.token)}
-                          className={`py-1.5 px-3 text-[12px] font-medium font-[inherit] rounded-lg border border-border bg-text text-bg cursor-pointer ${btnMotion}`}
-                        >
-                          {copiedToken === link.token ? 'Copied link' : 'Copy link'}
-                        </button>
-                        {canNativeShare && (
+                        {/* Paused links do not open, so only offer revoking them. */}
+                        {canCreateLinks && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyLink(link.token)}
+                            className={`py-1.5 px-3 text-[12px] font-medium font-[inherit] rounded-lg border border-border bg-text text-bg cursor-pointer ${btnMotion}`}
+                          >
+                            {copiedToken === link.token ? 'Copied link' : 'Copy link'}
+                          </button>
+                        )}
+                        {canCreateLinks && canNativeShare && (
                           <button
                             type="button"
                             onClick={() => trySystemShare(url, plan.title)}
@@ -470,49 +491,53 @@ export function SharePlanDialog({ plan, mode, onClose }: SharePlanDialogProps) {
           </p>
         )}
 
-        <div className="mb-5 rounded-xl border border-border p-4 bg-[color-mix(in_srgb,var(--text)_3%,transparent)]">
-          <label className="flex items-start gap-3.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={protectWithPassword}
-              onChange={(e) => setProtectWithPassword(e.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 rounded-[4px] border border-border accent-text cursor-pointer"
-            />
-            <div>
-              <span className="block text-[13px] font-medium text-text">Require password</span>
-              <span className="block text-[12px] text-tertiary mt-0.5 leading-snug">
-                A unique password is generated for this link only.
-              </span>
+        {canCreateLinks && (
+          <>
+            <div className="mb-5 rounded-xl border border-border p-4 bg-[color-mix(in_srgb,var(--text)_3%,transparent)]">
+              <label className="flex items-start gap-3.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={protectWithPassword}
+                  onChange={(e) => setProtectWithPassword(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded-[4px] border border-border accent-text cursor-pointer"
+                />
+                <div>
+                  <span className="block text-[13px] font-medium text-text">Require password</span>
+                  <span className="block text-[12px] text-tertiary mt-0.5 leading-snug">
+                    A unique password is generated for this link only.
+                  </span>
+                </div>
+              </label>
             </div>
-          </label>
-        </div>
 
-        <div className="mb-5 flex items-center justify-between gap-3">
-          <label htmlFor={expiryId} className="text-[13px] font-medium text-text">
-            Link expires
-          </label>
-          <select
-            id={expiryId}
-            value={expiresIn}
-            onChange={(e) => setExpiresIn(e.target.value as ShareLinkExpiry)}
-            className="rounded-lg border border-border bg-surface px-3 py-1.5 text-[13px] font-[inherit] text-text outline-none focus:border-text cursor-pointer"
-          >
-            {SHARE_LINK_EXPIRY_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
+            <div className="mb-5 flex items-center justify-between gap-3">
+              <label htmlFor={expiryId} className="text-[13px] font-medium text-text">
+                Link expires
+              </label>
+              <select
+                id={expiryId}
+                value={expiresIn}
+                onChange={(e) => setExpiresIn(e.target.value as ShareLinkExpiry)}
+                className="rounded-lg border border-border bg-surface px-3 py-1.5 text-[13px] font-[inherit] text-text outline-none focus:border-text cursor-pointer"
+              >
+                {SHARE_LINK_EXPIRY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <button
-          type="button"
-          onClick={handlePublishAndShare}
-          disabled={publishing}
-          className={`w-full py-2.5 px-4 text-[13px] font-semibold font-[inherit] rounded-xl border-none bg-text text-bg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-opacity duration-200 ease-out ${btnMotion}`}
-        >
-          {buttonLabel}
-        </button>
+            <button
+              type="button"
+              onClick={handlePublishAndShare}
+              disabled={publishing}
+              className={`w-full py-2.5 px-4 text-[13px] font-semibold font-[inherit] rounded-xl border-none bg-text text-bg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-opacity duration-200 ease-out ${btnMotion}`}
+            >
+              {buttonLabel}
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

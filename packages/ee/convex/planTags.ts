@@ -110,6 +110,72 @@ export const getTagsForPlans = query({
   },
 });
 
+/** Tags a plan-list tag filter may select at once. */
+export const MAX_TAGS_PER_FILTER_QUERY = 50;
+/**
+ * Tagged plans one filter query returns per tag. Results are arrays (Convex
+ * caps arrays at 8,192 entries and objects at 1,024 keys), and planTags rows
+ * are tiny, so this covers any realistic library; past it the query fails
+ * explicitly rather than returning a silent partial.
+ */
+export const MAX_PLANS_PER_FILTER_TAG = 8_000;
+/** planTags rows one filter query reads across all selected tags (Convex allows ~32k docs). */
+export const MAX_PLAN_TAG_ROWS_PER_FILTER_QUERY = 16_000;
+
+/**
+ * Plan-list tag filter: which plans carry each selected tag. Driven by the
+ * selected tag ids (via `by_tag`), not by every plan id, so it works for
+ * libraries of any size; `getTagsForPlans` stays for per-plan UIs.
+ *
+ * Tag ids come from the `?tags=` URL, so they are plain strings: malformed,
+ * deleted or foreign ids are skipped (they match nothing) instead of throwing
+ * into the dashboard's error boundary.
+ */
+export const getPlanTagMembershipsForTags = query({
+  args: { tagIds: v.array(v.string()) },
+  returns: v.array(v.object({ tagId: v.id('tags'), planIds: v.array(v.id('plans')) })),
+  handler: async (ctx, args) => {
+    const user = await authComponent.getAuthUser(ctx);
+    if (!user) throw new ConvexError('Unauthenticated');
+
+    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+
+    const ownerId = user._id;
+    // URL input: drop duplicates and ignore ids past the cap instead of throwing.
+    const rawTagIds = [...new Set(args.tagIds)].slice(0, MAX_TAGS_PER_FILTER_QUERY);
+    let rowsRead = 0;
+    const result: Array<{ tagId: Id<'tags'>; planIds: Array<Id<'plans'>> }> = [];
+    for (const rawTagId of rawTagIds) {
+      const tagId = ctx.db.normalizeId('tags', rawTagId);
+      if (!tagId) continue;
+      const tag = await ctx.db.get(tagId);
+      if (!tag || tag.ownerId !== ownerId) continue;
+
+      const remaining = MAX_PLAN_TAG_ROWS_PER_FILTER_QUERY - rowsRead;
+      const rows = await ctx.db
+        .query('planTags')
+        .withIndex('by_tag', (q) => q.eq('tagId', tagId))
+        .take(Math.min(MAX_PLANS_PER_FILTER_TAG, remaining) + 1);
+      rowsRead += rows.length;
+      if (rows.length > MAX_PLANS_PER_FILTER_TAG) {
+        throw new ConvexError(
+          `Too many plans with one tag; maximum is ${MAX_PLANS_PER_FILTER_TAG}`,
+        );
+      }
+      if (rowsRead > MAX_PLAN_TAG_ROWS_PER_FILTER_QUERY) {
+        throw new ConvexError(
+          `Too many tagged plans selected; maximum is ${MAX_PLAN_TAG_ROWS_PER_FILTER_QUERY}`,
+        );
+      }
+      result.push({
+        tagId,
+        planIds: rows.filter((row) => row.ownerId === ownerId).map((row) => row.planId),
+      });
+    }
+    return result;
+  },
+});
+
 export const addTag = mutation({
   args: { planId: v.id('plans'), tagId: v.id('tags') },
   returns: v.id('planTags'),

@@ -1,6 +1,7 @@
 import { SkeletonBlock } from '@agendex/web';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
+import { MAX_COMMENT_BODY_LENGTH } from '@convex/commentLimits';
 import { useMutation, useQuery } from 'convex/react';
 import { AnimatePresence } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -30,9 +31,12 @@ export function CommentThread({
   shareToken,
   shareAccessProof,
   className = 'mt-10',
+  readOnly = false,
 }: {
   planId: string;
   isOwner?: boolean;
+  /** List and delete only, e.g. for an owner whose Cloud Pro has lapsed. */
+  readOnly?: boolean;
   shareToken?: string;
   shareAccessProof?: string;
   className?: string;
@@ -330,13 +334,14 @@ export function CommentThread({
       </h3>
 
       {/* Comment input */}
-      {isAuthenticated ? (
+      {readOnly ? null : isAuthenticated ? (
         <div className="mb-5">
           <textarea
             value={body}
             onChange={(e) => setBody(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Add a comment…"
+            maxLength={MAX_COMMENT_BODY_LENGTH}
             rows={3}
             className="w-full py-2.5 px-3 text-[13px] font-[inherit] leading-[1.5] text-text bg-transparent border border-border rounded-lg resize-y outline-none box-border"
           />
@@ -472,7 +477,7 @@ export function CommentThread({
                     </div>
                     {!isEditing && (isOwner || isAuthor) && (
                       <div className="flex items-center gap-1">
-                        {isAuthor && typeof comment.body === 'string' && (
+                        {isAuthor && !readOnly && typeof comment.body === 'string' && (
                           <button
                             type="button"
                             disabled={saving}
@@ -508,6 +513,7 @@ export function CommentThread({
                     <div className="mt-1.5 ml-7">
                       <textarea
                         value={editBody}
+                        maxLength={MAX_COMMENT_BODY_LENGTH}
                         onChange={(e) => setEditBody(e.target.value)}
                         onKeyDown={(e) =>
                           handleEditKeyDown(
