@@ -1,4 +1,4 @@
-import type { SyncPlanPayload } from './api.ts';
+import type { SyncPlanPayload, SyncPlanResult } from './api.ts';
 import { computePayloadHash } from './sync-cache.ts';
 
 export const DEFAULT_LIVE_SESSION_POLL_MS = 2_000;
@@ -73,4 +73,28 @@ export interface SyncRetryEntry {
 
 export function nextRetryDelayMs(attempt: number): number | undefined {
   return SYNC_RETRY_DELAYS_MS[attempt];
+}
+
+/**
+ * One sync attempt that never throws. `syncPlan` rejects on socket errors and
+ * when the daemon is logged out; reporting those as a failed result sends them
+ * through the retry backoff instead of an immediate requeue (a hot loop).
+ * A 401 gets one token refresh and a second attempt.
+ */
+export async function attemptPlanSync(
+  payload: SyncPlanPayload,
+  deps: {
+    syncPlan: (payload: SyncPlanPayload) => Promise<SyncPlanResult>;
+    refreshToken: () => Promise<boolean>;
+  },
+): Promise<SyncPlanResult> {
+  try {
+    let result = await deps.syncPlan(payload);
+    if (!result.ok && result.error?.includes('401') && (await deps.refreshToken())) {
+      result = await deps.syncPlan(payload);
+    }
+    return result;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
