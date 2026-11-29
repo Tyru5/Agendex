@@ -40,6 +40,11 @@ export interface DesktopBackendManagerOptions {
   stopTimeoutMs?: number;
   killTimeoutMs?: number;
   restartDelayMs?: number;
+  /**
+   * Resolves the port a worker should bind from the preferred one (e.g. `0`
+   * when it is taken). Without it the preferred port is used as-is.
+   */
+  pickPort?: (preferredPort: number) => Promise<number>;
 }
 
 export class DesktopBackendManager {
@@ -57,6 +62,7 @@ export class DesktopBackendManager {
   private lastStartOptions: DesktopBackendStartOptions | null = null;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private restartAttempts = 0;
+  private workerPort: number | null = null;
 
   constructor(private readonly options: DesktopBackendManagerOptions) {}
 
@@ -92,7 +98,7 @@ export class DesktopBackendManager {
       return Promise.reject(new Error('Local API start options are unavailable'));
     }
     this.setState({ status: 'starting' });
-    this.startPromise = this.startWorker()
+    this.startPromise = this.startWorkerOnResolvedPort()
       .catch((error) => {
         if (!this.stopping) {
           this.setState({
@@ -163,6 +169,17 @@ export class DesktopBackendManager {
     }
   }
 
+  private async startWorkerOnResolvedPort(): Promise<DesktopBackendConnection> {
+    const preferredPort = this.lastStartOptions?.port ?? 0;
+    this.workerPort = this.options.pickPort
+      ? await this.options.pickPort(preferredPort)
+      : preferredPort;
+    if (this.stopping || !this.lastStartOptions) {
+      throw new Error('Agendex local API startup was cancelled');
+    }
+    return this.startWorker();
+  }
+
   private startWorker(): Promise<DesktopBackendConnection> {
     const workerEntry = this.options.workerEntry ?? join(__dirname, 'backend-worker.js');
     const child = this.options.forkWorker(workerEntry, ['--agendex-backend-worker'], {
@@ -189,6 +206,11 @@ export class DesktopBackendManager {
           listening = true;
           this.clearPendingStart(child);
           this.connection = { port: message.port, token: message.token };
+          // Automatic restarts prefer the port already in use, so the renderer
+          // origin (and its localStorage) survives a worker crash.
+          if (this.lastStartOptions) {
+            this.lastStartOptions = { ...this.lastStartOptions, port: message.port };
+          }
           this.setState({ status: 'indexing' });
           resolve(this.connection);
           return;
@@ -215,7 +237,12 @@ export class DesktopBackendManager {
         // A bundle may be quarantined between fork() and spawn. Always boot from
         // the newest directory instead of replaying the stale fork-time value.
         if (
-          !this.postTo(child, { type: 'start', ...currentStartOptions, parentPid: process.pid })
+          !this.postTo(child, {
+            type: 'start',
+            ...currentStartOptions,
+            port: this.workerPort ?? currentStartOptions.port,
+            parentPid: process.pid,
+          })
         ) {
           child.kill();
         }

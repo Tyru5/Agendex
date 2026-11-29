@@ -27,6 +27,11 @@ import { createDesktopProtocolController } from './desktop-protocol.ts';
 import { installDesktopQuitLifecycle } from './desktop-quit.ts';
 import { writeQaBootstrapEvidence, writeQaStartupEvidence } from './desktop-qa-evidence.ts';
 import { createDesktopUpdater, isPortableWindowsBuild } from './desktop-updater.ts';
+import {
+  pickAvailablePort,
+  readPreferredDesktopPort,
+  writePreferredDesktopPort,
+} from './desktop-port.ts';
 import { createDesktopWindow } from './desktop-window.ts';
 import { applyDesktopPageZoom } from './desktop-zoom.ts';
 import { redactDesktopAuthCallbackUrl } from '@agendex/shared/desktop-auth-callback';
@@ -110,6 +115,7 @@ function resolveBackendClientDistDir(): string {
 }
 
 const uiBundleRootDir = join(app.getPath('userData'), 'ui');
+const desktopPortFile = join(app.getPath('userData'), 'local-port.json');
 
 const uiBundleStore = createUiBundleStore({
   rootDir: uiBundleRootDir,
@@ -118,10 +124,13 @@ const uiBundleStore = createUiBundleStore({
   log: logDesktop,
 });
 
-function createWindow(targetUrl: string): void {
-  mainWindow = createDesktopWindow(targetUrl, () => {
-    mainWindow = null;
-  });
+function createWindow(): void {
+  mainWindow = createDesktopWindow(
+    () => rendererTargetUrl,
+    () => {
+      mainWindow = null;
+    },
+  );
   // Secondary net under the boot sentinel in ui-updater: this catches a bundle
   // that fails to load outright. A bundle whose JS throws after loading still
   // fires did-finish-load, which is why the sentinel timer exists as well.
@@ -153,14 +162,17 @@ async function ensureBackend() {
         hostname: '127.0.0.1',
       });
     } else {
-      // Prod: ephemeral port on `localhost` (a cloud-trusted origin so better-auth
+      // Prod: a stable port on `localhost` (a cloud-trusted origin so better-auth
       // CORS accepts the desktop), client + local API served from the same origin.
+      // The port is the last one bound (default DEFAULT_DESKTOP_PORT), falling
+      // back to an ephemeral one only when taken: the origin keys localStorage,
+      // so a new port per launch would reset folders, pins, theme and sidebar.
       //
       // The client directory is resolved per request, so activating a downloaded
       // UI bundle takes effect on the next page load without restarting the
       // server or changing the origin.
       backendConnection = await desktopBackend.start({
-        port: 0,
+        port: readPreferredDesktopPort(desktopPortFile),
         clientDistDir,
         hostname: 'localhost',
       });
@@ -181,6 +193,7 @@ function applyBackendConnection(connection: DesktopBackendConnection): void {
   rendererTargetUrl = is.dev
     ? (process.env.AGENDEX_RENDERER_URL ?? DEV_RENDERER_URL)
     : `http://localhost:${connection.port}/dashboard`;
+  if (!is.dev) writePreferredDesktopPort(desktopPortFile, connection.port);
 }
 
 function showMainWindow() {
@@ -190,7 +203,7 @@ function showMainWindow() {
     return;
   }
 
-  createWindow(rendererTargetUrl);
+  createWindow();
 }
 
 async function startBackendAndWindow() {
@@ -207,6 +220,7 @@ function reloadMainWindow() {
 
 const desktopBackend = new DesktopBackendManager({
   forkWorker: utilityProcess.fork,
+  pickPort: (port) => (is.dev ? Promise.resolve(port) : pickAvailablePort(port, 'localhost')),
   getWorkerEnv: () => mergeWorkerEnv(process.env, windowsRuntimeEnvPatch),
   log: logDesktop,
   onUnexpectedExit: (error) => {

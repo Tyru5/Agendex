@@ -6,7 +6,12 @@ import { installDesktopForceReloadShortcut } from './desktop-reload.ts';
 import { installDesktopPageZoomShortcuts } from './desktop-zoom.ts';
 import { loadWithRetry } from './window-loader.ts';
 
-export function createDesktopWindow(targetUrl: string, onClosed: () => void): BrowserWindow {
+/**
+ * `getAppUrl` is read on every navigation, not captured once: after a local API
+ * restart on a different port, in-app links must follow the new origin rather
+ * than being treated as external.
+ */
+export function createDesktopWindow(getAppUrl: () => string, onClosed: () => void): BrowserWindow {
   const isMac = process.platform === 'darwin';
 
   const window = new BrowserWindow({
@@ -41,7 +46,7 @@ export function createDesktopWindow(targetUrl: string, onClosed: () => void): Br
   });
 
   const guardNavigation = (event: Electron.Event, url: string) => {
-    const action = resolveNavigationAction(targetUrl, url);
+    const action = resolveNavigationAction(getAppUrl(), url);
     if (action === 'allow') return;
     event.preventDefault();
     if (action === 'open-externally') void shell.openExternal(url);
@@ -62,7 +67,7 @@ export function createDesktopWindow(targetUrl: string, onClosed: () => void): Br
   });
 
   window.on('closed', onClosed);
-  loadWithRetry(window, targetUrl);
+  loadWithRetry(window, getAppUrl());
 
   return window;
 }
