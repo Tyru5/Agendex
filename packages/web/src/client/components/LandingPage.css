@@ -1,0 +1,505 @@
+/* ------------------------------------------------------------------
+   Landing page ("Intent"). One rule: weight = plan state.
+   Light + condensed (wght ~200, wdth 75) = an intention, not on main.
+   Heavy + wide (wght 800, wdth 100)      = landed.
+   Contrast (WCAG 2.x, sRGB-clamped)
+   light theme:  bone / violet 5.33 · ink / bone 16.81 · ink / orange 7.34
+                 violet-hi / ink 7.54 · violet-lo / bone 6.82
+   dark theme:   bone / char 16.4 · violet-hi2 / char 9.29
+                 bone / ink2 ~11.9 · violet-hi2 / ink2 ~6.7
+                 violet + orange fields unchanged (5.33 / 7.34)
+   Scoped to .intent-page: subpages and AuthPage keep the .landing-page world.
+------------------------------------------------------------------- */
+.intent-page {
+  --violet: oklch(52% 0.24 285);
+  --bone: oklch(95% 0.02 90);
+  --ink: oklch(16% 0.02 280);
+  --orange: oklch(72% 0.18 45);
+  --violet-hi: oklch(72% 0.15 285);
+  --violet-lo: oklch(46% 0.215 285);
+  --char: oklch(17% 0.014 65);
+  --ink2: oklch(30% 0.042 282);
+  --violet-hi2: oklch(78% 0.12 285);
+
+  /* the weight rule */
+  --w-intent: 220;
+  --s-intent: 75%;
+  --w-landed: 800;
+  --s-landed: 100%;
+
+  /* hero choreography, read by the hero timeline too:
+     write in (wipe) → hold → land (swell) → hold → erase (wipe) */
+  --hero-in: 520ms;
+  --hero-hold-intent: 1100ms;
+  --hero-land: 640ms;
+  --hero-rcpt: 360ms;
+  --hero-hold-landed: 2100ms;
+  --hero-out: 320ms;
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --gutter: clamp(16px, 4.2vw, 72px);
+  --display: clamp(56px, 11vw, 210px);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  color-scheme: light;
+  min-height: 100vh;
+  background: var(--ink);
+  color: var(--bone);
+  font-family: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  font-size: clamp(18px, 1.05vw + 13px, 20px);
+  line-height: 1.5;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-feature-settings: normal;
+  -webkit-font-smoothing: auto;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overflow-x: clip;
+}
+:root.dark .intent-page {
+  color-scheme: dark;
+  background: var(--ink2);
+}
+
+body:has(.intent-page) {
+  background: oklch(16% 0.02 280);
+}
+:root.dark body:has(.intent-page) {
+  background: oklch(30% 0.042 282);
+}
+
+.intent-page [data-field="violet"] { --bg: var(--violet); --fg: var(--bone); --acc: var(--bone); }
+.intent-page [data-field="bone"]   { --bg: var(--bone);   --fg: var(--ink);  --acc: var(--violet-lo); }
+.intent-page [data-field="ink"]    { --bg: var(--ink);    --fg: var(--bone); --acc: var(--violet-hi); }
+.intent-page [data-field="orange"] { --bg: var(--orange); --fg: var(--ink);  --acc: var(--ink); }
+/* dark: bone fields become warm char, ink fields step up to slate so neighbours still differ */
+:root.dark .intent-page [data-field="bone"] { --bg: var(--char); --fg: var(--bone); --acc: var(--violet-hi2); }
+:root.dark .intent-page [data-field="ink"]  { --bg: var(--ink2); --fg: var(--bone); --acc: var(--violet-hi2); }
+
+.intent-page *,
+.intent-page *::before,
+.intent-page *::after { box-sizing: border-box; }
+.intent-page h1, .intent-page h2, .intent-page h3,
+.intent-page p, .intent-page ol, .intent-page ul { margin: 0; }
+.intent-page ol, .intent-page ul { padding: 0; list-style: none; }
+.intent-page a { color: inherit; }
+.intent-page button, .intent-page input { font: inherit; color: inherit; }
+.intent-page button { background: none; border: 0; padding: 0; cursor: pointer; letter-spacing: inherit; text-align: inherit; }
+.intent-page code { font-family: var(--mono); font-size: 0.9em; }
+.intent-page mark { background: none; color: inherit; }
+.intent-page svg { flex: none; }
+.intent-page [hidden] { display: none !important; }
+
+.intent-page .sr-only {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.intent-page :focus-visible { outline: 3px solid currentColor; outline-offset: 4px; border-radius: 2px; }
+
+/* plain-type controls: words with underlines; selected = landed weight, others = intent weight */
+.intent-page .word {
+  min-height: 24px;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.3em;
+  text-decoration-color: transparent;
+  transition: text-decoration-color 0.2s, font-weight 0.35s var(--ease-out), font-stretch 0.35s var(--ease-out);
+}
+.intent-page .word:hover { text-decoration-color: currentColor; }
+.intent-page [role="tab"].word,
+.intent-page [data-billing].word { font-weight: 330; font-stretch: 84%; }
+.intent-page .word[aria-selected="true"],
+.intent-page .word[aria-pressed="true"] {
+  font-weight: 800; font-stretch: 100%;
+  text-decoration-color: currentColor; text-decoration-thickness: 3px;
+}
+
+.intent-page .skip {
+  position: absolute; left: var(--gutter); top: -100px; z-index: 200;
+  background: var(--bone); color: var(--ink); padding: 10px 14px; font-weight: 700;
+}
+.intent-page .skip:focus { top: 12px; }
+
+.intent-page .display {
+  font-size: var(--display);
+  line-height: 0.86;
+  letter-spacing: -0.04em;
+  font-weight: 800;
+  text-wrap: balance;
+}
+/* headlines that respond to the pointer keep headroom on both axes */
+.intent-page .prox { font-weight: 790; font-stretch: 92%; }
+
+.intent-page .field { position: relative; background: var(--bg); color: var(--fg); padding-inline: var(--gutter); }
+
+/* agent icons (AgentIcon / AgendexMark) set inline at cap height; overflow puts the baseline on the box bottom */
+.intent-page .ico {
+  display: inline-block; width: 0.7em; height: 0.7em; vertical-align: 0; margin-right: 0.1em;
+  overflow: hidden;
+}
+.intent-page .ico > span {
+  display: flex !important;
+  width: 100% !important; height: 100% !important;
+  min-width: 0 !important; min-height: 0 !important;
+  font-size: 0.32em !important;
+  color: inherit;
+}
+.intent-page .ico svg,
+.intent-page .ico img { display: block; width: 100%; height: 100%; }
+.intent-page .ico .agendex-logo-symbol { background: currentColor; }
+
+/* ---------- header ---------- */
+.intent-page .top {
+  position: fixed; inset: 0 0 auto 0; z-index: 100;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px var(--gutter);
+  background: var(--bg); color: var(--fg);
+  transition: background-color 0.45s ease, color 0.45s ease;
+}
+.intent-page .brand { display: inline-flex; align-items: center; text-decoration: none; font-weight: 700; font-size: 20px; letter-spacing: -0.01em; min-height: 44px; }
+.intent-page .brand .agendex-logo { gap: 10px; }
+.intent-page .brand .agendex-logo-symbol { width: 28px; height: 28px; background: currentColor; }
+.intent-page .top nav { display: flex; align-items: center; gap: clamp(14px, 3vw, 36px); font-size: 17px; font-weight: 600; }
+.intent-page .top nav .word { min-height: 44px; display: inline-flex; align-items: center; text-decoration-color: currentColor; }
+.intent-page .top nav .word:hover { text-decoration-thickness: 3px; }
+
+/* ---------- hero ---------- */
+.intent-page .hero {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: clamp(28px, 4vh, 56px);
+  padding-top: clamp(84px, 11vh, 120px);
+  padding-bottom: clamp(28px, 5vh, 48px);
+}
+.intent-page .intents {
+  align-self: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: clamp(56px, min(11vw, 15vh), 200px);
+  line-height: 0.88;
+  letter-spacing: -0.04em;
+}
+.intent-page .intent {
+  grid-area: 1 / 1;
+  align-self: start;           /* first line anchored; growth goes down into the reserved height */
+  visibility: hidden;
+  max-width: 15ch;
+  text-wrap: balance;
+}
+.intent-page .intent.is-on { visibility: visible; }
+.intent-page .intent .ln { display: block; white-space: nowrap; padding-block: 0.2em; margin-block: -0.2em; }
+.intent-page .intent .nm { font-weight: 420; font-stretch: 86%; }
+.intent-page .intent .to { font-weight: 240; font-stretch: 78%; }
+.intent-page .intent .cl { font-weight: var(--w-landed); font-stretch: var(--s-landed); }
+.intent-page .intent[data-land="local"] .cl { font-weight: var(--w-intent); font-stretch: var(--s-intent); }
+.intent-page.fonts-ok .intent .w,
+.intent-page.fonts-ok [data-freeze] .w { white-space: nowrap; }
+/* a locked line break inside a frozen demo line */
+.intent-page [data-freeze] .brk::before { content: "\A"; white-space: pre; }
+.intent-page .intent .ico { color: var(--bone); transform-origin: 0 100%; }
+.intent-page .rcpt {
+  display: block;
+  white-space: normal;
+  margin-top: 0.55em;
+  padding-block: 0.15em;
+  font-size: clamp(17px, 0.9vw + 11px, 26px);
+  line-height: 1.35;
+  letter-spacing: 0;
+  font-weight: 420;
+}
+.intent-page .rcpt .st { font-weight: 800; font-stretch: 100%; }
+.intent-page .intent[data-land="local"] .rcpt .st { font-weight: 330; font-stretch: 82%; }
+.intent-page .num-t { font-variant-numeric: tabular-nums; }
+.intent-page .hero-foot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px 56px; align-items: end; }
+@media (min-width: 960px) { .intent-page .hero-foot { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } }
+.intent-page .hero h1 { font-size: clamp(24px, 1.2vw + 16px, 34px); line-height: 1.08; letter-spacing: -0.02em; font-weight: 700; max-width: 24ch; text-wrap: balance; }
+.intent-page .hero .lede { margin-top: 10px; max-width: 40ch; }
+.intent-page .meta { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 15px; align-items: center; }
+.intent-page .meta .word { text-decoration-color: currentColor; display: inline-flex; align-items: center; min-height: 32px; }
+.intent-page .install { min-width: 0; }
+.intent-page .tabs { display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 16px; }
+.intent-page .tabs [role="tab"] { min-height: 32px; }
+.intent-page .cmd { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
+.intent-page .cmd code {
+  font-size: clamp(15px, 0.3vw + 13px, 17px);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 7px;
+  min-width: 0;
+}
+.intent-page .cmd .word { font-weight: 700; text-decoration-color: currentColor; font-size: 16px; min-height: 32px; }
+.intent-page .cmd .word:hover { text-decoration-thickness: 3px; }
+
+/* ---------- features: four verbs that demonstrate themselves ---------- */
+.intent-page .verbs { padding-block: clamp(72px, 12vh, 160px); }
+.intent-page .band {
+  min-height: 78vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: clamp(24px, 3.4vw, 48px);
+  padding-block: clamp(40px, 7vh, 88px);
+}
+@media (max-width: 700px) { .intent-page .band { min-height: 0; } }
+.intent-page .verb { font-size: clamp(64px, 23vw, 420px); line-height: 0.8; letter-spacing: -0.05em; margin-left: -0.06em; }
+.intent-page .band:nth-of-type(even) .verb { justify-self: end; margin-right: -0.02em; }
+.intent-page .demo-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px 64px; }
+@media (min-width: 960px) { .intent-page .demo-row { grid-template-columns: minmax(0, 8fr) minmax(0, 3fr); align-items: end; } }
+.intent-page .gloss { display: grid; gap: 12px; max-width: 34ch; }
+.intent-page .gloss p:first-child { font-size: clamp(21px, 0.8vw + 16px, 28px); line-height: 1.2; letter-spacing: -0.015em; font-weight: 600; text-wrap: pretty; }
+.intent-page .gloss .eg { font-size: 16px; }
+.intent-page .gloss code,
+.intent-page .demo code { overflow-wrap: anywhere; color: var(--acc); font-weight: 600; }
+.intent-page .gloss code { font-size: clamp(15px, 0.4vw + 13px, 18px); }
+
+.intent-page .demo { display: grid; gap: 14px; min-width: 0; }
+.intent-page .demo [data-freeze] { max-width: 100%; }
+.intent-page .query { font-size: clamp(22px, 1.6vw + 14px, 40px); font-weight: 700; color: var(--acc); letter-spacing: -0.02em; }
+.intent-page .passage {
+  font-size: clamp(27px, 3.9vw, 66px); line-height: 1.06; letter-spacing: -0.025em;
+  font-weight: 240; font-stretch: 78%; max-width: 24ch; text-wrap: pretty;
+}
+.intent-page .passage .hit { white-space: nowrap; font-weight: var(--w-landed); font-stretch: var(--s-landed); }
+.intent-page .src { font-size: 15px; }
+.intent-page .step { font-size: clamp(24px, 2.4vw + 12px, 50px); font-weight: 560; font-stretch: 90%; letter-spacing: -0.02em; line-height: 1.1; }
+.intent-page .commits { display: grid; gap: 4px; padding-left: 0.6em; }
+.intent-page .commits .c { font-size: clamp(26px, 4.8vw, 84px); line-height: 1; letter-spacing: -0.035em; }
+.intent-page .c-main { font-weight: var(--w-landed); font-stretch: var(--s-landed); }
+.intent-page .c-local { font-weight: var(--w-intent); font-stretch: var(--s-intent); }
+.intent-page .ask p { font-size: clamp(26px, 3.8vw, 66px); line-height: 1.05; letter-spacing: -0.03em; }
+.intent-page .ask .q { font-weight: var(--w-intent); font-stretch: var(--s-intent); }
+.intent-page .ask .a { font-weight: var(--w-landed); font-stretch: var(--s-landed); }
+.intent-page .ask .spk { font-weight: 480; font-stretch: 86%; }
+.intent-page .ask .ico { color: currentColor; }
+.intent-page .nb { white-space: nowrap; }
+.intent-page .fine a { white-space: nowrap; }
+.intent-page .typed code { font-size: clamp(17px, 1vw + 12px, 26px); }
+.intent-page .tw { display: inline-grid; }
+.intent-page .tw > span { grid-area: 1 / 1; }
+.intent-page .index-line { font-size: clamp(26px, 3.6vw, 62px); line-height: 1.06; letter-spacing: -0.03em; font-weight: 600; font-stretch: 88%; }
+.intent-page .index-line .ico { color: currentColor; }
+.intent-page .newdir { font-weight: var(--w-landed); font-stretch: var(--s-landed); color: var(--acc); }
+
+/* armed (JS, motion allowed) start states; static final state is the default above */
+.intent-page .demo .query,
+.intent-page .demo .c,
+.intent-page .demo .q,
+.intent-page .demo .a,
+.intent-page .demo .newdir {
+  transition: opacity 0.35s var(--ease-out) var(--d, 0s), transform 0.35s var(--ease-out) var(--d, 0s),
+              font-weight var(--hero-land) var(--ease-out) var(--dw, 0s), font-stretch var(--hero-land) var(--ease-out) var(--dw, 0s);
+}
+.intent-page .demo .hit { transition: font-weight var(--hero-land) var(--ease-out) 0.55s, font-stretch var(--hero-land) var(--ease-out) 0.55s; }
+.intent-page .demo.pre .query { opacity: 0; transform: translateY(0.3em); }
+.intent-page .demo.pre .hit { font-weight: 240; font-stretch: 78%; }
+.intent-page .trace .c-main { --d: 0.1s; --dw: 0.75s; }
+.intent-page .trace .c-local { --d: 0.4s; }
+.intent-page .demo.pre .c { opacity: 0; transform: translateX(-0.25em); }
+.intent-page .demo.pre .c-main { font-weight: var(--w-intent); font-stretch: var(--s-intent); }
+.intent-page .ask .a { --d: 0.7s; --dw: 1.15s; }
+.intent-page .demo.pre .q,
+.intent-page .demo.pre .a { opacity: 0; transform: translateY(0.25em); }
+.intent-page .demo.pre .a { font-weight: var(--w-intent); font-stretch: var(--s-intent); }
+.intent-page .add .newdir { --d: 0.05s; --dw: 0.45s; }
+.intent-page .demo.pre .newdir { opacity: 0; font-weight: var(--w-intent); font-stretch: var(--s-intent); }
+.intent-page .demo.typing .ghost { color: transparent; }
+.intent-page .measure,
+.intent-page .measure * { transition: none !important; }
+
+/* ---------- sources ---------- */
+.intent-page .sources { padding-block: clamp(96px, 14vh, 180px); }
+.intent-page .sources h2 { display: grid; gap: 8px; }
+.intent-page .sources .num { font-size: clamp(200px, 46vw, 760px); line-height: 0.74; letter-spacing: -0.06em; color: var(--acc); margin-left: -0.05em; }
+.intent-page .sources .num-cap { font-size: clamp(30px, 3.6vw, 64px); line-height: 1; letter-spacing: -0.03em; font-weight: 700; max-width: 20ch; text-wrap: balance; }
+.intent-page .roll { margin-top: clamp(48px, 8vh, 96px); font-size: clamp(30px, 5vw, 92px); line-height: 1.06; letter-spacing: -0.035em; hyphens: none; text-wrap: pretty; }
+.intent-page .ag { font: inherit; letter-spacing: inherit; line-height: inherit; color: inherit; white-space: nowrap; }
+.intent-page .ag .ico { width: 0.68em; height: 0.68em; margin-inline: 0.04em 0.14em; color: var(--bone); }
+.intent-page .nm-r { display: inline-grid; }
+.intent-page .nm-r > span,
+.intent-page .nm-r::after { grid-area: 1 / 1; }
+.intent-page .nm-r > span { font-weight: 700; font-stretch: 91%; transition: font-weight 0.3s var(--ease-out), font-stretch 0.3s var(--ease-out); }
+.intent-page .nm-r::after { content: attr(data-n); font-weight: 800; font-stretch: 100%; visibility: hidden; height: 0; overflow: hidden; }
+.intent-page .ag:hover .nm-r > span,
+.intent-page .ag:focus-visible .nm-r > span,
+.intent-page .ag.on .nm-r > span { font-weight: 800; font-stretch: 100%; }
+.intent-page .roll .rest { font-weight: 700; font-stretch: 91%; }
+.intent-page .roll .end { font-weight: var(--w-intent); font-stretch: var(--s-intent); }
+.intent-page .folder { margin-top: 28px; min-height: 2.8em; font-size: clamp(18px, 0.9vw + 13px, 28px); line-height: 1.3; }
+.intent-page .folder code { color: var(--acc); font-weight: 600; }
+.intent-page .folder b { font-weight: 800; }
+.intent-page .folder .f-out { display: inline-block; transition: opacity 0.25s var(--ease-out), transform 0.25s var(--ease-out); }
+.intent-page .folder .f-out.swap { opacity: 0.4; transform: translateY(0.2em); transition: none; }
+.intent-page .sources .after { margin-top: 20px; max-width: 46ch; }
+.intent-page .sources .after code { color: var(--acc); }
+
+/* ---------- pricing ---------- */
+.intent-page .free { background: transparent; isolation: isolate; min-height: 100vh; display: grid; align-content: center; padding-block: clamp(96px, 12vh, 140px) clamp(48px, 8vh, 96px); }
+.intent-page .free::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--orange); }
+.intent-page .tier { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(28px, 5vh, 56px); }
+.intent-page .tier h3 { font-size: clamp(26px, 1.4vw + 18px, 40px); line-height: 1; letter-spacing: -0.025em; font-weight: 700; text-wrap: balance; }
+.intent-page .side { display: grid; gap: 22px 64px; align-items: start; }
+.intent-page .side > div { display: grid; gap: 22px; align-content: start; }
+@media (min-width: 960px) { .intent-page .side { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); } }
+.intent-page .big {
+  font-size: clamp(150px, min(calc((100vw - 2 * var(--gutter)) / 1.66), 100vh), 1100px);
+  line-height: 0.8; padding-top: 0.06em; letter-spacing: -0.06em; margin-left: -0.06em; white-space: nowrap;
+}
+.intent-page .price-num { font-variant-numeric: tabular-nums; }
+.intent-page .per { font-size: clamp(40px, 5.6vw, 104px); line-height: 0.9; letter-spacing: -0.04em; font-weight: 300; font-stretch: 80%; text-wrap: balance; }
+.intent-page .runon { max-width: 52ch; font-size: clamp(19px, 0.5vw + 16px, 23px); line-height: 1.45; text-wrap: pretty; }
+.intent-page .cta {
+  display: inline-block; font-size: clamp(36px, 4.6vw, 84px); line-height: 1; letter-spacing: -0.035em; font-weight: 800;
+  text-decoration: underline; text-decoration-thickness: 0.08em; text-underline-offset: 0.12em;
+  min-height: 44px; text-wrap: balance; text-align: left;
+  transition: text-decoration-thickness 0.2s;
+}
+.intent-page .cta:hover { text-decoration-thickness: 0.14em; }
+.intent-page .pro { min-height: 100vh; display: grid; align-content: center; padding-block: clamp(96px, 12vh, 150px); }
+.intent-page .billing { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; font-size: 20px; position: relative; z-index: 2; }
+/* giant numerals: their glyph boxes overflow upward over nearby controls, so they never take clicks */
+.intent-page .big { pointer-events: none; }
+.intent-page .billing .word { min-height: 36px; }
+.intent-page .save { color: var(--acc); font-weight: 700; }
+.intent-page .price { transition: font-stretch 0.6s var(--ease-out), font-weight 0.6s var(--ease-out); }
+.intent-page .price.collapsed { font-stretch: var(--s-intent); font-weight: 200; transition: none; }
+.intent-page .fine { font-size: 16px; }
+.intent-page .fine a { text-decoration-thickness: 1px; text-underline-offset: 0.25em; font-weight: 700; }
+
+/* ---------- faq: open question light, answered heavy ---------- */
+.intent-page .faq { padding-block: clamp(96px, 14vh, 180px); }
+.intent-page .faq h2 { margin-bottom: clamp(40px, 7vh, 88px); }
+.intent-page .faq details { max-width: 1100px; }
+.intent-page .faq details + details { margin-top: clamp(26px, 4vh, 44px); }
+.intent-page .faq summary {
+  list-style: none; cursor: pointer;
+  display: flex; align-items: baseline; gap: 0.35em;
+  font-size: clamp(28px, 4vw, 56px); line-height: 1.02; letter-spacing: -0.03em;
+  font-weight: 320; font-stretch: 80%; text-wrap: balance;
+  transition: font-stretch 0.35s var(--ease-out), font-weight 0.35s var(--ease-out);
+}
+.intent-page .faq summary::-webkit-details-marker { display: none; }
+.intent-page .faq summary:hover { font-weight: 480; font-stretch: 88%; }
+.intent-page .faq details[open] summary { font-weight: 800; font-stretch: 100%; }
+.intent-page .faq summary svg { width: 0.5em; height: 0.5em; transition: transform 0.3s var(--ease-out); color: var(--acc); }
+.intent-page .faq details[open] summary svg { transform: rotate(45deg); }
+.intent-page .faq .ans { padding-top: 14px; padding-left: clamp(19px, 2.7vw, 38px); max-width: 60ch; }
+.intent-page .faq .ans code { color: var(--acc); font-weight: 600; }
+
+/* ---------- closing ---------- */
+.intent-page .close { padding-block: clamp(96px, 14vh, 180px) clamp(88px, 12vh, 150px); }
+.intent-page .close .display { max-width: 9ch; }
+.intent-page .close .tabs { margin-top: clamp(40px, 6vh, 72px); font-size: clamp(22px, 2.2vw, 36px); gap: 6px clamp(18px, 2.4vw, 40px); letter-spacing: -0.02em; }
+.intent-page .close .tabs [role="tab"] { min-height: 44px; }
+.intent-page .close .cmd { margin-top: 18px; }
+.intent-page .close .cmd code { font-size: clamp(16px, 1.1vw + 10px, 26px); text-underline-offset: 9px; }
+.intent-page .close .then { margin-top: 36px; max-width: 58ch; }
+.intent-page .close .then code { font-weight: 600; }
+.intent-page .then code,
+.intent-page .after code,
+.intent-page .ans code,
+.intent-page .folder code { white-space: nowrap; }
+
+/* ---------- footer ---------- */
+.intent-page .foot { padding: clamp(72px, 10vh, 120px) var(--gutter) 0; overflow: hidden; background: var(--bg); color: var(--fg); }
+.intent-page .foot nav ul { display: flex; flex-wrap: wrap; gap: 6px clamp(18px, 2.4vw, 36px); font-size: clamp(18px, 1vw + 12px, 24px); font-weight: 600; }
+.intent-page .foot nav a { display: inline-flex; min-height: 44px; align-items: center; text-decoration-color: currentColor; }
+.intent-page .foot nav a:hover { text-decoration-thickness: 3px; }
+.intent-page .foot .legal { margin-top: 18px; font-size: 16px; }
+.intent-page .crop {
+  margin-top: clamp(48px, 8vh, 96px); height: 0.6em;
+  font-size: calc((100vw - 2 * var(--gutter)) / 3.52);
+  line-height: 0.8; letter-spacing: -0.065em; font-weight: 800; color: var(--violet);
+  margin-left: -0.04em; white-space: nowrap; overflow: hidden; user-select: none;
+}
+
+/* ---------- menu: items arrive as intentions, land on hover/focus ---------- */
+.intent-page .menu {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 14px var(--gutter) 40px; border: 0;
+  background: var(--bg); color: var(--fg); overflow-y: auto;
+}
+.intent-page .menu::backdrop { background: transparent; }
+.intent-page .menu-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.intent-page .menu-head .word { font-size: 17px; font-weight: 600; min-height: 44px; text-decoration-color: currentColor; }
+.intent-page .menu ul { margin-top: clamp(20px, 4vh, 48px); }
+.intent-page .menu li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.6em; }
+.intent-page .menu li > a,
+.intent-page .menu li > button {
+  display: inline-block;
+  font-size: clamp(44px, min(9vw, 9vh), 140px); line-height: 0.98; letter-spacing: -0.04em;
+  font-weight: var(--w-intent); font-stretch: var(--s-intent); text-decoration: none;
+  transition: font-stretch 0.4s var(--ease-out), font-weight 0.4s var(--ease-out), color 0.2s;
+}
+.intent-page .menu li > a:hover,
+.intent-page .menu li > a:focus-visible,
+.intent-page .menu li > button:hover,
+.intent-page .menu li > button:focus-visible { font-weight: var(--w-landed); font-stretch: var(--s-landed); color: var(--acc); }
+.intent-page .menu .desc { font-size: clamp(15px, 0.6vw + 12px, 20px); opacity: 0; transform: translateX(-0.4em); transition: opacity 0.3s var(--ease-out), transform 0.3s var(--ease-out); }
+.intent-page .menu li:hover .desc,
+.intent-page .menu li:focus-within .desc { opacity: 1; transform: none; }
+@media (max-width: 700px) { .intent-page .menu .desc { display: none; } }
+.intent-page .menu[open] li { animation: intent-rise 0.5s var(--ease-out) both; animation-delay: calc(var(--i) * 30ms); }
+@keyframes intent-rise { from { opacity: 0; transform: translateY(0.4em); } }
+
+/* ---------- login: a field, not a card ---------- */
+.intent-page .login {
+  position: fixed; inset: auto 0 0 0; width: 100%; max-width: none; height: auto; max-height: 100%;
+  min-height: min(84vh, 760px);
+  margin: 0; border: 0; padding: clamp(36px, 7vh, 72px) var(--gutter) clamp(28px, 5vh, 56px);
+  background: var(--bg); color: var(--fg); overflow-y: auto;
+}
+.intent-page .login::backdrop { background: color-mix(in oklab, var(--ink) 62%, transparent); }
+.intent-page .login[open] { animation: intent-lift 0.45s var(--ease-out) both; }
+@keyframes intent-lift { from { transform: translateY(6%); } }
+.intent-page .login form { display: grid; gap: 20px; max-width: 1100px; }
+.intent-page .login h2 { font-size: clamp(48px, 8vw, 150px); line-height: 0.86; letter-spacing: -0.045em; font-weight: 800; text-wrap: balance; }
+.intent-page .login .intro { max-width: 46ch; font-size: clamp(19px, 0.6vw + 15px, 24px); }
+.intent-page .login label { margin-top: 12px; font-weight: 700; font-size: 17px; }
+.intent-page .login input {
+  width: 100%; min-height: 56px; padding: 6px 0;
+  font-family: var(--mono); font-size: clamp(22px, 2.6vw, 44px);
+  background: transparent; border: 0; border-radius: 0;
+  box-shadow: inset 0 -2px 0 currentColor;
+}
+.intent-page .login input::placeholder { color: inherit; opacity: 0.62; }
+.intent-page .login input:focus-visible { outline: none; box-shadow: inset 0 -5px 0 currentColor; }
+.intent-page .login input[aria-invalid="true"] { box-shadow: inset 0 -5px 0 currentColor; }
+.intent-page .login .hint { font-size: 16px; }
+.intent-page .login .hint code { font-weight: 600; color: var(--acc); }
+.intent-page .login .err { font-weight: 800; font-size: 18px; min-height: 1.4em; }
+.intent-page .login .actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 40px; margin-top: 8px; }
+.intent-page .login .actions .word { font-size: 20px; font-weight: 600; text-decoration-color: currentColor; min-height: 44px; }
+
+/* ---------- motion: scroll-driven stretch + the orange flood ---------- */
+@keyframes intent-stretch { from { font-stretch: 75%; font-weight: 260; } }
+@keyframes intent-flood { from { clip-path: inset(22% 14% 0 14%); } to { clip-path: inset(0 0 0 0); } }
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .intent-page .stretch { animation: intent-stretch linear none; animation-timeline: view(); animation-range: entry 0% cover 42%; }
+    .intent-page .free { view-timeline: --flood block; }
+    .intent-page .free::before { animation: intent-flood linear none; animation-timeline: --flood; animation-range: entry 0% entry 85%; }
+  }
+  /* no scroll timelines (Firefox): an IntersectionObserver adds .in */
+  .intent-page.is-io .stretch { font-stretch: 75%; font-weight: 260; transition: font-stretch 1.1s var(--ease-out), font-weight 1.1s var(--ease-out); }
+  .intent-page.is-io .stretch.in { font-stretch: 92%; font-weight: 790; }
+  .intent-page.is-io .free::before { clip-path: inset(22% 14% 0 14%); transition: clip-path 1.1s var(--ease-out); }
+  .intent-page.is-io .free.in::before { clip-path: inset(0 0 0 0); }
+  .intent-page.is-stacked main > .field { position: sticky; top: var(--stick, 0px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intent-page *,
+  .intent-page *::before,
+  .intent-page *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  .intent-page .intents { display: block; font-size: clamp(40px, min(6.4vw, 9vh), 120px); }
+  .intent-page .intent { display: none; visibility: visible; max-width: 22ch; }
+  .intent-page .intent:nth-child(-n+3) { display: block; }
+  .intent-page .intent + .intent { margin-top: 0.3em; }
+  .intent-page .intent .rcpt { margin-top: 0.4em; }
+  .intent-page .pause { display: none !important; }
+}
