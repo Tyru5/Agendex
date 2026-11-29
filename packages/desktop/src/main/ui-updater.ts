@@ -116,6 +116,8 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
   let promptShown = false;
   let staged: UiManifest | null = null;
   let awaitingBootConfirmation = false;
+  /** A renderer already reported in; activating a bundle now would switch it underneath. */
+  let rendererStarted = false;
   let state: UiUpdateState = supported ? { status: 'idle' } : { status: 'unsupported' };
 
   function setState(next: UiUpdateState) {
@@ -337,8 +339,14 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
 
     async activateDeferredAtBoot() {
       if (!supported) return;
-      const { deferredRevision } = store.readState();
+      const { deferredRevision, quarantined } = store.readState();
       if (deferredRevision === null) return;
+      // Nothing to wait for if the bundle is already unusable locally.
+      if (!store.hasBundle(deferredRevision) || quarantined.includes(deferredRevision)) {
+        log(`ui-update: deferred bundle ${deferredRevision} is no longer usable; discarding`);
+        store.discardDeferred();
+        return;
+      }
 
       // The feed may have moved (rollback, kill switch) while the app was
       // closed. Bounded wait: an unreachable feed keeps the bundle deferred for
@@ -362,6 +370,12 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
         return;
       }
 
+      if (rendererStarted) {
+        log(
+          `ui-update: a window loaded before deferred bundle ${deferredRevision} was confirmed; keeping it deferred`,
+        );
+        return;
+      }
       const revision = store.activateDeferred();
       if (revision === null) return;
       log(`ui-update: applying bundle ${revision} deferred from the previous session`);
@@ -373,11 +387,13 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
     },
 
     notifyRendererReady() {
+      rendererStarted = true;
       awaitingBootConfirmation = false;
       store.confirmActive();
     },
 
     notifyLoadFailure() {
+      rendererStarted = true;
       if (!awaitingBootConfirmation) return;
       const { revision } = store.readState();
       if (revision === null) return;

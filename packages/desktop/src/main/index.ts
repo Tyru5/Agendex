@@ -74,6 +74,13 @@ let backendConnection: DesktopBackendConnection | null = null;
 let localApiToken = '';
 let rendererTargetUrl = '';
 let backendBoot: Promise<void> | null = null;
+/**
+ * Settles once a bundle deferred with "Later" has been activated or kept
+ * deferred at launch. Every path that starts the backend (boot, Dock
+ * `activate`, second instance, `open-url`) awaits it, so no window can load
+ * the old UI and then have the bundle switched underneath it.
+ */
+let deferredUiSettled: Promise<void> = Promise.resolve();
 let shutdownPromise: Promise<void> | null = null;
 let authSessionGeneration = 0;
 const windowsEnvRuntime = process.platform === 'win32' ? createWindowsEnvRuntime(is.dev) : null;
@@ -143,6 +150,7 @@ function createWindow(): void {
 }
 
 async function ensureBackend() {
+  await deferredUiSettled;
   const clientDistDir = resolveBackendClientDistDir();
   desktopBackend.setClientDistDir(clientDistDir);
   if (backendConnection) return;
@@ -632,8 +640,8 @@ if (!gotLock) {
     // Before anything is served: a bundle still marked pending from the last run
     // never reported a successful boot, so treat it as broken and fall back.
     uiUpdater.reconcilePendingVerify();
-    // Never rejects; awaited below so a deferred bundle is settled before serving.
-    const deferredUiSettled = uiUpdater.activateDeferredAtBoot();
+    // Never rejects; ensureBackend() awaits it before serving anything.
+    deferredUiSettled = uiUpdater.activateDeferredAtBoot();
     uiUpdater.start();
 
     const bootstrapAuthGeneration = authSessionGeneration;
@@ -643,7 +651,6 @@ if (!gotLock) {
         if (creds && isAuthSessionGenerationCurrent(bootstrapAuthGeneration)) {
           void syncDaemonSession(creds);
         }
-        await deferredUiSettled;
         await startBackendWindowAndDrainProtocolCallbacks();
       })
       .catch((err) => {

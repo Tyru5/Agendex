@@ -905,6 +905,9 @@ function isLivePlannotatorMetadata(metadata: unknown): boolean {
   );
 }
 
+/** Rows read per continuity key; one key maps to a handful of session rows. */
+const MAX_SUPERSEDE_INDEXED_PER_KEY = 50;
+
 async function markSupersededPlannotatorSessions(
   ctx: MutationCtx,
   {
@@ -931,19 +934,29 @@ async function markSupersededPlannotatorSessions(
   const candidateKeys = new Set(plannotatorContinuityKeys(metadata, filePath));
   if (candidateKeys.size === 0) return;
 
-  // Scan the owner's plans rather than relying solely on the
-  // `by_owner_plannotatorContinuityKey` index: legacy rows synced before that
-  // column existed are indexed under `undefined`, and rows whose local identity
-  // changed may have been indexed under a different fallback key (e.g. `path:`
-  // before a stable `source:` existed). Matching on each row's freshly derived
-  // canonical key against the candidate set catches all of these. Only
-  // live-session upserts reach this path, so the scan is bounded in practice and
-  // additionally capped (by count and bytes) for safety. Newest first: live
-  // sessions being superseded are recent, so the cap only ever excludes old
-  // plans that cannot be active live sessions.
-  const ownerPlans = await takeNewestOwnerPlansWithinBudget(ctx, ownerId);
+  // Rows stored under any candidate key come straight from the
+  // `by_owner_plannotatorContinuityKey` index, so they are found however many
+  // (or however large) newer plans exist. The index alone is not enough:
+  // legacy rows synced before that column existed are indexed under
+  // `undefined`, and rows whose local identity changed may be indexed under a
+  // different fallback key (e.g. `path:` before a stable `source:` existed).
+  // A newest-first owner scan, capped by count and bytes, covers those; live
+  // sessions being superseded are recent, so the cap only excludes old plans.
+  const candidates = new Map<Id<'plans'>, Doc<'plans'>>();
+  for (const key of candidateKeys) {
+    const indexed = await ctx.db
+      .query('plans')
+      .withIndex('by_owner_plannotatorContinuityKey', (q) =>
+        q.eq('ownerId', ownerId).eq('plannotatorContinuityKey', key),
+      )
+      .take(MAX_SUPERSEDE_INDEXED_PER_KEY);
+    for (const plan of indexed) candidates.set(plan._id, plan);
+  }
+  for (const plan of await takeNewestOwnerPlansWithinBudget(ctx, ownerId)) {
+    candidates.set(plan._id, plan);
+  }
 
-  for (const plan of ownerPlans) {
+  for (const plan of candidates.values()) {
     if (plan._id === canonicalPlanId || plan.localPlanId === canonicalLocalPlanId) continue;
     if (!isLivePlannotatorMetadata(plan.metadata)) continue;
     // Supersede when the two rows share ANY continuity identifier, not just when

@@ -112,3 +112,71 @@ test('sync payload size limits measure bytes and name the offending field', () =
     }),
   ).toMatchObject({ field: 'metadata' });
 });
+
+test('a new live session supersedes its predecessor even behind many large newer plans', async () => {
+  const t = await subscribedT();
+  const live = (localSession: string) => ({
+    plannotator: {
+      kind: 'live-session',
+      writebackCapable: true,
+      liveness: 'live',
+      sourcePlanPath: '/repo/plans/auth.md',
+      sessionPath: `/tmp/${localSession}.json`,
+    },
+  });
+  const oldId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-old',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth',
+    format: 'markdown',
+    metadata: live('old'),
+  });
+  await t.run(async (ctx) => {
+    await ctx.db.insert('plannotatorWritebacks', {
+      ownerId: 'owner',
+      planId: oldId,
+      localPlanId: 'session-old',
+      feedback: 'Please revise',
+      source: 'agendex-cloud',
+      status: 'pending',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    });
+  });
+  // Six newer ~900 KB plans push the old session past the byte-capped scan.
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 6; i++) {
+      await ctx.db.insert('plans', {
+        ownerId: 'owner',
+        localPlanId: `big-${i}`,
+        agent: 'claude',
+        title: `Big ${i}`,
+        content: 'x'.repeat(900_000),
+        format: 'markdown',
+        version: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+  });
+
+  const newId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-new',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth v2',
+    format: 'markdown',
+    metadata: live('new'),
+  });
+
+  const old = await t.run((ctx) => ctx.db.get(oldId));
+  expect(old?.metadata).toMatchObject({
+    plannotator: { liveness: 'ended', supersededByPlanId: newId },
+  });
+  const writebacks = await t.run((ctx) => ctx.db.query('plannotatorWritebacks').collect());
+  expect(writebacks.map((row) => row.localPlanId)).toEqual(['session-new']);
+});

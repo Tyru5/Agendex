@@ -554,3 +554,19 @@ test('an unreachable feed at launch keeps the bundle deferred instead of activat
   await makeUpdater().activateDeferredAtBoot();
   expect(store.resolveActiveDir()).toBe(store.bundleDir(SHIPPED_REVISION + 100));
 });
+
+test('a window that loads during the launch feed check keeps the bundle deferred', async () => {
+  await makeUpdater().checkForUpdates();
+
+  const relaunched = makeUpdater();
+  const settling = relaunched.activateDeferredAtBoot();
+  // E.g. a second-instance launch rendered the current UI before the check finished.
+  relaunched.notifyRendererReady();
+  await settling;
+
+  expect(store.resolveActiveDir()).toBe(shippedDir);
+  expect(store.readState()).toMatchObject({
+    pendingVerify: false,
+    deferredRevision: SHIPPED_REVISION + 100,
+  });
+});
