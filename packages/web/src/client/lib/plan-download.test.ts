@@ -109,6 +109,7 @@ function fakePrintDocument() {
     open: () => calls.push('open'),
     write: (html: string) => written.push(html),
     close: () => calls.push('close'),
+    readyState: 'complete' as DocumentReadyState,
   };
   const frameWindow = {
     addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
@@ -174,4 +175,14 @@ test('printPlanPdf removes the frame when printing throws', () => {
   };
   expect(() => printPlanPdf(printablePlan, fake.doc)).toThrow('print blocked');
   expect(fake.calls).toContain('remove');
+});
+
+test('printPlanPdf waits for the frame to load when the document is not complete yet', () => {
+  const fake = fakePrintDocument();
+  fake.frameDocument.readyState = 'loading';
+  printPlanPdf(printablePlan, fake.doc);
+  expect(fake.calls).not.toContain('print');
+
+  fake.listeners.get('load')?.();
+  expect(fake.calls.slice(-2)).toEqual(['focus', 'print']);
 });

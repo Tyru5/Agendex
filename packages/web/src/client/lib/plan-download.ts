@@ -225,8 +225,26 @@ export function printPlanPdf(plan: PlanDownloadInput, doc: Document = document):
     frameDocument.write(createPlanHtmlDocument(plan));
     frameDocument.close();
     frameWindow.addEventListener('afterprint', remove, { once: true });
-    frameWindow.focus();
-    frameWindow.print();
+    const print = (): void => {
+      frameWindow.focus();
+      frameWindow.print();
+    };
+    // The written document is self-contained, so it is normally complete at
+    // once; otherwise print when it finishes loading, as the popup flow did.
+    if (frameDocument.readyState === 'complete') print();
+    else {
+      frameWindow.addEventListener(
+        'load',
+        () => {
+          try {
+            print();
+          } catch {
+            remove();
+          }
+        },
+        { once: true },
+      );
+    }
   } catch (error) {
     remove();
     throw error;

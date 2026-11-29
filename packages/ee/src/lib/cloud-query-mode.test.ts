@@ -4,6 +4,7 @@ import {
   canManageCustomPlanSources,
   canUseTechDependencyChart,
   canUseCloudPlanMetadata,
+  listsOwnCloudPlans,
   shouldQueryCloudPlanTags,
 } from './cloud-query-mode.ts';
 
@@ -63,4 +64,21 @@ test('invited reviewers skip subscriber-only metadata queries without losing wor
   expect(canUsePersonalCloudMetadata('cloud', true, 'owner')).toBe(true);
   expect(canUsePersonalCloudMetadata('cloud', false, 'owner')).toBe(false);
   expect(canUsePersonalCloudMetadata('local', true, 'owner')).toBe(false);
+});
+
+test('cleanup ownership follows whose plans are listed, including lapsed workspace members', () => {
+  const owns = (role: 'owner' | 'member' | 'none', canAccessCloud: boolean) =>
+    listsOwnCloudPlans({ mode: 'cloud', isLoading: false, role, canAccessCloud });
+  expect(owns('owner', true)).toBe(true);
+  // Lapsed owner, never-subscribed user, and a member whose workspace also lapsed see their own plans.
+  expect(owns('none', false)).toBe(true);
+  expect(owns('member', false)).toBe(true);
+  // A member of an active workspace reads the owner's plans and cannot clean them up.
+  expect(owns('member', true)).toBe(false);
+  expect(
+    listsOwnCloudPlans({ mode: 'local', isLoading: false, role: 'none', canAccessCloud: false }),
+  ).toBe(false);
+  expect(
+    listsOwnCloudPlans({ mode: 'cloud', isLoading: true, role: 'none', canAccessCloud: false }),
+  ).toBe(false);
 });

@@ -131,3 +131,63 @@ test('stale, foreign or malformed tag ids from the URL match nothing instead of 
   });
   expect(mixed.map((entry) => entry.tagId)).toEqual([red]);
 });
+
+test('duplicate or excess tag ids from the URL are trimmed, not rejected', async () => {
+  const { t, red } = await setup();
+  const owner = t.withIdentity({ subject: 'owner' });
+  const result = await owner.query(api.planTags.getPlanTagMembershipsForTags, {
+    tagIds: Array.from({ length: 60 }, () => red),
+  });
+  expect(result.map((entry) => entry.tagId)).toEqual([red]);
+});
+
+test('selecting tags whose plans together exceed the row budget fails explicitly', async () => {
+  const t = convexTest(schema, modules);
+  const tagIds = await t.run(async (ctx) => {
+    const now = Date.now();
+    await ctx.db.insert('subscriptions', {
+      userId: 'owner',
+      stripeCustomerId: 'cus_owner',
+      stripeSubscriptionId: 'sub_owner',
+      status: 'active',
+      plan: 'monthly',
+      currentPeriodEnd: now + 1_000_000,
+      cancelAtPeriodEnd: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const planId = await ctx.db.insert('plans', {
+      ownerId: 'owner',
+      agent: 'claude',
+      title: 'Plan',
+      content: '# Plan',
+      format: 'markdown',
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const ids = [];
+    // Each tag is under the per-tag cap; together they pass the 16,000-row budget.
+    for (const name of ['a', 'b', 'c']) {
+      const tagId = await ctx.db.insert('tags', {
+        ownerId: 'owner',
+        name,
+        nameLc: name,
+        createdAt: now,
+      });
+      for (let i = 0; i < 5_400; i++) {
+        await ctx.db.insert('planTags', { ownerId: 'owner', planId, tagId, createdAt: now });
+      }
+      ids.push(tagId);
+    }
+    return ids;
+  });
+  const owner = t.withIdentity({ subject: 'owner' });
+
+  await expect(
+    owner.query(api.planTags.getPlanTagMembershipsForTags, { tagIds: tagIds.slice(0, 2) }),
+  ).resolves.toHaveLength(2);
+  await expect(owner.query(api.planTags.getPlanTagMembershipsForTags, { tagIds })).rejects.toThrow(
+    /Too many tagged plans selected/,
+  );
+}, 120_000);

@@ -360,6 +360,12 @@ export function SharePlanDialog({
           </div>
         )}
 
+        {!canCreateLinks && !hasLinks && (
+          <p className="share-reveal mt-5 mb-2 text-[12.5px] text-tertiary" role="status">
+            {shareLinks === undefined ? 'Loading share links…' : 'This plan has no share links.'}
+          </p>
+        )}
+
         {hasLinks && (
           <div className="share-reveal mb-5 [--share-delay:60ms]">
             <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-tertiary mb-2">

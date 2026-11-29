@@ -632,7 +632,8 @@ if (!gotLock) {
     // Before anything is served: a bundle still marked pending from the last run
     // never reported a successful boot, so treat it as broken and fall back.
     uiUpdater.reconcilePendingVerify();
-    uiUpdater.activateDeferredAtBoot();
+    // Never rejects; awaited below so a deferred bundle is settled before serving.
+    const deferredUiSettled = uiUpdater.activateDeferredAtBoot();
     uiUpdater.start();
 
     const bootstrapAuthGeneration = authSessionGeneration;
@@ -642,6 +643,7 @@ if (!gotLock) {
         if (creds && isAuthSessionGenerationCurrent(bootstrapAuthGeneration)) {
           void syncDaemonSession(creds);
         }
+        await deferredUiSettled;
         await startBackendWindowAndDrainProtocolCallbacks();
       })
       .catch((err) => {

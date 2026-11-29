@@ -63,6 +63,7 @@ let promptAnswer: boolean;
 let prompts: number;
 let sentinels: (() => void)[];
 let bundleDownloads: number;
+let feedOffline: boolean;
 
 function publish(revision: number, minShellVersion = '1.0.0') {
   const bundle = makeBundle(revision, minShellVersion);
@@ -80,6 +81,7 @@ function publish(revision: number, minShellVersion = '1.0.0') {
 }
 
 const fakeFetch: FetchLike = async (url) => {
+  if (feedOffline) throw new Error('network down');
   if (url.startsWith(BUNDLE_URL)) {
     bundleDownloads += 1;
     return feed.bundle
@@ -146,6 +148,7 @@ beforeEach(() => {
   promptAnswer = false;
   sentinels = [];
   bundleDownloads = 0;
+  feedOffline = false;
   publish(SHIPPED_REVISION + 100);
 });
 
@@ -448,7 +451,7 @@ test('a bundle deferred with "Later" is applied at the next launch, as the promp
   // Next launch: a fresh updater over the same userData.
   const relaunched = makeUpdater();
   relaunched.reconcilePendingVerify();
-  relaunched.activateDeferredAtBoot();
+  await relaunched.activateDeferredAtBoot();
 
   expect(store.resolveActiveDir()).toBe(store.bundleDir(SHIPPED_REVISION + 100));
   expect(store.readState()).toMatchObject({ pendingVerify: true, deferredRevision: null });
@@ -466,7 +469,7 @@ test('a deferred bundle that is gone or quarantined is discarded at launch', asy
   await makeUpdater().checkForUpdates();
   rmSync(store.bundleDir(SHIPPED_REVISION + 100), { recursive: true, force: true });
 
-  makeUpdater().activateDeferredAtBoot();
+  await makeUpdater().activateDeferredAtBoot();
 
   expect(store.resolveActiveDir()).toBe(shippedDir);
   expect(store.readState().deferredRevision).toBeNull();
@@ -487,7 +490,7 @@ test('the kill switch also drops a bundle deferred with "Later"', async () => {
   await updater.checkForUpdates();
   expect(store.readState().deferredRevision).toBeNull();
 
-  makeUpdater().activateDeferredAtBoot();
+  await makeUpdater().activateDeferredAtBoot();
   expect(store.resolveActiveDir()).toBe(shippedDir);
 });
 
@@ -517,6 +520,37 @@ test('a deferred bundle the feed later withdraws is not activated at the next la
   await updater.checkForUpdates();
   expect(store.readState().deferredRevision).toBeNull();
 
-  makeUpdater().activateDeferredAtBoot();
+  await makeUpdater().activateDeferredAtBoot();
+  expect(store.resolveActiveDir()).toBe(store.bundleDir(SHIPPED_REVISION + 100));
+});
+
+test('a deferred bundle withdrawn while the app was closed is discarded at launch', async () => {
+  promptAnswer = true;
+  const updater = makeUpdater();
+  await updater.checkForUpdates();
+  updater.notifyRendererReady();
+  promptAnswer = false;
+  publish(SHIPPED_REVISION + 200);
+  await updater.checkForUpdates();
+  expect(store.readState().deferredRevision).toBe(SHIPPED_REVISION + 200);
+
+  // App quits; the signed feed rolls back before the next launch.
+  publish(SHIPPED_REVISION + 100);
+  await makeUpdater().activateDeferredAtBoot();
+
+  expect(store.readState().deferredRevision).toBeNull();
+  expect(store.resolveActiveDir()).toBe(store.bundleDir(SHIPPED_REVISION + 100));
+});
+
+test('an unreachable feed at launch keeps the bundle deferred instead of activating it', async () => {
+  await makeUpdater().checkForUpdates();
+  feedOffline = true;
+
+  await makeUpdater().activateDeferredAtBoot();
+
+  expect(store.resolveActiveDir()).toBe(shippedDir);
+  expect(store.readState().deferredRevision).toBe(SHIPPED_REVISION + 100);
+  feedOffline = false;
+  await makeUpdater().activateDeferredAtBoot();
   expect(store.resolveActiveDir()).toBe(store.bundleDir(SHIPPED_REVISION + 100));
 });

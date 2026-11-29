@@ -126,6 +126,7 @@ import { planTagMembershipsById } from './lib/plan-tag-memberships.ts';
 import {
   canManageCustomPlanSources,
   canUseCloudPlanMetadata,
+  listsOwnCloudPlans,
   canUsePersonalCloudMetadata,
   canUseTechDependencyChart,
   shouldQueryCloudPlanTags,
@@ -2358,9 +2359,13 @@ function useDashboard({
   const cloudPlanState = useCloudPlanPreferences();
   const canManageLocalPlanSources = canManageCustomPlanSources(mode, isPro, canSwitchMode);
   // Cleanup (delete plans, list/revoke share links) works for owners whose Pro
-  // has lapsed; workspace members only read the owner's plans.
-  const ownsCloudPlans =
-    mode === 'cloud' && !isWorkspaceAccessLoading && workspaceRole !== 'member';
+  // has lapsed; members of an active workspace only read the owner's plans.
+  const ownsCloudPlans = listsOwnCloudPlans({
+    mode,
+    isLoading: isWorkspaceAccessLoading,
+    role: workspaceRole,
+    canAccessCloud: isPro,
+  });
   const canManageCloudPlanSources = ownsCloudPlans && !canManageLocalPlanSources;
   const canShowPlanSourcesAction = canManageLocalPlanSources || canManageCloudPlanSources;
 

@@ -24,6 +24,8 @@ const DEFAULT_INITIAL_DELAY_MS = 15_000;
  * a slow cold start on a loaded machine must not look like a broken bundle.
  */
 const DEFAULT_BOOT_SENTINEL_MS = 20_000;
+/** Longest launch delay spent confirming a deferred bundle is still offered. */
+const DEFAULT_BOOT_FEED_TIMEOUT_MS = 4_000;
 
 export interface UiReloadPromptResult {
   reloadNow: boolean;
@@ -51,6 +53,7 @@ export interface UiUpdaterOptions {
   readonly checkIntervalMs?: number;
   readonly initialDelayMs?: number;
   readonly bootSentinelMs?: number;
+  readonly bootFeedTimeoutMs?: number;
   readonly setIntervalFn?: ScheduleFn;
   readonly setTimeoutFn?: ScheduleFn;
   readonly now?: () => number;
@@ -71,10 +74,11 @@ export interface UiUpdater {
    */
   reconcilePendingVerify: () => void;
   /**
-   * Called at boot after `reconcilePendingVerify`, before the server starts
-   * serving: activates a bundle the user deferred with "Later".
+   * Called at boot after `reconcilePendingVerify`; await it before the server
+   * starts serving. Activates a bundle the user deferred with "Later", but only
+   * once the signed feed confirms it is still the offered revision.
    */
-  activateDeferredAtBoot: () => void;
+  activateDeferredAtBoot: () => Promise<void>;
   /** The renderer mounted successfully on the active bundle. */
   notifyRendererReady: () => void;
   /** The window failed to load; treat the active bundle as broken. */
@@ -99,6 +103,7 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
     checkIntervalMs = DEFAULT_CHECK_INTERVAL_MS,
     initialDelayMs = DEFAULT_INITIAL_DELAY_MS,
     bootSentinelMs = DEFAULT_BOOT_SENTINEL_MS,
+    bootFeedTimeoutMs = DEFAULT_BOOT_FEED_TIMEOUT_MS,
     setIntervalFn = setInterval,
     setTimeoutFn = setTimeout,
     now = Date.now,
@@ -330,8 +335,33 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
       store.quarantine(revision);
     },
 
-    activateDeferredAtBoot() {
+    async activateDeferredAtBoot() {
       if (!supported) return;
+      const { deferredRevision } = store.readState();
+      if (deferredRevision === null) return;
+
+      // The feed may have moved (rollback, kill switch) while the app was
+      // closed. Bounded wait: an unreachable feed keeps the bundle deferred for
+      // a later launch rather than activating something possibly withdrawn.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const manifest = await Promise.race([
+        fetchSignedManifest({ feedUrl, publicKeyPem, fetchImpl, log, now }),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), bootFeedTimeoutMs);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (!manifest) {
+        log(
+          `ui-update: could not confirm deferred bundle ${deferredRevision}; keeping it deferred`,
+        );
+        return;
+      }
+      if (manifest.pinToShipped || manifest.revision !== deferredRevision) {
+        log(`ui-update: feed no longer offers deferred bundle ${deferredRevision}; discarding it`);
+        store.discardDeferred();
+        return;
+      }
+
       const revision = store.activateDeferred();
       if (revision === null) return;
       log(`ui-update: applying bundle ${revision} deferred from the previous session`);
