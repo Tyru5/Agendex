@@ -36,9 +36,9 @@ import {
 } from './planVisibility';
 import { ensureBaselinePlanVersion, planContentChanged, recordPlanVersion } from './planVersioning';
 import {
-  approximatePlanBytes,
-  OWNER_PLAN_SCAN_MAX_BYTES,
-  takeNewestOwnerPlansWithinBudget,
+  createPlanReadBudget,
+  takeNewestByContinuityKeys,
+  takeNewestOwnerPlansFromBudget,
 } from './ownerPlanScan';
 import { stripLocalIpFromMetadata } from './privacy';
 import { resolvePublishedPlansOwnerId } from './plans';
@@ -909,9 +909,6 @@ function isLivePlannotatorMetadata(metadata: unknown): boolean {
   );
 }
 
-/** Rows read per continuity key; one key maps to a handful of session rows. */
-const MAX_SUPERSEDE_INDEXED_PER_KEY = 50;
-
 async function markSupersededPlannotatorSessions(
   ctx: MutationCtx,
   {
@@ -948,32 +945,15 @@ async function markSupersededPlannotatorSessions(
   // recent, so its cap only excludes old plans. Both reads share one byte
   // budget (every plan doc carries its full content) and run newest first, so
   // ended sessions piling up under a key cannot hide the live one.
+  const budget = createPlanReadBudget();
   const candidates = new Map<Id<'plans'>, Doc<'plans'>>();
-  let bytesRead = 0;
-  for (const key of candidateKeys) {
-    if (bytesRead >= OWNER_PLAN_SCAN_MAX_BYTES) break;
-    let readForKey = 0;
-    for await (const plan of ctx.db
-      .query('plans')
-      .withIndex('by_owner_plannotatorContinuityKey', (q) =>
-        q.eq('ownerId', ownerId).eq('plannotatorContinuityKey', key),
-      )
-      .order('desc')) {
-      candidates.set(plan._id, plan);
-      bytesRead += approximatePlanBytes(plan);
-      readForKey++;
-      if (readForKey >= MAX_SUPERSEDE_INDEXED_PER_KEY || bytesRead >= OWNER_PLAN_SCAN_MAX_BYTES) {
-        break;
-      }
-    }
+  for (const plan of await takeNewestByContinuityKeys(ctx, ownerId, candidateKeys, budget)) {
+    candidates.set(plan._id, plan);
   }
-  const remainingBytes = OWNER_PLAN_SCAN_MAX_BYTES - bytesRead;
-  if (remainingBytes > 0) {
-    for (const plan of await takeNewestOwnerPlansWithinBudget(ctx, ownerId, {
-      maxBytes: remainingBytes,
-    })) {
-      candidates.set(plan._id, plan);
-    }
+  // If the indexed rows used up the budget, the fallback is skipped: rows under
+  // a legacy or empty key are then left for a later sync to supersede.
+  for (const plan of await takeNewestOwnerPlansFromBudget(ctx, ownerId, budget)) {
+    candidates.set(plan._id, plan);
   }
 
   for (const plan of candidates.values()) {

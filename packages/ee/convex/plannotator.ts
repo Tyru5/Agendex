@@ -11,7 +11,12 @@ import {
 } from './_generated/server';
 import { authComponent } from './auth';
 import { refreshFilePlanMentionDuplicates } from './filePlanMentionIndex';
-import { takeNewestOwnerPlansWithinBudget } from './ownerPlanScan';
+import {
+  chargePlanRead,
+  createPlanReadBudget,
+  takeNewestByContinuityKeys,
+  takeNewestOwnerPlansFromBudget,
+} from './ownerPlanScan';
 import { requireFeature } from './entitlements';
 import { plannotatorWritebackValidator } from './validators';
 
@@ -135,6 +140,10 @@ async function findCurrentLivePlannotatorPlan(
 ): Promise<Doc<'plans'>> {
   const liveCandidates: Doc<'plans'>[] = [];
   const seen = new Set<string>();
+  // Every plan doc carries its full content, so all three steps share one read
+  // budget to stay inside the per-transaction read limit.
+  const budget = createPlanReadBudget();
+  chargePlanRead(budget, plan);
   // Candidate keys span the requested plan AND every row reached via supersession
   // pointers, so resolution covers continuity-key scheme changes (e.g. legacy
   // `path:` rows superseded by `source:` rows) that key lookups alone cannot
@@ -157,6 +166,7 @@ async function findCurrentLivePlannotatorPlan(
     const nextId = getSupersededByPlanId(current);
     if (!nextId || visited.has(nextId)) break;
     const next = await ctx.db.get(nextId as Id<'plans'>);
+    if (next) chargePlanRead(budget, next);
     if (!next || next.ownerId !== ownerId) break;
     visited.add(next._id);
     current = next;
@@ -169,20 +179,14 @@ async function findCurrentLivePlannotatorPlan(
   //    set intersection so a replacement indexed under any shared key — across
   //    `source:`/`path:` scheme changes — is found. Symmetric with cli.ts.
   if (keySet.size === 0) return plan;
-  for (const key of keySet) {
-    const rows = await ctx.db
-      .query('plans')
-      .withIndex('by_owner_plannotatorContinuityKey', (q) =>
-        q.eq('ownerId', ownerId).eq('plannotatorContinuityKey', key),
-      )
-      .collect();
-    for (const row of rows) {
-      if (seen.has(row._id)) continue;
-      seen.add(row._id);
-      if (!planHasLivePlannotatorMetadata(row)) continue;
-      if (!plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey))) continue;
-      liveCandidates.push(row);
-    }
+  // Newest first per key, so the newest live session (the one that wins) is
+  // read even when many ended sessions share its key.
+  for (const row of await takeNewestByContinuityKeys(ctx, ownerId, keySet, budget)) {
+    if (seen.has(row._id)) continue;
+    seen.add(row._id);
+    if (!planHasLivePlannotatorMetadata(row)) continue;
+    if (!plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey))) continue;
+    liveCandidates.push(row);
   }
 
   // Last resort: when nothing was found via pointers or the continuity-key index,
@@ -191,7 +195,7 @@ async function findCurrentLivePlannotatorPlan(
   // under `source:` is invisible to a lookup by an ended row's `path:` key — the
   // scan recovers that link.
   if (deepScan && liveCandidates.length === 0) {
-    const ownerPlans = await takeNewestOwnerPlansWithinBudget(ctx, ownerId);
+    const ownerPlans = await takeNewestOwnerPlansFromBudget(ctx, ownerId, budget);
     for (const row of ownerPlans) {
       if (seen.has(row._id)) continue;
       seen.add(row._id);

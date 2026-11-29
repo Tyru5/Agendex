@@ -38,3 +38,66 @@ export async function takeNewestOwnerPlansWithinBudget(
   }
   return plans;
 }
+
+/** Plans read per continuity key; one key maps to a handful of session rows. */
+export const CONTINUITY_KEY_SCAN_MAX_PER_KEY = 50;
+
+/** Bytes left for one function's plan reads; shared across its scans. */
+export interface PlanReadBudget {
+  remainingBytes: number;
+}
+
+export function createPlanReadBudget(maxBytes = OWNER_PLAN_SCAN_MAX_BYTES): PlanReadBudget {
+  return { remainingBytes: maxBytes };
+}
+
+/** Charges an already-read plan against the budget. */
+export function chargePlanRead(budget: PlanReadBudget, plan: Doc<'plans'>): void {
+  budget.remainingBytes -= approximatePlanBytes(plan);
+}
+
+/**
+ * The owner's plans stored under any of `keys` on `by_owner_plannotatorContinuityKey`,
+ * newest first per key, charged to `budget`. Newest first so ended sessions
+ * piling up under a key cannot hide the live one; the budget keeps rows that
+ * each carry full content inside the per-transaction read limit.
+ */
+export async function takeNewestByContinuityKeys(
+  ctx: Pick<QueryCtx, 'db'>,
+  ownerId: string,
+  keys: Iterable<string>,
+  budget: PlanReadBudget,
+  maxPerKey = CONTINUITY_KEY_SCAN_MAX_PER_KEY,
+): Promise<Doc<'plans'>[]> {
+  const plans: Doc<'plans'>[] = [];
+  for (const key of keys) {
+    if (budget.remainingBytes <= 0) break;
+    let readForKey = 0;
+    for await (const plan of ctx.db
+      .query('plans')
+      .withIndex('by_owner_plannotatorContinuityKey', (q) =>
+        q.eq('ownerId', ownerId).eq('plannotatorContinuityKey', key),
+      )
+      .order('desc')) {
+      plans.push(plan);
+      chargePlanRead(budget, plan);
+      readForKey++;
+      if (readForKey >= maxPerKey || budget.remainingBytes <= 0) break;
+    }
+  }
+  return plans;
+}
+
+/** `takeNewestOwnerPlansWithinBudget` limited to (and charged to) what `budget` has left. */
+export async function takeNewestOwnerPlansFromBudget(
+  ctx: Pick<QueryCtx, 'db'>,
+  ownerId: string,
+  budget: PlanReadBudget,
+): Promise<Doc<'plans'>[]> {
+  if (budget.remainingBytes <= 0) return [];
+  const plans = await takeNewestOwnerPlansWithinBudget(ctx, ownerId, {
+    maxBytes: budget.remainingBytes,
+  });
+  for (const plan of plans) chargePlanRead(budget, plan);
+  return plans;
+}
