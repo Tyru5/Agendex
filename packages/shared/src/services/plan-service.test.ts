@@ -1016,3 +1016,54 @@ test('an indexed plan keeps its restore when its reported source path is not on 
     delete process.env.AGENDEX_OVERRIDE_DELETE_GRACE_MS;
   }
 });
+
+// Periodic polls ran a synchronous `$HOME` walk on every pass (every 2-60 s).
+test('periodic scans reuse a recent project discovery walk; explicit scans re-walk', async () => {
+  const home = await useTempHome('agendex-discovery-reuse-');
+  process.chdir(home);
+  const parsedDirs: string[] = [];
+  const adapter: AgentAdapter = {
+    agent: 'plannotator',
+    writable: false,
+    getSearchPaths: () => [],
+    getWatchPaths: () => [],
+    matches: (filePath) => filePath.endsWith('.md'),
+    parse: async (filePath) => {
+      parsedDirs.push(parse(filePath).dir);
+      return [];
+    },
+    write: async () => false,
+  };
+  setActiveAdapters([adapter]);
+
+  await mkdir(join(home, 'first', '@plans'), { recursive: true });
+  await writeFile(join(home, 'first', '@plans', 'a.md'), '# A', 'utf-8');
+  await scan();
+  const firstDir = await realpath(join(home, 'first', '@plans'));
+  expect(parsedDirs).toContain(firstDir);
+
+  // A project created after the last walk: a poll keeps using the cached walk...
+  await mkdir(join(home, 'second', '@plans'), { recursive: true });
+  await writeFile(join(home, 'second', '@plans', 'b.md'), '# B', 'utf-8');
+  const secondDir = await realpath(join(home, 'second', '@plans'));
+  parsedDirs.length = 0;
+  await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
+  expect(parsedDirs).toContain(firstDir);
+  expect(parsedDirs).not.toContain(secondDir);
+
+  // ...while an explicit scan re-walks and finds it.
+  parsedDirs.length = 0;
+  await scan();
+  expect(parsedDirs).toContain(secondDir);
+});
+
+test('discoverProjectPlanDirs reuses a walk only within maxAgeMs', async () => {
+  const home = await useTempHome('agendex-discovery-age-');
+  process.chdir(home);
+  await mkdir(join(home, 'one', '@plans'), { recursive: true });
+  expect(discoverProjectPlanDirs()).toHaveLength(1);
+
+  await mkdir(join(home, 'two', '@plans'), { recursive: true });
+  expect(discoverProjectPlanDirs({ maxAgeMs: 60_000 })).toHaveLength(1);
+  expect(discoverProjectPlanDirs({ maxAgeMs: 0 })).toHaveLength(2);
+});

@@ -698,7 +698,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
   if (SYNC_RESCAN_INTERVAL_MS > 0) {
     setInterval(() => {
       void (async () => {
-        await scan({ queueIfBusy: false });
+        await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
         await enqueueChangedPlans(getAll());
         await reconcileLivePlannotatorSessions(getAll());
       })().catch((err) => {
@@ -726,7 +726,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     // drops them once the PID is gone) and publish their "ended" state.
     setInterval(() => {
       void (async () => {
-        await scan({ queueIfBusy: false });
+        await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
         await enqueueChangedPlans(getAll());
         await reconcileLivePlannotatorSessions(getAll());
       })().catch((err) => {
@@ -741,7 +741,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
         pollingLiveSessions = true;
         void (async () => {
           if (!getAll().some((plan) => isLivePlannotatorMetadata(plan.metadata))) return;
-          await scan({ queueIfBusy: false });
+          await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
           const refreshedLive = getAll().filter((plan) => isLivePlannotatorMetadata(plan.metadata));
           await enqueueChangedPlans(refreshedLive);
         })()

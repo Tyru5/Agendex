@@ -93,7 +93,7 @@ export function buildAgendexApp(options: BuildAgendexAppOptions): BuiltAgendexAp
       let lastFingerprint = buildFingerprint();
       setInterval(() => {
         void (async () => {
-          await scan({ queueIfBusy: false });
+          await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
           const fp = buildFingerprint();
           if (fp !== lastFingerprint) {
             lastFingerprint = fp;
