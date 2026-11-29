@@ -35,7 +35,11 @@ import {
   metadataWithPlanValueAssessment,
 } from './planVisibility';
 import { ensureBaselinePlanVersion, planContentChanged, recordPlanVersion } from './planVersioning';
-import { takeNewestOwnerPlansWithinBudget } from './ownerPlanScan';
+import {
+  approximatePlanBytes,
+  OWNER_PLAN_SCAN_MAX_BYTES,
+  takeNewestOwnerPlansWithinBudget,
+} from './ownerPlanScan';
 import { stripLocalIpFromMetadata } from './privacy';
 import { resolvePublishedPlansOwnerId } from './plans';
 import { hasActiveSubscriptionForUserId } from './subscriptions';
@@ -940,20 +944,36 @@ async function markSupersededPlannotatorSessions(
   // legacy rows synced before that column existed are indexed under
   // `undefined`, and rows whose local identity changed may be indexed under a
   // different fallback key (e.g. `path:` before a stable `source:` existed).
-  // A newest-first owner scan, capped by count and bytes, covers those; live
-  // sessions being superseded are recent, so the cap only excludes old plans.
+  // A newest-first owner scan covers those; live sessions being superseded are
+  // recent, so its cap only excludes old plans. Both reads share one byte
+  // budget (every plan doc carries its full content) and run newest first, so
+  // ended sessions piling up under a key cannot hide the live one.
   const candidates = new Map<Id<'plans'>, Doc<'plans'>>();
+  let bytesRead = 0;
   for (const key of candidateKeys) {
-    const indexed = await ctx.db
+    if (bytesRead >= OWNER_PLAN_SCAN_MAX_BYTES) break;
+    let readForKey = 0;
+    for await (const plan of ctx.db
       .query('plans')
       .withIndex('by_owner_plannotatorContinuityKey', (q) =>
         q.eq('ownerId', ownerId).eq('plannotatorContinuityKey', key),
       )
-      .take(MAX_SUPERSEDE_INDEXED_PER_KEY);
-    for (const plan of indexed) candidates.set(plan._id, plan);
+      .order('desc')) {
+      candidates.set(plan._id, plan);
+      bytesRead += approximatePlanBytes(plan);
+      readForKey++;
+      if (readForKey >= MAX_SUPERSEDE_INDEXED_PER_KEY || bytesRead >= OWNER_PLAN_SCAN_MAX_BYTES) {
+        break;
+      }
+    }
   }
-  for (const plan of await takeNewestOwnerPlansWithinBudget(ctx, ownerId)) {
-    candidates.set(plan._id, plan);
+  const remainingBytes = OWNER_PLAN_SCAN_MAX_BYTES - bytesRead;
+  if (remainingBytes > 0) {
+    for (const plan of await takeNewestOwnerPlansWithinBudget(ctx, ownerId, {
+      maxBytes: remainingBytes,
+    })) {
+      candidates.set(plan._id, plan);
+    }
   }
 
   for (const plan of candidates.values()) {

@@ -180,3 +180,128 @@ test('a new live session supersedes its predecessor even behind many large newer
   const writebacks = await t.run((ctx) => ctx.db.query('plannotatorWritebacks').collect());
   expect(writebacks.map((row) => row.localPlanId)).toEqual(['session-new']);
 });
+
+const SOURCE_KEY = 'source:/repo/plans/auth.md';
+
+function liveSession(localSession: string) {
+  return {
+    plannotator: {
+      kind: 'live-session',
+      writebackCapable: true,
+      liveness: 'live',
+      sourcePlanPath: '/repo/plans/auth.md',
+      sessionPath: `/tmp/${localSession}.json`,
+    },
+  };
+}
+
+async function limitedT(transactionLimits: { bytesRead: number } | true = true) {
+  const t = convexTest({ schema, modules, transactionLimits });
+  await t.run(async (ctx) => {
+    const now = Date.now();
+    await ctx.db.insert('subscriptions', {
+      userId: 'owner',
+      stripeCustomerId: 'cus_1',
+      stripeSubscriptionId: 'sub_1',
+      status: 'active',
+      plan: 'monthly',
+      currentPeriodEnd: now + 1_000_000,
+      cancelAtPeriodEnd: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+  return t;
+}
+
+async function insertEndedSessions(
+  t: Awaited<ReturnType<typeof limitedT>>,
+  count: number,
+  content: string,
+) {
+  // One transaction per row: fixtures are subject to the same write limits.
+  for (let i = 0; i < count; i++) {
+    await t.run(async (ctx) => {
+      await ctx.db.insert('plans', {
+        ownerId: 'owner',
+        localPlanId: `ended-${i}`,
+        agent: 'plannotator',
+        title: 'Auth plan',
+        content,
+        format: 'markdown',
+        version: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        plannotatorContinuityKey: SOURCE_KEY,
+        metadata: {
+          plannotator: {
+            ...liveSession(`ended-${i}`).plannotator,
+            liveness: 'ended',
+            writebackCapable: false,
+          },
+        },
+      });
+    });
+  }
+}
+
+test('many large ended sessions under one key stay within the transaction read limit', async () => {
+  // Tighter than Convex's 16 MiB so the budget (~4 MB plus one plan) is what passes.
+  const t = await limitedT({ bytesRead: 8 * 1024 * 1024 });
+  await insertEndedSessions(t, 20, 'x'.repeat(900_000));
+
+  await expect(
+    t.mutation(internal.cli.upsertPlan, {
+      ownerId: 'owner',
+      localPlanId: 'session-new',
+      agent: 'plannotator',
+      title: 'Auth plan',
+      content: '# Auth',
+      format: 'markdown',
+      metadata: liveSession('new'),
+    }),
+  ).resolves.toBeTruthy();
+});
+
+test('the live predecessor is found newest-first behind piled-up ended sessions', async () => {
+  const t = await limitedT();
+  await insertEndedSessions(t, 60, '# Auth (ended)');
+  const oldId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-old',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth',
+    format: 'markdown',
+    metadata: liveSession('old'),
+  });
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 6; i++) {
+      await ctx.db.insert('plans', {
+        ownerId: 'owner',
+        localPlanId: `big-${i}`,
+        agent: 'claude',
+        title: `Big ${i}`,
+        content: 'x'.repeat(900_000),
+        format: 'markdown',
+        version: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+  });
+
+  const newId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-new',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth v2',
+    format: 'markdown',
+    metadata: liveSession('new'),
+  });
+
+  expect((await t.run((ctx) => ctx.db.get(oldId)))?.metadata).toMatchObject({
+    plannotator: { liveness: 'ended', supersededByPlanId: newId },
+  });
+});
