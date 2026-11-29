@@ -363,7 +363,7 @@ export function SharePlanDialog({
         {hasLinks && (
           <div className="share-reveal mb-5 [--share-delay:60ms]">
             <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-tertiary mb-2">
-              Active links
+              {canCreateLinks ? 'Active links' : 'Paused links'}
             </p>
             <div className="rounded-xl border border-border divide-y divide-border bg-bg overflow-hidden">
               {shareLinks.map((link: ShareLinkRow, rowIndex: number) => {
@@ -441,14 +441,17 @@ export function SharePlanDialog({
                       </div>
                     ) : (
                       <div key="revoke-actions" className="share-reveal flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyLink(link.token)}
-                          className={`py-1.5 px-3 text-[12px] font-medium font-[inherit] rounded-lg border border-border bg-text text-bg cursor-pointer ${btnMotion}`}
-                        >
-                          {copiedToken === link.token ? 'Copied link' : 'Copy link'}
-                        </button>
-                        {canNativeShare && (
+                        {/* Paused links do not open, so only offer revoking them. */}
+                        {canCreateLinks && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyLink(link.token)}
+                            className={`py-1.5 px-3 text-[12px] font-medium font-[inherit] rounded-lg border border-border bg-text text-bg cursor-pointer ${btnMotion}`}
+                          >
+                            {copiedToken === link.token ? 'Copied link' : 'Copy link'}
+                          </button>
+                        )}
+                        {canCreateLinks && canNativeShare && (
                           <button
                             type="button"
                             onClick={() => trySystemShare(url, plan.title)}

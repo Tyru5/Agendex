@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { is } from '@electron-toolkit/utils';
 import { BrowserWindow, shell } from 'electron';
-import { resolveNavigationAction, shouldOpenWindowExternally } from './desktop-navigation.ts';
+import { createNavigationGuard, shouldOpenWindowExternally } from './desktop-navigation.ts';
 import { installDesktopForceReloadShortcut } from './desktop-reload.ts';
 import { installDesktopPageZoomShortcuts } from './desktop-zoom.ts';
 import { loadWithRetry } from './window-loader.ts';
@@ -45,12 +45,9 @@ export function createDesktopWindow(getAppUrl: () => string, onClosed: () => voi
     return { action: 'deny' };
   });
 
-  const guardNavigation = (event: Electron.Event, url: string) => {
-    const action = resolveNavigationAction(getAppUrl(), url);
-    if (action === 'allow') return;
-    event.preventDefault();
-    if (action === 'open-externally') void shell.openExternal(url);
-  };
+  const guardNavigation = createNavigationGuard(getAppUrl, (url) => {
+    void shell.openExternal(url);
+  });
   window.webContents.on('will-navigate', guardNavigation);
   // Server-side redirects skip will-navigate; apply the same policy to them.
   window.webContents.on('will-redirect', guardNavigation);

@@ -32,8 +32,11 @@ env:
   UI_CHANNEL_TAG: desktop-ui-channel
 
 jobs:
+  # The kill switch (pin_to_shipped) skips CI: it must work during the
+  # incident it exists for, even when main is red.
   ci:
     name: CI
+    if: ${{ inputs.pin_to_shipped != true }}
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -41,6 +44,7 @@ jobs:
   publish:
     name: Publish UI bundle
     needs: ci
+    if: ${{ always() && (needs.ci.result == 'success' || (inputs.pin_to_shipped == true && needs.ci.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

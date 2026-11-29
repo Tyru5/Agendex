@@ -3,6 +3,7 @@ import { convexTest } from 'convex-test';
 import { expect, test, vi } from 'vitest';
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import { planTagMembershipsById } from '../src/lib/plan-tag-memberships';
 import schema from './schema';
 
 vi.mock('./auth', () => ({
@@ -25,7 +26,8 @@ vi.mock('./auth', () => ({
 
 const modules = import.meta.glob('./**/*.ts');
 
-const PLAN_COUNT = 200;
+// Past both the old 100-id cap and Convex's 1,024-key object limit.
+const PLAN_COUNT = 1_100;
 
 async function setup() {
   const t = convexTest(schema, modules);
@@ -62,7 +64,7 @@ async function setup() {
         updatedAt: now,
       });
       plans.push(planId);
-      if (i % 2 === 0) {
+      if (i % 2 === 0 || i < 1_050) {
         await ctx.db.insert('planTags', { ownerId: 'owner', planId, tagId: red, createdAt: now });
       }
       if (i % 3 === 0) {
@@ -74,30 +76,58 @@ async function setup() {
   return { t, ...ids };
 }
 
-test('tag filter resolves memberships for more plans than a plan-id query allows', async () => {
+test('tag filter resolves memberships for more plans than one Convex object can hold', async () => {
   const { t, red, blue, plans } = await setup();
   const owner = t.withIdentity({ subject: 'owner' });
 
   const result = await owner.query(api.planTags.getPlanTagMembershipsForTags, {
     tagIds: [red, blue],
   });
+  const byPlan = planTagMembershipsById(result);
+  if (!byPlan) throw new Error('expected memberships');
 
-  const expected = plans.filter((_, i) => i % 2 === 0 || i % 3 === 0);
-  expect(Object.keys(result).sort()).toEqual([...expected].sort());
+  const redPlans = plans.filter((_, i) => i % 2 === 0 || i < 1_050);
+  expect(redPlans.length).toBeGreaterThan(1_024);
+  expect(result.find((entry) => entry.tagId === red)?.planIds.sort()).toEqual([...redPlans].sort());
+  const expected = plans.filter((_, i) => i % 2 === 0 || i < 1_050 || i % 3 === 0);
+  expect([...byPlan.keys()].sort()).toEqual([...expected].sort());
   const [plan0, , , plan3] = plans;
   if (!plan0 || !plan3) throw new Error('expected plans');
-  expect(result[plan0]).toEqual(
-    [{ _id: red }, { _id: blue }].sort((a, b) => (a._id < b._id ? -1 : 1)),
-  );
-  expect(result[plan3]).toEqual([{ _id: blue }]);
-  expect(expected.length).toBeGreaterThan(100);
+  expect(
+    byPlan
+      .get(plan0)
+      ?.map((tag) => tag._id)
+      .sort(),
+  ).toEqual([red, blue].sort());
+  expect(
+    byPlan
+      .get(plan3)
+      ?.map((tag) => tag._id)
+      .sort(),
+  ).toEqual([red, blue].sort());
 });
 
-test('tag filter rejects tags the caller does not own', async () => {
+test('stale, foreign or malformed tag ids from the URL match nothing instead of throwing', async () => {
   const { t, red, foreign } = await setup();
   const owner = t.withIdentity({ subject: 'owner' });
+  const deleted = await t.run(async (ctx) => {
+    const id = await ctx.db.insert('tags', {
+      ownerId: 'owner',
+      name: 'gone',
+      nameLc: 'gone',
+      createdAt: 0,
+    });
+    await ctx.db.delete(id);
+    return id;
+  });
 
   await expect(
-    owner.query(api.planTags.getPlanTagMembershipsForTags, { tagIds: [red, foreign] }),
-  ).rejects.toThrow('Tag not found');
+    owner.query(api.planTags.getPlanTagMembershipsForTags, {
+      tagIds: ['not-a-tag-id', foreign, deleted],
+    }),
+  ).resolves.toEqual([]);
+  const mixed = await owner.query(api.planTags.getPlanTagMembershipsForTags, {
+    tagIds: ['not-a-tag-id', red],
+  });
+  expect(mixed.map((entry) => entry.tagId)).toEqual([red]);
 });

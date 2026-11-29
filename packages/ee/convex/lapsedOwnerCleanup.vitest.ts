@@ -103,8 +103,14 @@ test('a lapsed owner can still list and revoke share links', async () => {
   expect(await owner.query(api.sharing.getShareLinks, { planId })).toEqual([]);
 });
 
-test('a lapsed owner can delete their comments and plans', async () => {
+test('a lapsed owner can list and delete comments but not write new ones', async () => {
   const { t, owner, planId, commentId } = await setupLapsedOwner();
+
+  const comments = await owner.query(api.comments.getComments, { planId });
+  expect(comments.map((comment) => comment._id)).toEqual([commentId]);
+  await expect(owner.mutation(api.comments.addComment, { planId, body: 'new' })).rejects.toThrow(
+    /Cloud Pro subscription required/,
+  );
 
   await owner.mutation(api.comments.deleteComment, { commentId });
   expect(await t.run((ctx) => ctx.db.get(commentId))).toBeNull();
@@ -161,14 +167,14 @@ test('deleteMyPlansBySource works without a subscription and resumes from its cu
   const owner = t.withIdentity({ subject: 'owner' });
 
   let done = false;
-  let cursor: number | undefined;
+  let cursor: number | undefined = 0;
   let calls = 0;
   let deleted = 0;
   while (!done) {
-    const result = await owner.mutation(api.plans.deleteMyPlansBySource, {
-      customDir: '/plans/a/',
-      cursor,
-    });
+    const result: { deleted: number; done: boolean; cursor?: number } = await owner.mutation(
+      api.plans.deleteMyPlansBySource,
+      { customDir: '/plans/a/', cursor },
+    );
     if (!result.done) {
       // Resumes strictly forward: the cursor never moves backwards.
       expect(result.cursor).toBeDefined();
@@ -184,4 +190,79 @@ test('deleteMyPlansBySource works without a subscription and resumes from its cu
   expect(deleted).toBe(matching.length);
   const remaining = await t.run((ctx) => ctx.db.query('plans').collect());
   expect(remaining.map((plan) => plan._id).sort()).toEqual([...others].sort());
+});
+
+async function drainDeleteBySource(
+  owner: ReturnType<TestConvex['withIdentity']>,
+  startCursor: number | undefined,
+): Promise<{ calls: number; deleted: number; firstScanCursor?: number }> {
+  let done = false;
+  let cursor = startCursor;
+  let calls = 0;
+  let deleted = 0;
+  let firstScanCursor: number | undefined;
+  while (!done) {
+    const result: { deleted: number; done: boolean; cursor?: number } = await owner.mutation(
+      api.plans.deleteMyPlansBySource,
+      { customDir: '/plans/a', cursor },
+    );
+    if (calls === 0) firstScanCursor = result.cursor;
+    deleted += result.deleted;
+    done = result.done;
+    cursor = startCursor === undefined ? undefined : result.cursor;
+    calls++;
+    if (calls > 50) throw new Error('deleteMyPlansBySource did not finish');
+  }
+  return { calls, deleted, firstScanCursor };
+}
+
+test('callers without a cursor (older dashboards) still finish', async () => {
+  const t = make();
+  await insertSubscription(t, 'owner', 'canceled');
+  // More non-matching rows up front than one bounded call reads.
+  for (let i = 0; i < 40; i++)
+    await insertPlan(t, 'owner', { source: 'custom-dir', customDir: '/b' });
+  for (let i = 0; i < 4; i++)
+    await insertPlan(t, 'owner', { source: 'custom-dir', customDir: '/plans/a' });
+  const owner = t.withIdentity({ subject: 'owner' });
+
+  const { deleted } = await drainDeleteBySource(owner, undefined);
+
+  expect(deleted).toBe(4);
+  expect(await t.run(async (ctx) => (await ctx.db.query('plans').collect()).length)).toBe(40);
+});
+
+test('bounded deleteMyPlansBySource stops at the byte budget before the doc cap', async () => {
+  const t = make();
+  await insertSubscription(t, 'owner', 'canceled');
+  const big = 'x'.repeat(900_000);
+  const bigIds: Array<Id<'plans'>> = [];
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 10; i++) {
+      bigIds.push(
+        await ctx.db.insert('plans', {
+          ownerId: 'owner',
+          agent: 'claude',
+          title: `Big ${i}`,
+          content: big,
+          format: 'markdown',
+          version: 1,
+          createdAt: i,
+          updatedAt: i,
+          metadata: { source: 'custom-dir', customDir: '/b' },
+        }),
+      );
+    }
+  });
+  await insertPlan(t, 'owner', { source: 'custom-dir', customDir: '/plans/a' });
+  const owner = t.withIdentity({ subject: 'owner' });
+  const bigTimes = await t.run(async (ctx) =>
+    Promise.all(bigIds.map(async (id) => (await ctx.db.get(id))?._creationTime ?? 0)),
+  );
+
+  const { deleted, firstScanCursor } = await drainDeleteBySource(owner, 0);
+
+  // ~4 MB of ~900 KB plans: the first call stops after five, well before ten.
+  expect(firstScanCursor).toBe(bigTimes[4]);
+  expect(deleted).toBe(1);
 });

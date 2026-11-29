@@ -8,6 +8,7 @@ import { authComponent } from './auth';
 import { requireFeature } from './entitlements';
 import { deletePlanRelatedData } from './planDeletion';
 import { refreshFilePlanMentions } from './filePlanMentionIndex';
+import { approximatePlanBytes } from './ownerPlanScan';
 import { normalizePlanSourcePath, planMatchesSource } from './planSourcePath';
 import { findSharedPlanAccess, shareAccessProofValidator } from './shareAccess';
 import {
@@ -558,14 +559,21 @@ const DELETE_SOURCE_BATCH_SIZE = 3;
  * per-transaction read budget even when few rows match the source.
  */
 const DELETE_SOURCE_SCAN_LIMIT = 25;
+/** Approximate plan bytes read per call (see OWNER_PLAN_SCAN_MAX_BYTES). */
+const DELETE_SOURCE_SCAN_MAX_BYTES = 4 * 1024 * 1024;
 
 /**
  * Deletes a bounded batch of the caller's plans synced from one custom source
- * dir. Callers repeat, passing back `cursor`, until `done` is true: matching
- * server-side covers rows beyond whatever page of plans the client has loaded,
- * the batch bound keeps each call inside transaction limits for large sources,
- * and the cursor (an `_creationTime` lower bound on the owner index) means each
- * call resumes where the last stopped instead of rescanning from the start.
+ * dir. Callers repeat until `done` is true: matching server-side covers rows
+ * beyond whatever page of plans the client has loaded, and the batch bound
+ * keeps each call's deletes inside transaction limits for large sources.
+ *
+ * Callers start with `cursor: 0` and pass back the returned `cursor`. Each call
+ * then resumes where the last stopped (an `_creationTime` lower bound on the
+ * owner index) and reads at most DELETE_SOURCE_SCAN_LIMIT plans or
+ * DELETE_SOURCE_SCAN_MAX_BYTES, whichever comes first. Calls without a cursor
+ * (dashboards built before it existed) keep the old rescan-from-the-start
+ * behaviour, which their loop relies on to finish.
  *
  * Owners can run this without an active subscription: removing data is cleanup.
  */
@@ -583,26 +591,37 @@ export const deleteMyPlansBySource = mutation({
       throw new ConvexError('customDir is required');
     }
 
+    const cursor = args.cursor;
+    const bounded = cursor !== undefined;
     const matches: Array<Id<'plans'>> = [];
     let scanned = 0;
+    let bytes = 0;
     let lastScannedCreationTime: number | undefined;
     let scanComplete = true;
     // `gte` (not `gt`): a non-matching row at the cursor is re-read once, but a
     // row sharing that `_creationTime` can never be skipped.
-    const cursor = args.cursor;
     for await (const plan of ctx.db
       .query('plans')
       .withIndex('by_owner', (q) =>
-        cursor === undefined
-          ? q.eq('ownerId', user._id)
-          : q.eq('ownerId', user._id).gte('_creationTime', cursor),
+        bounded
+          ? q.eq('ownerId', user._id).gte('_creationTime', cursor)
+          : q.eq('ownerId', user._id),
       )) {
       scanned++;
+      bytes += approximatePlanBytes(plan);
       lastScannedCreationTime = plan._creationTime;
       if (planMatchesSource(plan.metadata, target)) {
         matches.push(plan._id);
       }
-      if (matches.length >= DELETE_SOURCE_BATCH_SIZE || scanned >= DELETE_SOURCE_SCAN_LIMIT) {
+      if (matches.length >= DELETE_SOURCE_BATCH_SIZE) {
+        scanComplete = false;
+        break;
+      }
+      const overBudget =
+        scanned >= DELETE_SOURCE_SCAN_LIMIT || bytes >= DELETE_SOURCE_SCAN_MAX_BYTES;
+      // Only stop where the next call's cursor moves forward; otherwise rows
+      // sharing one `_creationTime` could make every call re-read the same set.
+      if (bounded && overBudget && plan._creationTime > cursor) {
         scanComplete = false;
         break;
       }
@@ -616,7 +635,7 @@ export const deleteMyPlansBySource = mutation({
     return {
       deleted: matches.length,
       done: scanComplete,
-      ...(!scanComplete && lastScannedCreationTime !== undefined
+      ...(bounded && !scanComplete && lastScannedCreationTime !== undefined
         ? { cursor: lastScannedCreationTime }
         : {}),
     };

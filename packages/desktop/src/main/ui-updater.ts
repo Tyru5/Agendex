@@ -165,6 +165,16 @@ export function createUiUpdater(options: UiUpdaterOptions): UiUpdater {
       return;
     }
 
+    // A "Later" bundle applies only while the feed still offers it: when the
+    // signed feed moves to another revision (newer, or a rollback), the
+    // deferred one must not activate at the next launch.
+    const { deferredRevision } = store.readState();
+    if (deferredRevision !== null && deferredRevision !== manifest.revision) {
+      log(`ui-update: feed moved off deferred bundle ${deferredRevision}; discarding it`);
+      store.discardDeferred();
+      if (staged?.revision === deferredRevision) staged = null;
+    }
+
     // The shipped UI already outranks the feed — the normal state right after an
     // app update, whose bundled client is newer than the last UI publish. The
     // store refuses to serve a bundle that does not beat the shipped floor (see

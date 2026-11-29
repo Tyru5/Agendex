@@ -160,7 +160,7 @@ export async function runMcpServer(args: string[]): Promise<number> {
     // Same safety net as the daemon: pick up plan directories created after
     // launch and sources the watcher doesn't cover (e.g. the hook spool).
     every(parseEnvMs('AGENDEX_SYNC_RESCAN_INTERVAL_MS', DEFAULT_SYNC_RESCAN_INTERVAL_MS), () => {
-      void scan({ queueIfBusy: false }).catch(() => {});
+      void scan({ queueIfBusy: false, reuseDiscoveredDirs: true }).catch(() => {});
     });
     let watchKey = collectWatchPaths().join('\0');
     every(

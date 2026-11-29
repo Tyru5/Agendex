@@ -501,3 +501,22 @@ test('a newer publish after "Later" is downloaded and offered again', async () =
   expect(bundleDownloads).toBe(2);
   expect(store.readState().deferredRevision).toBe(SHIPPED_REVISION + 300);
 });
+
+test('a deferred bundle the feed later withdraws is not activated at the next launch', async () => {
+  // Serving 100, user defers 200, then the signed feed rolls back to 100.
+  promptAnswer = true;
+  const updater = makeUpdater();
+  await updater.checkForUpdates();
+  updater.notifyRendererReady();
+  promptAnswer = false;
+  publish(SHIPPED_REVISION + 200);
+  await updater.checkForUpdates();
+  expect(store.readState().deferredRevision).toBe(SHIPPED_REVISION + 200);
+
+  publish(SHIPPED_REVISION + 100);
+  await updater.checkForUpdates();
+  expect(store.readState().deferredRevision).toBeNull();
+
+  makeUpdater().activateDeferredAtBoot();
+  expect(store.resolveActiveDir()).toBe(store.bundleDir(SHIPPED_REVISION + 100));
+});

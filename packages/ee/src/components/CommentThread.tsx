@@ -31,9 +31,12 @@ export function CommentThread({
   shareToken,
   shareAccessProof,
   className = 'mt-10',
+  readOnly = false,
 }: {
   planId: string;
   isOwner?: boolean;
+  /** List and delete only, e.g. for an owner whose Cloud Pro has lapsed. */
+  readOnly?: boolean;
   shareToken?: string;
   shareAccessProof?: string;
   className?: string;
@@ -331,7 +334,7 @@ export function CommentThread({
       </h3>
 
       {/* Comment input */}
-      {isAuthenticated ? (
+      {readOnly ? null : isAuthenticated ? (
         <div className="mb-5">
           <textarea
             value={body}
@@ -474,7 +477,7 @@ export function CommentThread({
                     </div>
                     {!isEditing && (isOwner || isAuthor) && (
                       <div className="flex items-center gap-1">
-                        {isAuthor && typeof comment.body === 'string' && (
+                        {isAuthor && !readOnly && typeof comment.body === 'string' && (
                           <button
                             type="button"
                             disabled={saving}

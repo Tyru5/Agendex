@@ -63,13 +63,16 @@ async function validateCommentAccess(
   token: string | undefined,
   accessProof: string | undefined,
   authenticatedUserId?: string,
+  { ownerMayReadWithoutSubscription = false } = {},
 ): Promise<void> {
   const plan = await ctx.db.get(planId);
   if (!plan) throw new ConvexError('Plan not found');
 
   const userId = authenticatedUserId ?? (await authComponent.safeGetAuthUser(ctx))?._id;
   if (userId === plan.ownerId) {
-    await requireFeature(ctx, ProFeature.COMMENTS);
+    // Reading is needed to find comments to delete, so a lapsed owner may
+    // still list them; writing (add/edit) stays a Pro feature.
+    if (!ownerMayReadWithoutSubscription) await requireFeature(ctx, ProFeature.COMMENTS);
     return;
   }
 
@@ -223,7 +226,9 @@ export const getComments = query({
   },
   returns: v.array(commentWithAttachmentUrlsValidator),
   handler: async (ctx, args) => {
-    await validateCommentAccess(ctx, args.planId, args.token, args.accessProof);
+    await validateCommentAccess(ctx, args.planId, args.token, args.accessProof, undefined, {
+      ownerMayReadWithoutSubscription: true,
+    });
 
     // Bounded to the newest comments (returned oldest-first, as before) so a
     // very long thread cannot blow up the query's read and URL-signing cost.

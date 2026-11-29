@@ -1698,6 +1698,9 @@ export const upsertHeartbeat = internalMutation({
     }
     const shouldCleanup = now - lastCleanedAt >= DAEMON_HEARTBEAT_CLEANUP_INTERVAL_MS;
 
+    // Stamp `lastCleanedAt` only once the backlog is drained, so a full batch
+    // means the next heartbeat continues the cleanup instead of waiting 6h.
+    let cleanupFinished = false;
     if (shouldCleanup) {
       // Read only expired rows, a bounded batch per run: each row may carry up
       // to MAX_USAGE_SNAPSHOT_BYTES of usage data, so collecting every row of an
@@ -1714,10 +1717,11 @@ export const upsertHeartbeat = internalMutation({
       for (const row of expired) {
         if (row._id !== existing?._id) await ctx.db.delete(row._id);
       }
+      cleanupFinished = expired.length < DAEMON_HEARTBEAT_CLEANUP_BATCH;
     }
 
     const patch: Record<string, unknown> = { lastSeenAt: now };
-    if (shouldCleanup) patch.lastCleanedAt = now;
+    if (cleanupFinished) patch.lastCleanedAt = now;
     if (args.deviceId !== undefined) patch.deviceId = args.deviceId;
     if (args.hostname !== undefined) patch.hostname = args.hostname;
     if (args.ipAddress !== undefined) patch.ipAddress = args.ipAddress ?? undefined;
@@ -1736,7 +1740,7 @@ export const upsertHeartbeat = internalMutation({
       await ctx.db.insert('daemonHeartbeats', {
         ownerId: args.ownerId,
         lastSeenAt: now,
-        lastCleanedAt: shouldCleanup ? now : lastCleanedAt,
+        lastCleanedAt: cleanupFinished ? now : lastCleanedAt,
         ...(args.deviceId !== undefined && { deviceId: args.deviceId }),
         ...(args.hostname !== undefined && { hostname: args.hostname }),
         ...(args.ipAddress ? { ipAddress: args.ipAddress } : {}),

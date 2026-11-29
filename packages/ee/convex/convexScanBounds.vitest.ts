@@ -103,6 +103,10 @@ test('heartbeat cleanup deletes only expired rows, in bounded batches, via the l
   expect(await count('alice')).toBe(12);
   expect(await count('bob')).toBe(1);
 
+  // A full batch leaves cleanup due, so the next heartbeat drains the rest.
+  await t.mutation(internal.cli.upsertHeartbeat, { ownerId: 'alice', deviceId: 'current' });
+  expect(await count('alice')).toBe(2);
+
   const devices = await t.query(internal.cli.getDaemonHeartbeats, { ownerId: 'alice' });
   expect(devices.map((device) => device.deviceId)).toContain('current');
   expect(devices.map((device) => device.deviceId)).toContain('fresh');

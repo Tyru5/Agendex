@@ -97,6 +97,7 @@ import {
 import { CloudPlanSourcesDialog } from './components/CloudPlanSourcesDialog.tsx';
 import { BootLoadingView } from './components/BootLoadingView.tsx';
 import { CloudUpgrade } from './components/CloudUpgrade.tsx';
+import { LapsedPlanCleanup } from './components/LapsedPlanCleanup.tsx';
 import { CommentThread } from './components/CommentThread.tsx';
 import { DashboardTopbar } from './components/DashboardTopbar.tsx';
 import { DesktopSignInPage } from './components/DesktopSignInPage.tsx';
@@ -121,6 +122,7 @@ import { useWorkspaceAccess } from './hooks/useWorkspaceAccess.ts';
 import { buildDashboardTourSteps } from './tour.ts';
 import { normalizeLocalDevUrl } from './lib/auth-client.ts';
 import { findCloudCustomPlanSource, isConfiguredPlanSourcePath } from './lib/cloud-plan-sources.ts';
+import { planTagMembershipsById } from './lib/plan-tag-memberships.ts';
 import {
   canManageCustomPlanSources,
   canUseCloudPlanMetadata,
@@ -426,7 +428,7 @@ function useDashboardData(
 
   // Query by the selected tags, not by every plan id: the plan list can hold
   // any number of cloud plans, while a bounded id list cannot.
-  const planTagsMap = useQuery(
+  const planTagMemberships = useQuery(
     api.planTags.getPlanTagMembershipsForTags,
     shouldQueryCloudPlanTags({
       mode,
@@ -434,8 +436,12 @@ function useDashboardData(
       selectedTagCount: selectedTags.length,
       planCount: plans.length,
     })
-      ? { tagIds: selectedTags as Array<Id<'tags'>> }
+      ? { tagIds: selectedTags }
       : 'skip',
+  );
+  const planTagsMap = useMemo(
+    () => planTagMembershipsById(planTagMemberships),
+    [planTagMemberships],
   );
 
   const collectionPlanIdSet = useMemo(
@@ -1647,7 +1653,20 @@ function useDashboardMain({
       )}
       {selectionFilterNotice}
       {mode === 'cloud' && !isPro ? (
-        <CloudUpgrade />
+        <>
+          {canOpenShare && selectedPlan && (
+            <LapsedPlanCleanup plan={selectedPlan} onManageShareLinks={onShare} />
+          )}
+          {sharing && canOpenShare && selectedPlan && (
+            <SharePlanDialog
+              plan={selectedPlan}
+              mode={mode}
+              canCreateLinks={false}
+              onClose={onCloseShare}
+            />
+          )}
+          <CloudUpgrade />
+        </>
       ) : mode === 'cloud' && backendStatus === 'checking' ? (
         <BootLoadingView message="Connecting to cloud..." fullscreen={false} />
       ) : backendStatus === 'offline' ? (
@@ -2897,7 +2916,7 @@ function useDashboard({
         await removeCustomDir(dir);
       }
 
-      if (isPro) {
+      if (ownsCloudPlans) {
         // Deletion is matched server-side in bounded batches: it covers every
         // synced row for the source — including pages the dashboard has not
         // loaded yet — while keeping each mutation inside transaction limits.
@@ -2905,9 +2924,13 @@ function useDashboard({
         // remaining rows; the dir is already unwatched, so nothing re-syncs.
         const removedSource = findCloudCustomPlanSource(plans, dir);
         let done = false;
-        let cursor: number | undefined;
+        // Starting with a cursor opts into bounded, resumable batches.
+        let cursor: number | undefined = 0;
         while (!done) {
-          const result = await deletePlansBySourceMutation({ customDir: dir, cursor });
+          const result: { done: boolean; cursor?: number } = await deletePlansBySourceMutation({
+            customDir: dir,
+            cursor,
+          });
           done = result.done;
           cursor = result.cursor;
         }
@@ -2926,7 +2949,7 @@ function useDashboard({
     },
     [
       mode,
-      isPro,
+      ownsCloudPlans,
       plans,
       customPlanDirs,
       deletePlansBySourceMutation,

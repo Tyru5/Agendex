@@ -67,6 +67,8 @@ export interface UiBundleStore {
   hasBundle: (revision: number) => boolean;
   /** Remembers an installed bundle to activate at the next launch. */
   defer: (revision: number) => void;
+  /** Forgets the deferred bundle, e.g. once the feed no longer offers it. */
+  discardDeferred: () => void;
   /**
    * Boot only: activates the deferred bundle if it is still installed, not
    * quarantined and would actually be served. Returns the activated revision.
@@ -231,6 +233,12 @@ export function createUiBundleStore(options: UiBundleStoreOptions): UiBundleStor
       const state = readState();
       if (state.deferredRevision === revision) return;
       writeState({ ...state, deferredRevision: revision });
+    },
+
+    discardDeferred() {
+      const state = readState();
+      if (state.deferredRevision === null) return;
+      writeState({ ...state, deferredRevision: null });
     },
 
     activateDeferred() {
