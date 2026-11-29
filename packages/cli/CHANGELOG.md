@@ -1,5 +1,14 @@
 # agendex-cli
 
+## 5.10.5
+
+### Patch Changes
+
+- 67794b2: Cheaper local indexing: periodic daemon rescans reuse the home-directory project discovery for up to five minutes instead of walking `$HOME` on every pass, and the OpenCode adapter filters plan messages inside SQLite instead of loading the whole session database into memory on every change.
+- 67794b2: The sync daemon now backs off when a sync request throws (network errors, logged out) instead of retrying the batch in a tight loop.
+- 67794b2: Dependency security upgrades (`@modelcontextprotocol/sdk` 1.32, `zod` 4.6.7, `hono` 4.13, `@hono/node-server` 2.1).
+- 67794b2: `agendex view` only opens canonical `/shared/<token>` links on the configured or default Agendex site, and the browser opener accepts only http(s) URLs and no longer runs them through `cmd /c start` on Windows.
+
 ## 5.10.4
 
 ### Patch Changes
