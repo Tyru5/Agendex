@@ -184,29 +184,55 @@ export function downloadPlanBlob(download: DirectPlanDownload): void {
   scheduleObjectUrlRevoke(url);
 }
 
-export function openPlanPdfPrintWindow(plan: PlanDownloadInput): void {
-  const printWindow = window.open('', '_blank', 'width=960,height=720');
-  if (!printWindow) {
-    throw new Error('Unable to open the print window. Allow popups and try again.');
-  }
+const PRINT_FRAME_CLEANUP_MS = 60_000;
 
-  const triggerPrint = (): void => {
-    printWindow.requestAnimationFrame(() => {
-      printWindow.focus();
-      printWindow.print();
-    });
+/**
+ * PDF export prints the plan from a hidden same-origin iframe rather than a
+ * popup: the desktop app denies every `window.open`, and browsers may block one.
+ */
+export function printPlanPdf(plan: PlanDownloadInput, doc: Document = document): void {
+  const frame = doc.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.tabIndex = -1;
+  frame.title = 'Plan print preview';
+  Object.assign(frame.style, {
+    position: 'fixed',
+    right: '0',
+    bottom: '0',
+    width: '0',
+    height: '0',
+    border: '0',
+    visibility: 'hidden',
+  });
+  doc.body.appendChild(frame);
+
+  let removed = false;
+  const remove = (): void => {
+    if (removed) return;
+    removed = true;
+    frame.remove();
   };
 
-  printWindow.document.open();
-  printWindow.document.write(createPlanHtmlDocument(plan));
-  printWindow.document.close();
-
-  if (printWindow.document.readyState === 'complete') {
-    triggerPrint();
-    return;
+  const frameWindow = frame.contentWindow;
+  const frameDocument = frame.contentDocument;
+  if (!frameWindow || !frameDocument) {
+    remove();
+    throw new Error('Unable to prepare the plan for printing.');
   }
 
-  printWindow.addEventListener('load', triggerPrint, { once: true });
+  try {
+    frameDocument.open();
+    frameDocument.write(createPlanHtmlDocument(plan));
+    frameDocument.close();
+    frameWindow.addEventListener('afterprint', remove, { once: true });
+    frameWindow.focus();
+    frameWindow.print();
+  } catch (error) {
+    remove();
+    throw error;
+  }
+  // `afterprint` is not fired everywhere; never leave the frame behind.
+  doc.defaultView?.setTimeout(remove, PRINT_FRAME_CLEANUP_MS);
 }
 
 export function downloadPlan(plan: PlanDownloadInput, format: PlanDownloadFormat): void {
@@ -228,7 +254,7 @@ export function downloadPlan(plan: PlanDownloadInput, format: PlanDownloadFormat
       });
       return;
     case 'pdf':
-      openPlanPdfPrintWindow(plan);
+      printPlanPdf(plan);
       return;
     default:
       assertNever(format);
