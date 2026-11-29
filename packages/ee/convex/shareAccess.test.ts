@@ -36,10 +36,12 @@ function createShareAccessCtx({
   protectedLink,
   revoked = false,
   proof,
+  ownerSubscriptionStatus = 'active',
 }: {
   protectedLink: boolean;
   revoked?: boolean;
   proof?: Doc<'shareAccessProofs'>;
+  ownerSubscriptionStatus?: Doc<'subscriptions'>['status'] | null;
 }): Pick<QueryCtx, 'db'> {
   const shareLink = revoked
     ? null
@@ -56,9 +58,14 @@ function createShareAccessCtx({
   return {
     db: {
       normalizeId: (_table: string, id: string) => id,
-      query: () => ({
+      query: (table: string) => ({
         withIndex: () => ({
-          first: async () => shareLink,
+          first: async () =>
+            table === 'subscriptions'
+              ? ownerSubscriptionStatus === null
+                ? null
+                : { userId: plan.ownerId, status: ownerSubscriptionStatus }
+              : shareLink,
         }),
       }),
       get: async (id: string) => {
@@ -253,5 +260,22 @@ describe('central shared-resource authorization', () => {
         token: 'raw-token',
       }),
     ).toEqual({ kind: 'unavailable', reason: 'revoked' });
+  });
+
+  test("a lapsed owner's links are unavailable, like revoked ones", async () => {
+    for (const status of ['canceled', 'past_due', null] as const) {
+      await expect(
+        findSharedPlanAccess(
+          createShareAccessCtx({ protectedLink: false, ownerSubscriptionStatus: status }),
+          { token: 'raw-token' },
+        ),
+      ).resolves.toEqual({ kind: 'unavailable', reason: 'revoked' });
+    }
+    await expect(
+      findSharedPlanAccess(
+        createShareAccessCtx({ protectedLink: false, ownerSubscriptionStatus: 'trialing' }),
+        { token: 'raw-token' },
+      ),
+    ).resolves.toMatchObject({ kind: 'authorized' });
   });
 });

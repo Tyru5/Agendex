@@ -51,8 +51,12 @@ test('CSP allows required production integrations without an unrestricted wildca
   expect(csp.get('object-src')).toEqual(["'none'"]);
   expect(csp.get('frame-ancestors')).toEqual(["'none'"]);
   expect(csp.get('script-src')).toEqual(["'self'"]);
-  expect(csp.get('style-src')).toEqual(["'self'", 'https://fonts.googleapis.com']);
-  expect(csp.get('style-src-attr')).toEqual(["'unsafe-inline'"]);
+  // Inline styles (not scripts): Mermaid injects a runtime-generated <style> per diagram.
+  expect(csp.get('style-src')).toEqual([
+    "'self'",
+    "'unsafe-inline'",
+    'https://fonts.googleapis.com',
+  ]);
   expect(csp.get('font-src')).toEqual(["'self'", 'https://fonts.gstatic.com']);
   expect(csp.get('img-src')).toEqual([
     "'self'",
