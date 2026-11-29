@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Landing directions</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root { --bg: #f8fafc; --surface: #fff; --text: #0c0f16; --muted: #494d55; --border: #d1d4d9; --accent: #5532c7; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0a0c11; --surface: #101318; --text: #ebeff4; --muted: #a4a8ae; --border: #26292f; --accent: #8a7dfa; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: clamp(16px, 4vw, 48px); background: var(--bg); color: var(--text); font: 15px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; }
+main { max-width: 1240px; margin: 0 auto; }
+h1 { margin: 0; font-size: clamp(26px, 3vw, 34px); letter-spacing: -0.02em; }
+p.lede { margin: 8px 0 32px; color: var(--muted); max-width: 70ch; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 20px; }
+.card { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); text-decoration: none; color: inherit; }
+.card:hover { border-color: var(--accent); }
+.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shot { aspect-ratio: 16 / 10; overflow: hidden; border-bottom: 1px solid var(--border); background: var(--bg); }
+.shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.body { padding: 14px 16px 16px; }
+.body h2 { margin: 0; font-size: 17px; }
+.body h2 span { color: var(--muted); font-weight: 500; }
+.body p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+.body p b { color: var(--text); font-weight: 600; }
+.card--current { opacity: .85; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Agendex landing: five directions</h1>
+  <p class="lede">Same facts, copy and components in each; only the structure and visual idea change. Shared rules and the critique of the current page are in <code>BRIEF.md</code>. Each prototype is a single HTML file with light and dark modes and works from 360px up.</p>
+  <div class="grid">
+    <a class="card card--current" href="https://agendex.dev"><div class="shot"><img src="shots/00.png" alt="Current agendex.dev first screen"></div><div class="body"><h2>00 · Current <span>(agendex.dev)</span></h2><p>Reference only. Three columns of example filenames take most of the first screen.</p></div></a>
+    <a class="card" href="01-column-view.html"><div class="shot"><img src="shots/01.png" alt=""></div><div class="body"><h2>01 · Column View, refined</h2><p>Sources, then the index, then a preview. Rows show without JS, click to preview, folders filter. <b>Bends:</b> almost nothing (in-system baseline). Drops the FLIP collation and Dex; 800 headline weight.</p></div></a>
+    <a class="card" href="02-manual.html"><div class="shot"><img src="shots/02.png" alt=""></div><div class="body"><h2>02 · agendex(1)</h2><p>The page is a man page: section names in a gutter, synopsis as install, a real <code>agendex why</code> transcript. <b>Bends:</b> mono-led structure, warm paper, uppercase gutter labels (eyebrow-like).</p></div></a>
+    <a class="card" href="03-plan-document.html"><div class="shot"><img src="shots/03.png" alt=""></div><div class="body"><h2>03 · The page is a plan</h2><p>One rendered plan file, <code>try-agendex.md</code>, with working checkboxes. Cloud Pro (history, comments, share) sits in the margin. <b>Bends:</b> drops the browser grammar for a document reader.</p></div></a>
+    <a class="card" href="04-card-catalog.html"><div class="shot"><img src="shots/04.png" alt=""></div><div class="body"><h2>04 · Card catalog</h2><p>Plans are catalog cards that file into one drawer once, echoing the index-card logo. Sections are tabbed drawers. <b>Bends:</b> warm neutrals, one soft card shadow, uppercase stamp, tab labels above sections (eyebrow-like).</p></div></a>
+    <a class="card" href="05-spotlight.html"><div class="shot"><img src="shots/05.png" alt=""></div><div class="body"><h2>05 · Spotlight</h2><p>The first screen is a working search over 24 example plans, with filters, highlights and a preview. Features read as queries. <b>Bends:</b> search-first, airy, pill controls.</p></div></a>
+  </div>
+</main>
+</body>
+</html>
