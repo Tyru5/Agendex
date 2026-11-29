@@ -74,42 +74,36 @@ function IntentLine({ intent, on, rows }: { intent: HeroIntent; on: boolean; row
 /**
  * Breaks are measured in each sentence's final state with the real face, then
  * every line becomes its own nowrap row so the weight swell never reflows it.
- * Measuring needs the flat sentence, so a relayout renders flat first.
+ * Measuring uses a flat, unstyled clone, so the live rows (and the animation
+ * styles on them) stay mounted, and unchanged breaks never re-render.
  */
 function useLockedLines(containerRef: RefObject<HTMLElement | null>, layout: LayoutEpoch) {
   const [breaks, setBreaks] = useState<number[][] | null>(null);
-  const [request, setRequest] = useState(0);
-
-  useLayoutEffect(() => {
-    if (!layout.fontsOk) return;
-    setBreaks(null);
-    setRequest((r) => r + 1);
-  }, [layout.epoch, layout.fontsOk]);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
-    if (!request || breaks || !container) return;
+    if (!layout.fontsOk || !container) return;
     const next = Array.from(container.querySelectorAll<HTMLElement>('.intent')).map((p) => {
-      const words = Array.from(p.querySelectorAll<HTMLElement>(':scope > .w'));
-      const kept = words.map((w) => w.getAttribute('style'));
-      words.forEach((w) => w.removeAttribute('style'));
+      const probe = p.cloneNode(true) as HTMLElement;
+      // A space between rows keeps a break opportunity where the rows meet.
+      probe.querySelectorAll('.ln').forEach((ln) => ln.replaceWith(...ln.childNodes, ' '));
+      probe.querySelectorAll('[style]').forEach((el) => el.removeAttribute('style'));
+      probe.className = 'intent';
+      p.after(probe);
       const starts: number[] = [];
       let top: number | null = null;
-      words.forEach((w, k) => {
+      probe.querySelectorAll<HTMLElement>(':scope > .w').forEach((w, k) => {
         const r = w.getBoundingClientRect();
         if (top === null || r.top > top + r.height * 0.5) {
           starts.push(k);
           top = r.top;
         }
       });
-      words.forEach((w, k) => {
-        const style = kept[k];
-        if (style) w.setAttribute('style', style);
-      });
+      probe.remove();
       return starts;
     });
-    setBreaks(next);
-  }, [containerRef, request, breaks]);
+    setBreaks((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+  }, [containerRef, layout.epoch, layout.fontsOk]);
 
   return breaks;
 }
@@ -141,7 +135,7 @@ const AFTER = 'inset(0 0% 0 100%)';
  */
 function useHeroTimeline(
   sectionRef: RefObject<HTMLElement | null>,
-  { motion, paused }: { motion: boolean; paused: boolean },
+  { motion, paused, rows: rowKey }: { motion: boolean; paused: boolean; rows: string | null },
 ) {
   const control = useRef({ paused, sync: () => {} });
 
@@ -150,11 +144,14 @@ function useHeroTimeline(
     control.current.sync();
   }, [paused]);
 
-  useEffect(() => {
+  // A layout effect, so the first sentence is clipped before the first paint
+  // that shows it. It restarts only when the locked rows really change, since
+  // new rows are new elements without the running steps' styles.
+  useLayoutEffect(() => {
     const section = sectionRef.current;
     const clock = section?.querySelector<HTMLElement>('[data-hero-clock]');
     const container = section?.querySelector<HTMLElement>('.intents');
-    if (!motion || !section || !clock || !container) return undefined;
+    if (!motion || rowKey === null || !section || !clock || !container) return undefined;
 
     const ctl = control.current;
     const css = getComputedStyle(section);
@@ -167,6 +164,7 @@ function useHeroTimeline(
       rcpt: ms('--hero-rcpt'),
       holdLanded: ms('--hero-hold-landed'),
       out: ms('--hero-out'),
+      stagger: ms('--hero-stagger'),
       easeIn: ease('--ease-in'),
       easeOut: ease('--ease-out'),
       easeInOut: ease('--ease-inout'),
@@ -216,8 +214,9 @@ function useHeroTimeline(
     const rcpt = (p: HTMLElement) => p.querySelector<HTMLElement>('.rcpt');
     const clauses = (p: HTMLElement) => Array.from(p.querySelectorAll<HTMLElement>('.w.cl'));
     const show = (i: number) => lines.forEach((l, k) => l.classList.toggle('is-on', k === i));
+    // The sentence itself too: without locked rows, rows() animates the <p>.
     const reset = (p: HTMLElement) =>
-      p.querySelectorAll('.w, .ln, .rcpt').forEach((el) => el.removeAttribute('style'));
+      [p, ...p.querySelectorAll('.w, .ln, .rcpt')].forEach((el) => el.removeAttribute('style'));
 
     const swapTo = (p: HTMLElement) => {
       reset(p);
@@ -252,29 +251,42 @@ function useHeroTimeline(
     };
     const land = (p: HTMLElement) => {
       const steps: Promise<void>[] = [];
+      const cls = clauses(p);
+      const landing = p.dataset.land === 'main';
       const r = rcpt(p);
       if (r) {
         steps.push(
           run(r, [{ clipPath: BEFORE }, { clipPath: SHOWN }], {
             duration: T.rcpt,
-            delay: T.land * 0.55,
+            delay: T.land * 0.55 + (landing ? (cls.length - 1) * T.stagger : 0),
             easing: T.easeOut,
           }),
         );
       }
-      if (p.dataset.land === 'main') {
-        clauses(p).forEach((w) =>
-          steps.push(run(w, [WEIGHT.landed], { duration: T.land, easing: T.easeInOut })),
+      // The swell rolls left to right through the clause, in reading order.
+      if (landing) {
+        cls.forEach((w, k) =>
+          steps.push(
+            run(w, [WEIGHT.landed], {
+              duration: T.land,
+              delay: k * T.stagger,
+              easing: T.easeInOut,
+            }),
+          ),
         );
       }
       return Promise.all(steps);
     };
+    // Erase top to bottom with a slight cascade; the receipt goes with the last row.
     const out = (p: HTMLElement) => {
-      const els = [...rows(p), rcpt(p)].filter((el): el is HTMLElement => !!el);
+      const ls = rows(p);
+      const r = rcpt(p);
+      const els = r ? [...ls, r] : ls;
       return Promise.all(
-        els.map((el) =>
+        els.map((el, k) =>
           run(el, [{ clipPath: SHOWN }, { clipPath: AFTER }], {
             duration: T.out,
+            delay: Math.min(k, ls.length - 1) * T.stagger,
             easing: T.easeIn,
           }),
         ),
@@ -329,7 +341,7 @@ function useHeroTimeline(
       lines.forEach(reset);
       show(0);
     };
-  }, [sectionRef, motion]);
+  }, [sectionRef, motion, rowKey]);
 }
 
 export function IntentHero({
@@ -351,7 +363,14 @@ export function IntentHero({
   const intentsRef = useRef<HTMLDivElement>(null);
   const [paused, setPaused] = useState(false);
   const breaks = useLockedLines(intentsRef, layout);
-  useHeroTimeline(sectionRef, { motion, paused });
+  // Start once rows are locked; if the display face never arrives, run flat.
+  const [faceTimedOut, setFaceTimedOut] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setFaceTimedOut(true), 1500);
+    return () => window.clearTimeout(t);
+  }, []);
+  const rowKey = breaks ? JSON.stringify(breaks) : faceTimedOut ? 'flat' : null;
+  useHeroTimeline(sectionRef, { motion, paused, rows: rowKey });
 
   return (
     <section
@@ -359,6 +378,7 @@ export function IntentHero({
       className="field hero"
       id="top"
       data-field="violet"
+      data-armed={motion && rowKey === null ? '' : undefined}
       aria-labelledby="landing-h1"
     >
       <div className="intents" aria-hidden="true" ref={intentsRef}>

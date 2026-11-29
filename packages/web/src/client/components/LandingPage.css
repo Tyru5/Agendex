@@ -29,13 +29,14 @@
 
   /* hero choreography, read by the hero timeline too:
      write in (wipe) → hold → land (swell) → hold → erase (wipe) */
-  --hero-in: 520ms;
+  --hero-in: 640ms;
   --hero-hold-intent: 1100ms;
-  --hero-land: 640ms;
-  --hero-rcpt: 360ms;
-  --hero-hold-landed: 2100ms;
-  --hero-out: 320ms;
-  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --hero-land: 720ms;
+  --hero-rcpt: 420ms;
+  --hero-hold-landed: 2200ms;
+  --hero-out: 380ms;
+  --hero-stagger: 55ms;
+  --ease-in: cubic-bezier(0.55, 0, 0.75, 0.2);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
 
@@ -191,6 +192,8 @@ body:has(.intent-page) {
   text-wrap: balance;
 }
 .intent-page .intent.is-on { visibility: visible; }
+/* motion on, rows not locked yet: hide the sentence instead of flashing its final state */
+.intent-page .hero[data-armed] .intent.is-on { visibility: hidden; }
 .intent-page .intent .ln { display: block; white-space: nowrap; padding-block: 0.2em; margin-block: -0.2em; }
 .intent-page .intent .nm { font-weight: 420; font-stretch: 86%; }
 .intent-page .intent .to { font-weight: 240; font-stretch: 78%; }
