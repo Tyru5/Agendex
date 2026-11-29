@@ -23,6 +23,7 @@ import {
   mutation,
   type MutationCtx,
   query,
+  type QueryCtx,
 } from './_generated/server';
 import { authComponent, createAuth } from './auth';
 import { deletePlanRelatedData } from './planDeletion';
@@ -34,15 +35,17 @@ import {
   metadataWithPlanValueAssessment,
 } from './planVisibility';
 import { ensureBaselinePlanVersion, planContentChanged, recordPlanVersion } from './planVersioning';
+import { takeNewestOwnerPlansWithinBudget } from './ownerPlanScan';
 import { stripLocalIpFromMetadata } from './privacy';
 import { resolvePublishedPlansOwnerId } from './plans';
 import { hasActiveSubscriptionForUserId } from './subscriptions';
 
 const DAEMON_HEARTBEAT_RETENTION_MS = 7 * 86_400_000;
 const DAEMON_HEARTBEAT_CLEANUP_INTERVAL_MS = 6 * 3_600_000;
+/** Expired rows deleted per cleanup run; 20 x 512 KB snapshots stays under the read limit. */
+const DAEMON_HEARTBEAT_CLEANUP_BATCH = 20;
 const MAX_USAGE_SNAPSHOT_BYTES = 512_000;
 const USAGE_WINDOW_KEYS = new Set(['1', '7', '30', '90']);
-const MAX_SUPERSEDE_SCAN = 2_000;
 // Convex documents are capped at 1 MiB; plans and their version snapshots
 // store content + title + metadata together, so keep the sum well under it.
 export const MAX_SYNC_CONTENT_BYTES = 900_000;
@@ -935,14 +938,10 @@ async function markSupersededPlannotatorSessions(
   // before a stable `source:` existed). Matching on each row's freshly derived
   // canonical key against the candidate set catches all of these. Only
   // live-session upserts reach this path, so the scan is bounded in practice and
-  // additionally capped for safety.
-  const ownerPlans = await ctx.db
-    .query('plans')
-    .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
-    // Newest first: live sessions being superseded are recent, so the cap only
-    // ever excludes old plans that cannot be active live sessions.
-    .order('desc')
-    .take(MAX_SUPERSEDE_SCAN);
+  // additionally capped (by count and bytes) for safety. Newest first: live
+  // sessions being superseded are recent, so the cap only ever excludes old
+  // plans that cannot be active live sessions.
+  const ownerPlans = await takeNewestOwnerPlansWithinBudget(ctx, ownerId);
 
   for (const plan of ownerPlans) {
     if (plan._id === canonicalPlanId || plan.localPlanId === canonicalLocalPlanId) continue;
@@ -1681,11 +1680,12 @@ export const upsertHeartbeat = internalMutation({
     } else {
       // Without a deviceId we can only safely match a row that also lacks one;
       // grabbing an arbitrary owner row would clobber a different machine's record.
-      const candidates = await ctx.db
+      existing = await ctx.db
         .query('daemonHeartbeats')
-        .withIndex('by_owner', (q) => q.eq('ownerId', args.ownerId))
-        .collect();
-      existing = candidates.find((hb) => !hb.deviceId) ?? null;
+        .withIndex('by_owner_device', (q) =>
+          q.eq('ownerId', args.ownerId).eq('deviceId', undefined),
+        )
+        .first();
     }
 
     let lastCleanedAt = existing?.lastCleanedAt ?? 0;
@@ -1699,17 +1699,20 @@ export const upsertHeartbeat = internalMutation({
     const shouldCleanup = now - lastCleanedAt >= DAEMON_HEARTBEAT_CLEANUP_INTERVAL_MS;
 
     if (shouldCleanup) {
-      const allRows = await ctx.db
-        .query('daemonHeartbeats')
-        .withIndex('by_owner', (q) => q.eq('ownerId', args.ownerId))
-        .collect();
+      // Read only expired rows, a bounded batch per run: each row may carry up
+      // to MAX_USAGE_SNAPSHOT_BYTES of usage data, so collecting every row of an
+      // owner with many devices could exceed the transaction read limit and
+      // fail the heartbeat (and with it, the cleanup) forever. Later runs pick
+      // up any remainder.
       const cutoff = now - DAEMON_HEARTBEAT_RETENTION_MS;
-      for (const row of allRows) {
-        if (row._id !== existing?._id && row.lastSeenAt < cutoff) {
-          await ctx.db.delete(row._id);
-        } else if (row._id !== existing?._id) {
-          await ctx.db.patch(row._id, { lastCleanedAt: now });
-        }
+      const expired = await ctx.db
+        .query('daemonHeartbeats')
+        .withIndex('by_owner_lastSeenAt', (q) =>
+          q.eq('ownerId', args.ownerId).lt('lastSeenAt', cutoff),
+        )
+        .take(DAEMON_HEARTBEAT_CLEANUP_BATCH);
+      for (const row of expired) {
+        if (row._id !== existing?._id) await ctx.db.delete(row._id);
       }
     }
 
@@ -1816,6 +1819,24 @@ export const deleteDaemonsHttp = httpAction(async (ctx, request) => {
   return jsonResponse({ ok: true, deleted: result.deleted });
 });
 
+/**
+ * Most-recently-seen heartbeat rows for an owner. Each row may hold up to
+ * MAX_USAGE_SNAPSHOT_BYTES of usage data, so reads are capped rather than
+ * collecting every device ever registered.
+ */
+const DAEMON_HEARTBEAT_READ_LIMIT = 24;
+
+async function readRecentHeartbeats(
+  ctx: Pick<QueryCtx, 'db'>,
+  ownerId: string,
+): Promise<Doc<'daemonHeartbeats'>[]> {
+  return ctx.db
+    .query('daemonHeartbeats')
+    .withIndex('by_owner_lastSeenAt', (q) => q.eq('ownerId', ownerId))
+    .order('desc')
+    .take(DAEMON_HEARTBEAT_READ_LIMIT);
+}
+
 export const getDaemonStatus = query({
   args: {},
   returns: v.object({ devices: v.array(heartbeatDeviceValidator) }),
@@ -1823,10 +1844,7 @@ export const getDaemonStatus = query({
     const user = await authComponent.safeGetAuthUser(ctx);
     if (!user) return { devices: [] as HeartbeatDevice[] };
     const ownerId: string = String(user._id);
-    const heartbeats = await ctx.db
-      .query('daemonHeartbeats')
-      .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
-      .collect();
+    const heartbeats = await readRecentHeartbeats(ctx, ownerId);
     return { devices: collectDevices(heartbeats) };
   },
 });
@@ -1840,10 +1858,7 @@ export const getUsage = query({
     const user = await authComponent.safeGetAuthUser(ctx);
     if (!user) return null;
 
-    const heartbeats = await ctx.db
-      .query('daemonHeartbeats')
-      .withIndex('by_owner', (q) => q.eq('ownerId', String(user._id)))
-      .collect();
+    const heartbeats = await readRecentHeartbeats(ctx, String(user._id));
 
     const windowSummaries: Array<Record<string, unknown>> = [];
     for (const heartbeat of heartbeats) {
@@ -1957,10 +1972,7 @@ export const devices = httpAction(async (ctx, request) => {
 export const getDaemonHeartbeats = internalQuery({
   args: { ownerId: v.string() },
   handler: async (ctx, args) => {
-    const heartbeats = await ctx.db
-      .query('daemonHeartbeats')
-      .withIndex('by_owner', (q) => q.eq('ownerId', args.ownerId))
-      .collect();
+    const heartbeats = await readRecentHeartbeats(ctx, args.ownerId);
     return collectDevices(heartbeats);
   },
 });

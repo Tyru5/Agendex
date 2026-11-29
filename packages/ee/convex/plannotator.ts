@@ -11,6 +11,7 @@ import {
 } from './_generated/server';
 import { authComponent } from './auth';
 import { refreshFilePlanMentionDuplicates } from './filePlanMentionIndex';
+import { takeNewestOwnerPlansWithinBudget } from './ownerPlanScan';
 import { requireFeature } from './entitlements';
 import { plannotatorWritebackValidator } from './validators';
 
@@ -18,7 +19,6 @@ const WRITEBACK_TTL_MS = 24 * 60 * 60 * 1000;
 const WRITEBACK_EXPIRED_ERROR = 'Write-back expired before a daemon could send it.';
 const MAX_POLL_LIMIT = 25;
 const MAX_EXPIRED_WRITEBACK_SWEEP = 200;
-const MAX_LIVE_RESOLVE_SCAN = 2_000;
 
 const planAnnotation = v.object({
   id: v.optional(v.string()),
@@ -191,11 +191,7 @@ async function findCurrentLivePlannotatorPlan(
   // under `source:` is invisible to a lookup by an ended row's `path:` key — the
   // scan recovers that link.
   if (deepScan && liveCandidates.length === 0) {
-    const ownerPlans = await ctx.db
-      .query('plans')
-      .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
-      .order('desc')
-      .take(MAX_LIVE_RESOLVE_SCAN);
+    const ownerPlans = await takeNewestOwnerPlansWithinBudget(ctx, ownerId);
     for (const row of ownerPlans) {
       if (seen.has(row._id)) continue;
       seen.add(row._id);

@@ -512,7 +512,8 @@ export default defineSchema({
     usageUpdatedAt: v.optional(v.number()),
   })
     .index('by_owner', ['ownerId'])
-    .index('by_owner_device', ['ownerId', 'deviceId']),
+    .index('by_owner_device', ['ownerId', 'deviceId'])
+    .index('by_owner_lastSeenAt', ['ownerId', 'lastSeenAt']),
 
   plannotatorWritebacks: defineTable({
     ownerId: v.string(),
