@@ -1,0 +1,185 @@
+/// <reference types="vite/client" />
+import { convexTest } from 'convex-test';
+import { expect, test, vi } from 'vitest';
+import { api, internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
+import schema from './schema';
+
+vi.mock('./auth', () => ({
+  authComponent: {
+    safeGetAuthUser: async (ctx: {
+      auth: { getUserIdentity(): Promise<{ subject: string } | null> };
+    }) => {
+      const identity = await ctx.auth.getUserIdentity();
+      return identity ? { _id: identity.subject, name: identity.subject } : null;
+    },
+    getAuthUser: async (ctx: {
+      auth: { getUserIdentity(): Promise<{ subject: string } | null> };
+    }) => {
+      const identity = await ctx.auth.getUserIdentity();
+      if (!identity) throw new Error('Unauthenticated');
+      return { _id: identity.subject, name: identity.subject };
+    },
+  },
+}));
+
+const modules = import.meta.glob('./**/*.ts');
+const make = () => convexTest(schema, modules);
+type TestConvex = ReturnType<typeof make>;
+
+const REVOKED = /Invalid or revoked share link/;
+const PLAN_CONTENT =
+  '# Implement authentication\n\n## Steps\n- Update `src/auth.ts` to reject invalid tokens.\n\n## Verification\n- Run bun test for authentication routes.\n\n## Acceptance criteria\n- Invalid tokens return HTTP 401.\n';
+
+async function insertSubscription(t: TestConvex, userId: string, status: 'active' | 'canceled') {
+  return t.run(async (ctx) => {
+    const now = Date.now();
+    return ctx.db.insert('subscriptions', {
+      userId,
+      stripeCustomerId: `cus_${userId}`,
+      stripeSubscriptionId: `sub_${userId}`,
+      status,
+      plan: 'monthly',
+      currentPeriodEnd: now + 1_000_000,
+      cancelAtPeriodEnd: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+}
+
+async function insertPlan(
+  t: TestConvex,
+  ownerId: string,
+  metadata?: Record<string, unknown>,
+): Promise<Id<'plans'>> {
+  return t.run(async (ctx) => {
+    const now = Date.now();
+    return ctx.db.insert('plans', {
+      ownerId,
+      agent: 'claude',
+      title: 'Implement authentication',
+      content: PLAN_CONTENT,
+      format: 'markdown',
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      ...(metadata ? { metadata } : {}),
+    });
+  });
+}
+
+async function setupLapsedOwner() {
+  const t = make();
+  const subscriptionId = await insertSubscription(t, 'owner', 'active');
+  const planId = await insertPlan(t, 'owner');
+  await t.mutation(internal.sharing.createShareLinkInternal, {
+    planId,
+    token: 'share-token',
+    createdBy: 'owner',
+  });
+  const commentId = await t.run((ctx) =>
+    ctx.db.insert('comments', {
+      planId,
+      authorId: 'viewer',
+      authorName: 'Viewer',
+      body: 'hello',
+      createdAt: Date.now(),
+    }),
+  );
+  // Subscription lapses after the link and comment exist.
+  await t.run((ctx) => ctx.db.patch(subscriptionId, { status: 'canceled' }));
+  return { t, subscriptionId, planId, commentId, owner: t.withIdentity({ subject: 'owner' }) };
+}
+
+test('a lapsed owner can still list and revoke share links', async () => {
+  const { owner, planId } = await setupLapsedOwner();
+
+  const links = await owner.query(api.sharing.getShareLinks, { planId });
+  expect(links).toHaveLength(1);
+
+  await owner.mutation(api.sharing.revokeShareLink, { shareLinkId: links[0]!._id });
+  expect(await owner.query(api.sharing.getShareLinks, { planId })).toEqual([]);
+});
+
+test('a lapsed owner can delete their comments and plans', async () => {
+  const { t, owner, planId, commentId } = await setupLapsedOwner();
+
+  await owner.mutation(api.comments.deleteComment, { commentId });
+  expect(await t.run((ctx) => ctx.db.get(commentId))).toBeNull();
+
+  await owner.mutation(api.plans.deletePlan, { planId });
+  expect(await t.run((ctx) => ctx.db.get(planId))).toBeNull();
+  expect(await t.run((ctx) => ctx.db.query('shareLinks').collect())).toEqual([]);
+});
+
+test('cleanup still enforces ownership', async () => {
+  const { t, planId } = await setupLapsedOwner();
+  const stranger = t.withIdentity({ subject: 'stranger' });
+  await insertSubscription(t, 'stranger', 'active');
+
+  await expect(stranger.query(api.sharing.getShareLinks, { planId })).rejects.toThrow(
+    /Access denied/,
+  );
+  await expect(stranger.mutation(api.plans.deletePlan, { planId })).rejects.toThrow(
+    /Access denied/,
+  );
+  const [link] = await t.run((ctx) => ctx.db.query('shareLinks').collect());
+  await expect(
+    stranger.mutation(api.sharing.revokeShareLink, { shareLinkId: link!._id }),
+  ).rejects.toThrow(/Access denied/);
+});
+
+test("a lapsed owner's share links stop serving and resume on resubscribe", async () => {
+  const { t, subscriptionId } = await setupLapsedOwner();
+  const resolve = () =>
+    t.query(internal.sharing.getShareLinkAndPlanInternal, { token: 'share-token' });
+
+  await expect(resolve()).rejects.toThrow(REVOKED);
+  await expect(t.query(api.plans.getPlanByShareToken, { token: 'share-token' })).resolves.toEqual({
+    unavailable: true,
+    reason: 'revoked',
+  });
+
+  await t.run((ctx) => ctx.db.patch(subscriptionId, { status: 'active' }));
+  await expect(resolve()).resolves.toMatchObject({ plan: { title: 'Implement authentication' } });
+});
+
+test('deleteMyPlansBySource works without a subscription and resumes from its cursor', async () => {
+  const t = make();
+  await insertSubscription(t, 'owner', 'canceled');
+  const source = { source: 'custom-dir', customDir: '/plans/a' };
+  // Interleave matching rows among more non-matching rows than one call scans.
+  const matching: Array<Id<'plans'>> = [];
+  const others: Array<Id<'plans'>> = [];
+  for (let i = 0; i < 60; i++) {
+    if (i % 6 === 0) matching.push(await insertPlan(t, 'owner', source));
+    else others.push(await insertPlan(t, 'owner', { source: 'custom-dir', customDir: '/b' }));
+  }
+  const owner = t.withIdentity({ subject: 'owner' });
+
+  let done = false;
+  let cursor: number | undefined;
+  let calls = 0;
+  let deleted = 0;
+  while (!done) {
+    const result = await owner.mutation(api.plans.deleteMyPlansBySource, {
+      customDir: '/plans/a/',
+      cursor,
+    });
+    if (!result.done) {
+      // Resumes strictly forward: the cursor never moves backwards.
+      expect(result.cursor).toBeDefined();
+      if (cursor !== undefined) expect(result.cursor!).toBeGreaterThanOrEqual(cursor);
+    }
+    deleted += result.deleted;
+    done = result.done;
+    cursor = result.cursor;
+    calls++;
+    expect(calls).toBeLessThan(20);
+  }
+
+  expect(deleted).toBe(matching.length);
+  const remaining = await t.run((ctx) => ctx.db.query('plans').collect());
+  expect(remaining.map((plan) => plan._id).sort()).toEqual([...others].sort());
+});

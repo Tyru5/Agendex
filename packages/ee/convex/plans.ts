@@ -528,8 +528,7 @@ export const deletePlan = mutation({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireFeature(ctx, ProFeature.CLOUD_SYNC);
-
+    // Deleting is cleanup: owners can do it without an active subscription.
     const plan = await ctx.db.get(args.planId);
     if (!plan) {
       throw new ConvexError('Plan not found');
@@ -554,21 +553,30 @@ export const deletePlan = mutation({
 const DELETE_SOURCE_BATCH_SIZE = 3;
 
 /**
+ * Plans read per call. Each plan doc carries its full content (up to ~1MB),
+ * so this matches the dashboard's list page size to stay inside the
+ * per-transaction read budget even when few rows match the source.
+ */
+const DELETE_SOURCE_SCAN_LIMIT = 25;
+
+/**
  * Deletes a bounded batch of the caller's plans synced from one custom source
- * dir. Callers repeat until `done` is true: matching server-side covers rows
- * beyond whatever page of plans the client has loaded, and the batch bound
- * keeps each call inside transaction limits for large sources.
+ * dir. Callers repeat, passing back `cursor`, until `done` is true: matching
+ * server-side covers rows beyond whatever page of plans the client has loaded,
+ * the batch bound keeps each call inside transaction limits for large sources,
+ * and the cursor (an `_creationTime` lower bound on the owner index) means each
+ * call resumes where the last stopped instead of rescanning from the start.
+ *
+ * Owners can run this without an active subscription: removing data is cleanup.
  */
 export const deleteMyPlansBySource = mutation({
-  args: { customDir: v.string() },
-  returns: v.object({ deleted: v.number(), done: v.boolean() }),
+  args: { customDir: v.string(), cursor: v.optional(v.number()) },
+  returns: v.object({ deleted: v.number(), done: v.boolean(), cursor: v.optional(v.number()) }),
   handler: async (ctx, args) => {
     const user = await authComponent.getAuthUser(ctx);
     if (!user) {
       throw new ConvexError('Unauthenticated');
     }
-
-    await requireFeature(ctx, ProFeature.CLOUD_SYNC);
 
     const target = normalizePlanSourcePath(args.customDir);
     if (!target) {
@@ -576,13 +584,25 @@ export const deleteMyPlansBySource = mutation({
     }
 
     const matches: Array<Id<'plans'>> = [];
+    let scanned = 0;
+    let lastScannedCreationTime: number | undefined;
     let scanComplete = true;
+    // `gte` (not `gt`): a non-matching row at the cursor is re-read once, but a
+    // row sharing that `_creationTime` can never be skipped.
+    const cursor = args.cursor;
     for await (const plan of ctx.db
       .query('plans')
-      .withIndex('by_owner', (q) => q.eq('ownerId', user._id))) {
-      if (!planMatchesSource(plan.metadata, target)) continue;
-      matches.push(plan._id);
-      if (matches.length >= DELETE_SOURCE_BATCH_SIZE) {
+      .withIndex('by_owner', (q) =>
+        cursor === undefined
+          ? q.eq('ownerId', user._id)
+          : q.eq('ownerId', user._id).gte('_creationTime', cursor),
+      )) {
+      scanned++;
+      lastScannedCreationTime = plan._creationTime;
+      if (planMatchesSource(plan.metadata, target)) {
+        matches.push(plan._id);
+      }
+      if (matches.length >= DELETE_SOURCE_BATCH_SIZE || scanned >= DELETE_SOURCE_SCAN_LIMIT) {
         scanComplete = false;
         break;
       }
@@ -593,6 +613,12 @@ export const deleteMyPlansBySource = mutation({
       await ctx.db.delete(planId);
     }
 
-    return { deleted: matches.length, done: scanComplete };
+    return {
+      deleted: matches.length,
+      done: scanComplete,
+      ...(!scanComplete && lastScannedCreationTime !== undefined
+        ? { cursor: lastScannedCreationTime }
+        : {}),
+    };
   },
 });

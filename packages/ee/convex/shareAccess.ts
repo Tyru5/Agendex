@@ -2,6 +2,7 @@ import { ConvexError, v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import type { QueryCtx } from './_generated/server';
 import { isVisiblePlan } from './planVisibility';
+import { hasActiveSubscriptionForUserId } from './subscriptions';
 
 /**
  * Opaque bearer credential issued after a share password is verified:
@@ -203,6 +204,12 @@ export async function findSharedPlanAccess(
   const plan = await ctx.db.get(shareLink.planId);
   if (!plan || !isVisiblePlan(plan)) {
     return { kind: 'unavailable', reason: 'plan_not_found' };
+  }
+
+  // Sharing is a Pro feature: a lapsed owner's links stop serving (exactly
+  // like revoked links) and resume if the subscription is restored.
+  if (!(await hasActiveSubscriptionForUserId(ctx, plan.ownerId))) {
+    return { kind: 'unavailable', reason: 'revoked' };
   }
 
   const accessProof = args.accessProof

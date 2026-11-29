@@ -562,10 +562,9 @@ export const deleteComment = mutation({
 
     // Plan owners can delete any comment without a share token.
     // Non-owners (including comment authors) must provide a valid share token.
+    // Owners can delete (clean up) comments without an active subscription.
     const isOwner = plan.ownerId === user._id;
-    if (isOwner) {
-      await requireFeature(ctx, ProFeature.COMMENTS);
-    } else if (comment.authorId !== user._id) {
+    if (!isOwner && comment.authorId !== user._id) {
       throw new ConvexError('Access denied');
     }
 

@@ -367,9 +367,20 @@ test('surfaces usage heartbeats when refreshed credentials cannot be saved', asy
   );
 });
 
+/** A loopback URL whose port was just freed, so connecting is refused immediately. */
+async function refusedLoopbackUrl(): Promise<string> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const address = probe.address();
+  if (!address || typeof address === 'string') throw new Error('Expected a TCP address');
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return `http://127.0.0.1:${address.port}`;
+}
+
 test('rethrows transport failures only for usage heartbeats', async () => {
   await useTempHome();
-  saveCloudConfig('http://127.0.0.1:1');
+  // Not port 1: some sandboxes filter it, so the connect hangs instead of failing.
+  saveCloudConfig(await refusedLoopbackUrl());
 
   await expect(sendHeartbeat()).resolves.toBeUndefined();
   await expect(sendHeartbeat(undefined, {})).rejects.toThrow();
