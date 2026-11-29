@@ -88,6 +88,38 @@ export async function takeNewestByContinuityKeys(
   return plans;
 }
 
+/** Live rows read per continuity key; normally one, more only mid-handover. */
+export const CONTINUITY_KEY_LIVE_MAX_PER_KEY = 10;
+
+/**
+ * Rows flagged `plannotatorLive` under any of `keys`, newest first, charged to
+ * `budget`. The flag is a hint (callers re-check metadata); it lets the live
+ * session be found however many ended sessions share its key.
+ */
+export async function takeLiveByContinuityKeys(
+  ctx: Pick<QueryCtx, 'db'>,
+  ownerId: string,
+  keys: Iterable<string>,
+  budget: PlanReadBudget,
+): Promise<Doc<'plans'>[]> {
+  const plans: Doc<'plans'>[] = [];
+  for (const key of keys) {
+    if (budget.remainingBytes <= 0) break;
+    const live = await ctx.db
+      .query('plans')
+      .withIndex('by_owner_plannotatorContinuityKey_live', (q) =>
+        q.eq('ownerId', ownerId).eq('plannotatorContinuityKey', key).eq('plannotatorLive', true),
+      )
+      .order('desc')
+      .take(CONTINUITY_KEY_LIVE_MAX_PER_KEY);
+    for (const plan of live) {
+      plans.push(plan);
+      chargePlanRead(budget, plan);
+    }
+  }
+  return plans;
+}
+
 /** `takeNewestOwnerPlansWithinBudget` limited to (and charged to) what `budget` has left. */
 export async function takeNewestOwnerPlansFromBudget(
   ctx: Pick<QueryCtx, 'db'>,

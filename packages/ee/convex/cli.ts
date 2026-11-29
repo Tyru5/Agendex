@@ -37,6 +37,7 @@ import {
 import { ensureBaselinePlanVersion, planContentChanged, recordPlanVersion } from './planVersioning';
 import {
   createPlanReadBudget,
+  takeLiveByContinuityKeys,
   takeNewestByContinuityKeys,
   takeNewestOwnerPlansFromBudget,
 } from './ownerPlanScan';
@@ -947,6 +948,10 @@ async function markSupersededPlannotatorSessions(
   // ended sessions piling up under a key cannot hide the live one.
   const budget = createPlanReadBudget();
   const candidates = new Map<Id<'plans'>, Doc<'plans'>>();
+  // Rows flagged live come first, so ended rows can never crowd them out.
+  for (const plan of await takeLiveByContinuityKeys(ctx, ownerId, candidateKeys, budget)) {
+    candidates.set(plan._id, plan);
+  }
   for (const plan of await takeNewestByContinuityKeys(ctx, ownerId, candidateKeys, budget)) {
     candidates.set(plan._id, plan);
   }
@@ -970,6 +975,7 @@ async function markSupersededPlannotatorSessions(
     const planMetadata = isRecord(plan.metadata) ? plan.metadata : {};
     const plannotator = getPlannotatorMetadata(plan.metadata) ?? {};
     await ctx.db.patch(plan._id, {
+      plannotatorLive: undefined,
       metadata: {
         ...planMetadata,
         plannotator: {
@@ -1149,7 +1155,12 @@ export const patchPlanSyncIdentity = internalMutation({
       ...(args.plannotatorContinuityKey
         ? { plannotatorContinuityKey: args.plannotatorContinuityKey }
         : {}),
-      ...(args.metadata !== undefined ? { metadata: args.metadata } : {}),
+      ...(args.metadata !== undefined
+        ? {
+            metadata: args.metadata,
+            plannotatorLive: isLivePlannotatorMetadata(args.metadata) ? true : undefined,
+          }
+        : {}),
       ...(args.filePath !== undefined ? { filePath: args.filePath } : {}),
       ...(args.workspace !== undefined ? { workspace: args.workspace } : {}),
       ...(args.updatedAt !== undefined ? { updatedAt: args.updatedAt } : {}),
@@ -1186,6 +1197,9 @@ export const upsertPlan = internalMutation({
     }
     const now = Date.now();
     const continuityKey = plannotatorContinuityKey(args.metadata, args.filePath);
+    // Indexed hint so live sessions are found without reading ended ones;
+    // `undefined` clears it on patch.
+    const plannotatorLiveHint = isLivePlannotatorMetadata(args.metadata) ? true : undefined;
     const updatedAt = args.updatedAt ?? now;
 
     // The sync httpAction looks up existing plans in separate queries, so two
@@ -1227,6 +1241,7 @@ export const upsertPlan = internalMutation({
           workspace: args.workspace,
           metadata: args.metadata,
           ...(continuityKey ? { plannotatorContinuityKey: continuityKey } : {}),
+          plannotatorLive: plannotatorLiveHint,
           syncIdentityKey: args.syncIdentityKey,
           contentHash: args.contentHash,
           identityVersion: args.identityVersion,
@@ -1277,6 +1292,7 @@ export const upsertPlan = internalMutation({
         agentNormalized: canonicalPlanAgent(args.agent),
         ...snapshot,
         ...(continuityKey ? { plannotatorContinuityKey: continuityKey } : {}),
+        plannotatorLive: plannotatorLiveHint,
         syncIdentityKey: args.syncIdentityKey,
         contentHash: args.contentHash,
         identityVersion: args.identityVersion,
@@ -1318,6 +1334,7 @@ export const upsertPlan = internalMutation({
       workspace: args.workspace,
       metadata: args.metadata,
       ...(continuityKey ? { plannotatorContinuityKey: continuityKey } : {}),
+      ...(plannotatorLiveHint ? { plannotatorLive: true } : {}),
       syncIdentityKey: args.syncIdentityKey,
       contentHash: args.contentHash,
       identityVersion: args.identityVersion,

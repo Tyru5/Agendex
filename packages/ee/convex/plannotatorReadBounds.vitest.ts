@@ -40,7 +40,9 @@ function session(localSession: string, liveness: 'live' | 'ended') {
 
 // Twenty ended ~900 KB sessions under one key (~18 MB) used to be collected in
 // full, failing the panel query and write-back mutation on Convex's 16 MiB limit.
-async function setup() {
+// `liveFirst` inserts the live row before the ended ones (e.g. old sessions
+// backfilled from another device), so insertion order no longer finds it.
+async function setup({ liveFirst = false, endedCount = 20 } = {}) {
   const t = convexTest({ schema, modules, transactionLimits: true });
   await t.run(async (ctx) => {
     const now = Date.now();
@@ -69,14 +71,18 @@ async function setup() {
         createdAt: at,
         updatedAt: at,
         plannotatorContinuityKey: SOURCE_KEY,
+        ...(liveness === 'live' ? { plannotatorLive: true } : {}),
         metadata: session(localPlanId, liveness),
       }),
     );
   const ended: Array<Id<'plans'>> = [];
-  for (let i = 0; i < 20; i++)
+  let liveId: Id<'plans'> | undefined;
+  if (liveFirst) liveId = await insert('session-live', 'live', '# Auth', 100);
+  for (let i = 0; i < endedCount; i++) {
     ended.push(await insert(`ended-${i}`, 'ended', 'x'.repeat(900_000), i));
-  const liveId = await insert('session-live', 'live', '# Auth', 100);
-  const [firstEnded] = ended;
+  }
+  liveId ??= await insert('session-live', 'live', '# Auth', 100);
+  const firstEnded = ended.at(liveFirst ? -1 : 0);
   if (!firstEnded) throw new Error('expected ended sessions');
   return { t, firstEnded, liveId, owner: t.withIdentity({ subject: 'owner' }) };
 }
@@ -101,4 +107,19 @@ test('a write-back from an ended session lands on the live one within the read l
 
   const rows = await t.run((ctx) => ctx.db.query('plannotatorWritebacks').collect());
   expect(rows.map((row) => [row.planId, row.localPlanId])).toEqual([[liveId, 'session-live']]);
+});
+
+test('the live session is found even when ended sessions were inserted after it', async () => {
+  const { t, owner, firstEnded, liveId } = await setup({ liveFirst: true, endedCount: 6 });
+
+  await expect(
+    owner.query(api.plannotator.getCanonicalWritebackState, { planId: firstEnded }),
+  ).resolves.toMatchObject({ canonicalPlanId: liveId, isLive: true });
+
+  await owner.mutation(api.plannotator.enqueueWriteback, {
+    planId: firstEnded,
+    feedback: 'Please revise',
+  });
+  const rows = await t.run((ctx) => ctx.db.query('plannotatorWritebacks').collect());
+  expect(rows.map((row) => row.localPlanId)).toEqual(['session-live']);
 });

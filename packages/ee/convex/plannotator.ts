@@ -14,6 +14,7 @@ import { refreshFilePlanMentionDuplicates } from './filePlanMentionIndex';
 import {
   chargePlanRead,
   createPlanReadBudget,
+  takeLiveByContinuityKeys,
   takeNewestByContinuityKeys,
   takeNewestOwnerPlansFromBudget,
 } from './ownerPlanScan';
@@ -164,7 +165,7 @@ async function findCurrentLivePlannotatorPlan(
     consider(current);
     for (const key of plannotatorContinuityKeys(current)) keySet.add(key);
     const nextId = getSupersededByPlanId(current);
-    if (!nextId || visited.has(nextId)) break;
+    if (!nextId || visited.has(nextId) || budget.remainingBytes <= 0) break;
     const next = await ctx.db.get(nextId as Id<'plans'>);
     if (next) chargePlanRead(budget, next);
     if (!next || next.ownerId !== ownerId) break;
@@ -179,9 +180,13 @@ async function findCurrentLivePlannotatorPlan(
   //    set intersection so a replacement indexed under any shared key — across
   //    `source:`/`path:` scheme changes — is found. Symmetric with cli.ts.
   if (keySet.size === 0) return plan;
-  // Newest first per key, so the newest live session (the one that wins) is
-  // read even when many ended sessions share its key.
-  for (const row of await takeNewestByContinuityKeys(ctx, ownerId, keySet, budget)) {
+  // Rows flagged live (indexed) first, so ended sessions can never crowd out
+  // the live one; then newest first per key for rows synced before the flag.
+  const keyed = [
+    ...(await takeLiveByContinuityKeys(ctx, ownerId, keySet, budget)),
+    ...(await takeNewestByContinuityKeys(ctx, ownerId, keySet, budget)),
+  ];
+  for (const row of keyed) {
     if (seen.has(row._id)) continue;
     seen.add(row._id);
     if (!planHasLivePlannotatorMetadata(row)) continue;
@@ -251,6 +256,7 @@ async function markSupersededPlannotatorPlan(
   if (!plannotator) return;
 
   await ctx.db.patch(plan._id, {
+    plannotatorLive: undefined,
     metadata: {
       ...metadata,
       plannotator: {

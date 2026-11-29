@@ -305,3 +305,36 @@ test('the live predecessor is found newest-first behind piled-up ended sessions'
     plannotator: { liveness: 'ended', supersededByPlanId: newId },
   });
 });
+
+test('sync keeps the indexed live hint and supersedes a live predecessor behind newer ended rows', async () => {
+  const t = await limitedT();
+  const oldId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-old',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth',
+    format: 'markdown',
+    metadata: liveSession('old'),
+  });
+  expect((await t.run((ctx) => ctx.db.get(oldId)))?.plannotatorLive).toBe(true);
+  // Ended sessions backfilled after it (e.g. from another device), each ~900 KB.
+  await insertEndedSessions(t, 6, 'x'.repeat(900_000));
+
+  const newId = await t.mutation(internal.cli.upsertPlan, {
+    ownerId: 'owner',
+    localPlanId: 'session-new',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth v2',
+    format: 'markdown',
+    metadata: liveSession('new'),
+  });
+
+  const old = await t.run((ctx) => ctx.db.get(oldId));
+  expect(old?.metadata).toMatchObject({
+    plannotator: { liveness: 'ended', supersededByPlanId: newId },
+  });
+  expect(old?.plannotatorLive).toBeUndefined();
+  expect((await t.run((ctx) => ctx.db.get(newId)))?.plannotatorLive).toBe(true);
+});
