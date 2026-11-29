@@ -10,10 +10,19 @@ import {
   query,
 } from './_generated/server';
 import { authComponent } from './auth';
+import { MAX_COMMENT_BODY_LENGTH } from './commentLimits';
 import { requireFeature } from './entitlements';
 import { requireSharedPlanAccess, shareAccessProofValidator } from './shareAccess';
 
 const MAX_COMMENT_IMAGE_COUNT = 4;
+
+function requireCommentBodyWithinLimit(body: string): void {
+  if (body.length > MAX_COMMENT_BODY_LENGTH) {
+    throw new ConvexError(
+      `Comment is too long (maximum ${MAX_COMMENT_BODY_LENGTH.toLocaleString('en-US')} characters)`,
+    );
+  }
+}
 const MAX_COMMENT_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
 const ALLOWED_COMMENT_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const MAX_TRACKED_UPLOAD_AGE_MS = 5 * 60 * 1000;
@@ -402,6 +411,7 @@ export const addComment = mutation({
     await validateCommentAccess(ctx, args.planId, args.token, args.accessProof, user._id);
 
     const trimmedBody = args.body.trim();
+    requireCommentBodyWithinLimit(trimmedBody);
     const incomingAttachments = args.attachments ?? [];
 
     if (!trimmedBody && incomingAttachments.length === 0) {
@@ -525,6 +535,7 @@ export const editComment = mutation({
     await validateCommentAccess(ctx, comment.planId, args.token, args.accessProof, user._id);
 
     const trimmed = args.body.trim();
+    requireCommentBodyWithinLimit(trimmed);
     const hasAttachments = (comment.attachments ?? []).length > 0;
     if (!trimmed && !hasAttachments) throw new ConvexError('Comment body cannot be empty');
     if (trimmed === comment.body) return null;
