@@ -424,15 +424,17 @@ function useDashboardData(
     [plans, planState],
   );
 
+  // Query by the selected tags, not by every plan id: the plan list can hold
+  // any number of cloud plans, while a bounded id list cannot.
   const planTagsMap = useQuery(
-    api.planTags.getTagsForPlans,
+    api.planTags.getPlanTagMembershipsForTags,
     shouldQueryCloudPlanTags({
       mode,
       isPro: isPro && workspaceRole === 'owner',
       selectedTagCount: selectedTags.length,
       planCount: plans.length,
     })
-      ? { planIds: plans.map((p) => p.id) as Array<Id<'plans'>> }
+      ? { tagIds: selectedTags as Array<Id<'tags'>> }
       : 'skip',
   );
 

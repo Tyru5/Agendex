@@ -110,6 +110,59 @@ export const getTagsForPlans = query({
   },
 });
 
+/** Tags a plan-list tag filter may select at once. */
+export const MAX_TAGS_PER_FILTER_QUERY = 50;
+/**
+ * planTags rows one filter query may read. Rows are tiny, so this sits far
+ * below Convex's per-query document limit while covering any realistic
+ * library; a library past it gets an explicit error, never a silent partial.
+ */
+export const MAX_PLAN_TAG_ROWS_PER_FILTER_QUERY = 16_000;
+
+/**
+ * Plan-list tag filter: which plans carry any of the selected tags. Driven by
+ * the selected tag ids (via `by_tag`), not by sending every plan id, so it
+ * works for libraries of any size; `getTagsForPlans` stays for per-plan UIs.
+ */
+export const getPlanTagMembershipsForTags = query({
+  args: { tagIds: v.array(v.id('tags')) },
+  returns: v.record(v.id('plans'), v.array(v.object({ _id: v.id('tags') }))),
+  handler: async (ctx, args) => {
+    const user = await authComponent.getAuthUser(ctx);
+    if (!user) throw new ConvexError('Unauthenticated');
+
+    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+
+    const ownerId = user._id;
+    const tagIds = normalizeBoundedIds(args.tagIds, MAX_TAGS_PER_FILTER_QUERY, 'tags in a filter');
+    const tags = requireOwnedDocuments(
+      await Promise.all(tagIds.map((tagId) => ctx.db.get(tagId))),
+      ownerId,
+      'Tag',
+    );
+
+    const result: Record<Id<'plans'>, Array<{ _id: Id<'tags'> }>> = {};
+    let rowsRead = 0;
+    for (const tag of tags) {
+      const rows = await ctx.db
+        .query('planTags')
+        .withIndex('by_tag', (q) => q.eq('tagId', tag._id))
+        .take(MAX_PLAN_TAG_ROWS_PER_FILTER_QUERY - rowsRead + 1);
+      rowsRead += rows.length;
+      if (rowsRead > MAX_PLAN_TAG_ROWS_PER_FILTER_QUERY) {
+        throw new ConvexError(
+          `Too many tagged plans; maximum is ${MAX_PLAN_TAG_ROWS_PER_FILTER_QUERY}`,
+        );
+      }
+      for (const row of rows) {
+        if (row.ownerId !== ownerId) continue;
+        (result[row.planId] ??= []).push({ _id: tag._id });
+      }
+    }
+    return result;
+  },
+});
+
 export const addTag = mutation({
   args: { planId: v.id('plans'), tagId: v.id('tags') },
   returns: v.id('planTags'),
