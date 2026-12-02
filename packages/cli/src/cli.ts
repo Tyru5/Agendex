@@ -31,6 +31,7 @@ import {
   type DaemonPidInfo,
   isAgendexDaemonProcess,
   isDaemonPidInfoCurrent,
+  isDaemonPidInfoFromThisOs,
   isDaemonPidInfoRunning,
   isRunning,
   readPidInfo,
@@ -39,7 +40,12 @@ import {
   requestDaemonStop,
   writePidForProcess,
 } from './pid.ts';
-import { renderStatus, type CloudDaemonStatusError } from './status.ts';
+import {
+  findStaleLocalDaemon,
+  renderStatus,
+  staleDaemonSummary,
+  type CloudDaemonStatusError,
+} from './status.ts';
 import { syncAll } from './sync.ts';
 import { runBrowse } from './browse.ts';
 import { runDownload } from './download.ts';
@@ -181,91 +187,7 @@ async function main(): Promise<number> {
         return 0;
       }
 
-      const releaseStartLock =
-        acquireDaemonStartLock() ?? (await waitForDaemonStartLock(DAEMON_START_TIMEOUT_MS));
-      if (!releaseStartLock) {
-        writeStderr('[agendex] daemon startup is already in progress');
-        return 1;
-      }
-
-      try {
-        const current = readPidInfo();
-        const currentPid = current?.pid ?? null;
-        const currentPidInfoIsTrusted = current ? isDaemonPidInfoCurrent(current) : false;
-        if (current && isDaemonPidInfoRunning(current)) {
-          const desktopOrphan =
-            current?.launcher === 'desktop' &&
-            current.parentPid !== undefined &&
-            !isRunning(current.parentPid);
-          if (
-            !desktopOrphan ||
-            !(await waitForProcessExit(current.pid, DAEMON_ORPHAN_DRAIN_TIMEOUT_MS))
-          ) {
-            if (desktopOrphan) {
-              writeStderr('[agendex] previous desktop daemon worker is still shutting down');
-              return 1;
-            }
-            writeStdout(`[agendex] daemon already running (PID ${currentPid})`);
-            return 0;
-          }
-        }
-        if (
-          currentPidInfoIsTrusted &&
-          current?.launcher === 'cli' &&
-          Number.isInteger(current.workerPid) &&
-          (current.workerPid as number) > 0 &&
-          isAgendexDaemonProcess(current.workerPid as number) &&
-          !(await waitForProcessExit(current.workerPid as number, DAEMON_ORPHAN_DRAIN_TIMEOUT_MS))
-        ) {
-          writeStderr('[agendex] previous daemon worker is still shutting down');
-          return 1;
-        }
-        if (currentPid) removePid(currentPid);
-
-        const daemonArgs = [cliEntry, 'start', '--daemon'];
-        if (devFlag) daemonArgs.push('--dev');
-
-        const child = spawn(process.execPath, daemonArgs, {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-          env: { ...process.env, ...(devFlag ? { AGENDEX_DEV: '1' } : {}) },
-        });
-        const spawned = await waitForSpawnedDaemon(child, DAEMON_START_TIMEOUT_MS);
-        if (!spawned.ok) {
-          const stopped = await stopFailedDaemonStart(child);
-          if (child.pid && stopped) {
-            removePid(child.pid);
-          } else if (child.pid) {
-            const current = readPidInfo();
-            writePidForProcess(child.pid, {
-              launcher: 'cli',
-              ...(current?.pid === child.pid && current.workerPid
-                ? { workerPid: current.workerPid }
-                : {}),
-              ...(current?.pid === child.pid && current.ready !== undefined
-                ? { ready: current.ready }
-                : { ready: false }),
-            });
-            child.unref();
-          }
-          writeStderr(
-            stopped
-              ? '[agendex] daemon failed to start'
-              : '[agendex] daemon failed to start and could not be terminated',
-          );
-          writeStderr(`[agendex] reason: ${spawned.reason}`);
-          writeStderr(
-            '[agendex] run `agendex start --daemon` to run the daemon in the foreground and see its output',
-          );
-          return 1;
-        }
-        child.unref();
-        writeStdout(`[agendex] daemon started (PID ${spawned.pid})`);
-        return 0;
-      } finally {
-        releaseStartLock();
-      }
+      return startBackgroundDaemon();
     }
 
     case 'stop': {
@@ -441,20 +363,40 @@ async function main(): Promise<number> {
         }
       }
 
-      writeStdout(
-        renderStatus({
-          config,
-          configPath: getConfigPath(),
-          pidInfo,
-          running,
-          desktopPidInfo,
-          cliVersion: CLI_VERSION,
-          devices,
-          cloudDaemonError,
-          localHostname: osHostname(),
-        }),
+      const statusOptions = {
+        config,
+        configPath: getConfigPath(),
+        pidInfo,
+        // Only a gone process in this OS's PID space proves it: a failed boot-ID probe or an
+        // unrecognized live process (e.g. a desktop worker) also fails the running check.
+        pidFileDead:
+          !running &&
+          pidInfo !== null &&
+          isDaemonPidInfoFromThisOs(pidInfo) &&
+          !isRunning(pidInfo.pid),
+        running,
+        desktopPidInfo,
+        cliVersion: CLI_VERSION,
+        devices,
+        cloudDaemonError,
+        localHostname: osHostname(),
+        // One clock for the rendered rows and the prompt so they cannot disagree.
+        now: Date.now(),
+      };
+      writeStdout(renderStatus(statusOptions));
+
+      // Scripts get the stale-daemon hint in the rendered status; only ask in a terminal.
+      const staleDaemon = findStaleLocalDaemon(statusOptions);
+      if (!staleDaemon || !process.stdin.isTTY || !process.stdout.isTTY) return 0;
+      writeStdout('');
+      const { confirmStaleDaemonReconnect } = await import('./cleanup.ts');
+      const reconnect = await confirmStaleDaemonReconnect(
+        staleDaemonSummary(staleDaemon, statusOptions.now),
+        // Without the registry we cannot rule out a live daemon the local check missed.
+        { defaultYes: cloudDaemonError === null },
       );
-      return 0;
+      if (!reconnect) return 0;
+      return startBackgroundDaemon();
     }
 
     case 'upgrade': {
@@ -474,6 +416,95 @@ async function main(): Promise<number> {
       writeStderr(`Run "agendex help" for usage.`);
       return 1;
     }
+  }
+}
+
+/** Spawns the detached supervisor unless one is already running; returns an exit code. */
+async function startBackgroundDaemon(): Promise<number> {
+  const releaseStartLock =
+    acquireDaemonStartLock() ?? (await waitForDaemonStartLock(DAEMON_START_TIMEOUT_MS));
+  if (!releaseStartLock) {
+    writeStderr('[agendex] daemon startup is already in progress');
+    return 1;
+  }
+
+  try {
+    const current = readPidInfo();
+    const currentPid = current?.pid ?? null;
+    const currentPidInfoIsTrusted = current ? isDaemonPidInfoCurrent(current) : false;
+    if (current && isDaemonPidInfoRunning(current)) {
+      const desktopOrphan =
+        current?.launcher === 'desktop' &&
+        current.parentPid !== undefined &&
+        !isRunning(current.parentPid);
+      if (
+        !desktopOrphan ||
+        !(await waitForProcessExit(current.pid, DAEMON_ORPHAN_DRAIN_TIMEOUT_MS))
+      ) {
+        if (desktopOrphan) {
+          writeStderr('[agendex] previous desktop daemon worker is still shutting down');
+          return 1;
+        }
+        writeStdout(`[agendex] daemon already running (PID ${currentPid})`);
+        return 0;
+      }
+    }
+    if (
+      currentPidInfoIsTrusted &&
+      current?.launcher === 'cli' &&
+      Number.isInteger(current.workerPid) &&
+      (current.workerPid as number) > 0 &&
+      isAgendexDaemonProcess(current.workerPid as number) &&
+      !(await waitForProcessExit(current.workerPid as number, DAEMON_ORPHAN_DRAIN_TIMEOUT_MS))
+    ) {
+      writeStderr('[agendex] previous daemon worker is still shutting down');
+      return 1;
+    }
+    if (currentPid) removePid(currentPid);
+
+    const daemonArgs = [cliEntry, 'start', '--daemon'];
+    if (devFlag) daemonArgs.push('--dev');
+
+    const child = spawn(process.execPath, daemonArgs, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: { ...process.env, ...(devFlag ? { AGENDEX_DEV: '1' } : {}) },
+    });
+    const spawned = await waitForSpawnedDaemon(child, DAEMON_START_TIMEOUT_MS);
+    if (!spawned.ok) {
+      const stopped = await stopFailedDaemonStart(child);
+      if (child.pid && stopped) {
+        removePid(child.pid);
+      } else if (child.pid) {
+        const current = readPidInfo();
+        writePidForProcess(child.pid, {
+          launcher: 'cli',
+          ...(current?.pid === child.pid && current.workerPid
+            ? { workerPid: current.workerPid }
+            : {}),
+          ...(current?.pid === child.pid && current.ready !== undefined
+            ? { ready: current.ready }
+            : { ready: false }),
+        });
+        child.unref();
+      }
+      writeStderr(
+        stopped
+          ? '[agendex] daemon failed to start'
+          : '[agendex] daemon failed to start and could not be terminated',
+      );
+      writeStderr(`[agendex] reason: ${spawned.reason}`);
+      writeStderr(
+        '[agendex] run `agendex start --daemon` to run the daemon in the foreground and see its output',
+      );
+      return 1;
+    }
+    child.unref();
+    writeStdout(`[agendex] daemon started (PID ${spawned.pid})`);
+    return 0;
+  } finally {
+    releaseStartLock();
   }
 }
 

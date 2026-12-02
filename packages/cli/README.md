@@ -280,6 +280,7 @@ Requires login. In non-TTY environments without `--stale`, the command exits wit
 - **Uptime** — how long the daemon has been running
 - **Hostname** — machine the daemon is running on
 - **All registered daemons** — hostname, PID, uptime, and alive/stale status for every device in the cloud
+- **Stale local daemon** — when this machine's daemon is not running but left traces behind (a leftover PID file, e.g. after a crash, reboot, or WSL restart, or this device's stale cloud record), the Daemon row says so and, in a terminal, `status` asks whether to reconnect it. Yes starts the daemon again under the same device ID. The prompt defaults to No when the cloud registry lookup fails (e.g. an expired token or a network error). If another live daemon is heartbeating under this device ID (on this host or another), `status` offers no restart and does not suggest `agendex start`; the dead daemon's own last heartbeat, fresh for up to a few minutes after a crash or restart, does not count. A leftover PID file only counts once its process is provably gone; a live process status cannot recognize, or a PID file written by another OS through a shared home dir (e.g. Windows vs WSL), never triggers the offer.
 - CLI version
 
 ## Auto-Update Check

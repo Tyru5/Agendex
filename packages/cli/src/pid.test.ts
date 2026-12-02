@@ -17,6 +17,7 @@ import { afterEach, expect, test } from 'bun:test';
 import {
   acquireDaemonStartLock,
   isDaemonPidInfoCurrent,
+  isDaemonPidInfoFromThisOs,
   isDaemonPidInfoRunning,
   readPidInfo,
   readDarwinBootIdentities,
@@ -320,6 +321,24 @@ test('missing macOS boot evidence cannot use the Windows timestamp fallback', ()
       ),
     ).toBe(false);
   }
+});
+
+test('a PID record is from this OS only when its boot IDs share a family with ours', () => {
+  const linuxNow = ['linux:bb31e24f-5aa2-45fb-9a25-ab4eb223672b'];
+  // Earlier boot of the same OS (WSL restart): its PID is in our process space.
+  expect(
+    isDaemonPidInfoFromThisOs({ pid: 1, bootIds: ['linux:b4b37fd4-old-boot'] }, linuxNow),
+  ).toBe(true);
+  expect(
+    isDaemonPidInfoFromThisOs({ pid: 1, bootId: 'darwin:bootsessionuuid:abc' }, [
+      'darwin:{ sec = 1, usec = 2 }',
+    ]),
+  ).toBe(true);
+  // A Windows record read from WSL through a shared home dir is another PID space.
+  expect(isDaemonPidInfoFromThisOs({ pid: 1, bootIds: ['win32:6390'] }, linuxNow)).toBe(false);
+  // Unknown either side (legacy record, failed boot probe) proves nothing.
+  expect(isDaemonPidInfoFromThisOs({ pid: 1 }, linuxNow)).toBe(false);
+  expect(isDaemonPidInfoFromThisOs({ pid: 1, bootIds: ['linux:x'] }, [])).toBe(false);
 });
 
 test('daemon PID ownership accepts only CLI or marked desktop daemon commands', () => {

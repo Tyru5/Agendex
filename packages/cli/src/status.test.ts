@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { AgendexConfig } from '@agendex/shared';
 import type { DeviceInfo } from './api.ts';
-import { formatDuration, renderStatus } from './status.ts';
+import {
+  findStaleLocalDaemon,
+  formatDuration,
+  renderStatus,
+  staleDaemonSummary,
+} from './status.ts';
 import { isDaemonPidInfoRunning } from './pid.ts';
 
 const NOW = 1_700_000_000_000;
@@ -131,6 +136,137 @@ test('lists other daemons with their machine, platform, and launcher', () => {
   expect(output).toContain('✓ alive     yeet (Windows desktop app) (same host)');
   expect(output).toContain('PID 30788 • up 1m 30s • seen 5s ago • 10.0.0.207');
   expect(output.indexOf('macbook')).toBeLessThan(output.indexOf('yeet (Windows'));
+});
+
+test('detects a stale daemon left on this machine so the CLI can reconnect it', () => {
+  const staleLocal: DeviceInfo = {
+    deviceId: 'local-device',
+    hostname: 'yeet',
+    ipAddress: null,
+    pid: 2238340,
+    startedAtMs: NOW - 85_000_000,
+    lastSeenAt: NOW - 6_240_000,
+    launcher: 'cli',
+    platform: 'wsl',
+  };
+  const otherStale: DeviceInfo = {
+    ...staleLocal,
+    deviceId: 'old-device',
+    hostname: 'oldbox',
+    pid: 99,
+    lastSeenAt: NOW - 60_000,
+  };
+  const deadPidFile = { pid: 2238340, hostname: 'yeet', launcher: 'cli' as const };
+  const base = {
+    config: config(),
+    localHostname: 'yeet',
+    now: NOW,
+    running: false,
+    pidFileDead: true,
+  };
+
+  // Dead PID file (e.g. from before a WSL restart) plus this device's stale cloud record.
+  const output = renderStatus({
+    ...base,
+    configPath: '/tmp/agendex/config.json',
+    pidInfo: deadPidFile,
+    cliVersion: '2.0.0',
+    devices: [staleLocal, otherStale],
+    color: false,
+  });
+  expect(output).toContain('! not running  found stale daemon (PID 2238340, last seen 1h 44m ago)');
+  expect(output).toContain('Reconnect the stale daemon on this machine');
+
+  // Cloud record alone still counts; another device's stale record does not.
+  expect(findStaleLocalDaemon({ ...base, pidInfo: null, devices: [staleLocal] })).toEqual({
+    pid: 2238340,
+    lastSeenAt: NOW - 6_240_000,
+  });
+  expect(findStaleLocalDaemon({ ...base, pidInfo: null, devices: [otherStale] })).toBeNull();
+  expect(
+    findStaleLocalDaemon({ ...base, pidInfo: deadPidFile, devices: [], running: true }),
+  ).toBeNull();
+  // A PID file another host wrote into a shared home dir is not this machine's daemon.
+  expect(
+    findStaleLocalDaemon({ ...base, pidInfo: { ...deadPidFile, hostname: 'other' }, devices: [] }),
+  ).toBeNull();
+  // Same for a cloud record another host wrote under a shared deviceId.
+  expect(
+    findStaleLocalDaemon({ ...base, pidInfo: null, devices: [{ ...staleLocal, hostname: 'B' }] }),
+  ).toBeNull();
+  // The PID file's process is alive but unrecognized (or in another OS's PID space): it may be
+  // our daemon, so never offer to replace it, with or without cloud data.
+  expect(
+    findStaleLocalDaemon({ ...base, pidInfo: deadPidFile, pidFileDead: false, devices: [] }),
+  ).toBeNull();
+  // This device still heartbeats, so the local check missed a live daemon: never offer a restart.
+  expect(
+    findStaleLocalDaemon({
+      ...base,
+      pidInfo: deadPidFile,
+      pidFileDead: false,
+      devices: [{ ...staleLocal, lastSeenAt: NOW - 5_000 }],
+    }),
+  ).toBeNull();
+  // ...and status must not suggest the duplicate start either.
+  const heartbeating = renderStatus({
+    ...base,
+    configPath: '/tmp/agendex/config.json',
+    pidInfo: deadPidFile,
+    pidFileDead: false,
+    cliVersion: '2.0.0',
+    devices: [{ ...staleLocal, lastSeenAt: NOW - 5_000 }],
+    color: false,
+  });
+  expect(heartbeating).toContain('! not running  this device is still heartbeating');
+  expect(heartbeating).not.toContain('agendex start');
+  // Just after a WSL restart or crash the dead run's own last heartbeat is still fresh; with the
+  // PID file proven dead it is not a live daemon, so the reconnect offer stays.
+  expect(
+    findStaleLocalDaemon({
+      ...base,
+      pidInfo: deadPidFile,
+      pidFileDead: true,
+      devices: [{ ...staleLocal, lastSeenAt: NOW - 60_000 }],
+    }),
+  ).toEqual({ pid: 2238340, lastSeenAt: NOW - 60_000 });
+  // A fresh heartbeat from a different PID is another daemon, dead PID file or not.
+  expect(
+    findStaleLocalDaemon({
+      ...base,
+      pidInfo: deadPidFile,
+      pidFileDead: true,
+      devices: [{ ...staleLocal, pid: 777, lastSeenAt: NOW - 5_000 }],
+    }),
+  ).toBeNull();
+  // Another host owning the heartbeat is named instead of blaming this machine.
+  const elsewhere = renderStatus({
+    ...base,
+    configPath: '/tmp/agendex/config.json',
+    pidInfo: null,
+    cliVersion: '2.0.0',
+    devices: [{ ...staleLocal, hostname: 'B', lastSeenAt: NOW - 5_000 }],
+    color: false,
+  });
+  expect(elsewhere).toContain('! not running  device ID is heartbeating from B');
+  expect(elsewhere).not.toContain('agendex start');
+  // Another host heartbeating under a copied deviceId also blocks the offer.
+  expect(
+    findStaleLocalDaemon({
+      ...base,
+      pidInfo: deadPidFile,
+      devices: [{ ...staleLocal, hostname: 'B', lastSeenAt: NOW - 5_000 }],
+    }),
+  ).toBeNull();
+  // A record from an earlier run (different PID) must not lend its last-seen time.
+  expect(
+    findStaleLocalDaemon({ ...base, pidInfo: { ...deadPidFile, pid: 500 }, devices: [staleLocal] }),
+  ).toEqual({ pid: 500, lastSeenAt: null });
+  const pidFileOnly = findStaleLocalDaemon({ ...base, pidInfo: deadPidFile, devices: [] });
+  expect(pidFileOnly).toEqual({ pid: 2238340, lastSeenAt: null });
+  expect(pidFileOnly && staleDaemonSummary(pidFileOnly, NOW)).toBe(
+    'PID 2238340, no longer running',
+  );
 });
 
 test('points at daemons alive elsewhere when the local daemon is not running', () => {

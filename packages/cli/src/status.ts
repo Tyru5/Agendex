@@ -13,6 +13,8 @@ export interface RenderStatusOptions {
   config: AgendexConfig | null;
   configPath: string;
   pidInfo: DaemonPidInfo | null;
+  /** The PID file was written by this OS and its process is gone (not merely unrecognized). */
+  pidFileDead?: boolean;
   running: boolean;
   /** Windows desktop-app daemon seen from WSL while a CLI daemon is also running. */
   desktopPidInfo?: DaemonPidInfo | null;
@@ -132,8 +134,94 @@ function formatLauncherOrigin(launcher: DaemonPidInfo['launcher']): string | nul
   return null;
 }
 
+type StaleDetectionOptions = Pick<
+  RenderStatusOptions,
+  'config' | 'pidInfo' | 'pidFileDead' | 'running' | 'devices' | 'localHostname' | 'now'
+>;
+
+/** Both hostnames known and different: a shared home dir can hold another host's PID file or deviceId. */
+function isOtherHost(
+  hostname: string | null | undefined,
+  localHostname: string | null | undefined,
+) {
+  const host = hostKey(hostname)?.toLowerCase();
+  const local = hostKey(localHostname)?.toLowerCase();
+  return Boolean(host && local && host !== local);
+}
+
+/**
+ * A live record for this deviceId (on any host sharing it) although the local check found no
+ * daemon: starting one would run a second daemon under the same deviceId. The dead run's own
+ * last heartbeat (same PID on this host, PID file proven dead) does not count.
+ */
+function heartbeatingDevice(options: StaleDetectionOptions, now: number): DeviceInfo | undefined {
+  const deadPid = options.pidFileDead ? options.pidInfo?.pid : undefined;
+  return (options.devices ?? []).find(
+    (device) =>
+      isLocalDevice(device, options.config?.deviceId) &&
+      isDeviceAlive(device, now) &&
+      !(
+        deadPid !== undefined &&
+        device.pid === deadPid &&
+        !isOtherHost(device.hostname, options.localHostname)
+      ),
+  );
+}
+
+export interface StaleLocalDaemon {
+  pid: number | null;
+  lastSeenAt: number | null;
+}
+
+/**
+ * A daemon this machine ran that died without cleaning up (crash, reboot, WSL shutdown):
+ * its PID file or its cloud record is left behind. Restarting reuses `config.deviceId`,
+ * so the new daemon's heartbeat revives the same cloud record.
+ */
+export function findStaleLocalDaemon(options: StaleDetectionOptions): StaleLocalDaemon | null {
+  if (options.running) return null;
+  const now = options.now ?? Date.now();
+  const onThisHost = (hostname: string | null | undefined) =>
+    !isOtherHost(hostname, options.localHostname);
+  if (heartbeatingDevice(options, now)) return null;
+  const deviceRecords = (options.devices ?? []).filter((device) =>
+    isLocalDevice(device, options.config?.deviceId),
+  );
+  const pidFile = options.pidInfo && onThisHost(options.pidInfo.hostname) ? options.pidInfo : null;
+  // Its process may still be our daemon (unrecognized, or in another OS's PID space): never
+  // offer to replace it.
+  if (pidFile && !options.pidFileDead) return null;
+  const cloudRecord = deviceRecords
+    .filter((device) => onThisHost(device.hostname))
+    .sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
+  if (!pidFile && !cloudRecord) return null;
+  // Only pair the record's last heartbeat with the PID file when both describe the same run.
+  const sameRun = !pidFile || !cloudRecord || cloudRecord.pid === pidFile.pid;
+  return {
+    pid: pidFile?.pid ?? cloudRecord?.pid ?? null,
+    lastSeenAt: sameRun ? (cloudRecord?.lastSeenAt ?? null) : null,
+  };
+}
+
+/** `PID 123, last seen 1h 44m ago`. */
+export function staleDaemonSummary(stale: StaleLocalDaemon, now = Date.now()): string {
+  const pid = isPresent(stale.pid) ? `PID ${stale.pid}` : 'PID unknown';
+  const seen = isPresent(stale.lastSeenAt)
+    ? `last seen ${formatDuration(now - stale.lastSeenAt)} ago`
+    : 'no longer running';
+  return `${pid}, ${seen}`;
+}
+
 function localDaemonDetail(options: RenderStatusOptions, now: number): string {
   if (!options.running) {
+    const stale = findStaleLocalDaemon({ ...options, now });
+    if (stale) return `found stale daemon (${staleDaemonSummary(stale, now)})`;
+    const live = heartbeatingDevice(options, now);
+    if (live) {
+      return isOtherHost(live.hostname, options.localHostname)
+        ? `device ID is heartbeating from ${deviceHostname(live)} (shared or copied config?)`
+        : 'this device is still heartbeating, so a daemon may be running untracked';
+    }
     const elsewhere = otherDevices(options.devices ?? [], options.config?.deviceId).filter(
       (device) => isDeviceAlive(device, now),
     );
@@ -378,8 +466,13 @@ function nextActions(
   const authExpired = options.cloudDaemonError?.kind === 'auth-expired';
 
   const actions: { command: string; description: string }[] = [];
-  if (!options.running) {
-    actions.push({ command: 'agendex start', description: 'Start the background sync daemon' });
+  if (!options.running && !heartbeatingDevice(options, now)) {
+    actions.push({
+      command: 'agendex start',
+      description: findStaleLocalDaemon({ ...options, now })
+        ? 'Reconnect the stale daemon on this machine'
+        : 'Start the background sync daemon',
+    });
   }
   if (!cloudReady || authExpired) {
     actions.push({ command: 'agendex login', description: 'Connect or refresh cloud sync' });

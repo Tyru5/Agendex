@@ -1,4 +1,19 @@
-import { cancel, isCancel, multiselect } from '@clack/prompts';
+import { cancel, confirm, isCancel, multiselect } from '@clack/prompts';
+
+export async function confirmStaleDaemonReconnect(
+  summary: string,
+  { defaultYes }: { defaultYes: boolean },
+): Promise<boolean> {
+  const answer = await confirm({
+    message: `Found a stale daemon on this machine (${summary}). Reconnect it?`,
+    initialValue: defaultYes,
+  });
+  if (isCancel(answer)) {
+    cancel('Reconnect skipped.');
+    return false;
+  }
+  return answer;
+}
 
 export interface DaemonOption {
   deviceId: string;

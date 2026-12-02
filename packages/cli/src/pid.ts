@@ -174,6 +174,20 @@ export function isDaemonPidInfoCurrent(
   return true;
 }
 
+/**
+ * The record's boot IDs share a family (`linux`, `darwin`, `win32`) with this OS, so its PID
+ * lives in this process space. False when unknown, e.g. a Windows record read from WSL through
+ * a shared home dir, a legacy record without boot IDs, or a failed boot probe.
+ */
+export function isDaemonPidInfoFromThisOs(
+  info: DaemonPidInfo,
+  currentBootIds: string[] = getSystemBootIds(),
+): boolean {
+  const family = (id: string) => id.split(':')[0];
+  const current = new Set(currentBootIds.map(family));
+  return storedBootIdentities(info).some((id) => current.has(family(id)));
+}
+
 function storedBootIdentities(info: DaemonPidInfo): string[] {
   const ids: string[] = [];
   if (Array.isArray(info.bootIds)) {
