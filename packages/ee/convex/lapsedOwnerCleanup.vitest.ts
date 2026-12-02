@@ -153,6 +153,23 @@ test("a lapsed owner's share links stop serving and resume on resubscribe", asyn
   await expect(resolve()).resolves.toMatchObject({ plan: { title: 'Implement authentication' } });
 });
 
+test('without BILLING_ENABLED, an account without an active subscription keeps every feature', async () => {
+  const { t, owner, planId } = await setupLapsedOwner();
+  vi.stubEnv('BILLING_ENABLED', '');
+  try {
+    expect(await owner.query(api.subscriptions.billingEnabled, {})).toBe(false);
+    expect(await owner.query(api.subscriptions.isProUser, {})).toBe(true);
+    expect(await owner.query(api.subscriptions.hasCompletedOnboarding, {})).toBe(true);
+    await expect(
+      t.query(internal.sharing.getShareLinkAndPlanInternal, { token: 'share-token' }),
+    ).resolves.toMatchObject({ plan: { title: 'Implement authentication' } });
+    await owner.mutation(api.comments.addComment, { planId, body: 'new' });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(await owner.query(api.subscriptions.billingEnabled, {})).toBe(true);
+});
+
 test('deleteMyPlansBySource works without a subscription and resumes from its cursor', async () => {
   const t = make();
   await insertSubscription(t, 'owner', 'canceled');

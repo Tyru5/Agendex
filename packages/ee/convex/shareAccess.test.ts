@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Doc, Id } from './_generated/dataModel';
 import type { QueryCtx } from './_generated/server';
 import {
@@ -8,6 +8,16 @@ import {
   hashShareAccessProofSecret,
   requireSharedPlanAccess,
 } from './shareAccess';
+
+// These tests cover the hosted deployment, which charges for accounts.
+const previousBillingEnabled = process.env.BILLING_ENABLED;
+beforeAll(() => {
+  process.env.BILLING_ENABLED = '1';
+});
+afterAll(() => {
+  if (previousBillingEnabled === undefined) delete process.env.BILLING_ENABLED;
+  else process.env.BILLING_ENABLED = previousBillingEnabled;
+});
 
 const shareLinkId = 'share-link-a' as Id<'shareLinks'>;
 const otherShareLinkId = 'share-link-b' as Id<'shareLinks'>;

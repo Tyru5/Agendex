@@ -90,6 +90,16 @@ export async function loadCanonicalSubscriptionSnapshot(
   return canonicalSubscriptionSnapshot(subscription, prices);
 }
 
+/**
+ * The hosted Agendex deployment sets `BILLING_ENABLED=1` and charges for the account as a
+ * whole. Every other deployment, such as a self-hosted one, leaves it unset, and every
+ * signed-in user gets every feature.
+ */
+export function isBillingEnabled(): boolean {
+  const value = process.env.BILLING_ENABLED?.trim().toLowerCase();
+  return value === '1' || value === 'true';
+}
+
 function isProBypassUserId(userId: string): boolean {
   const bypassIds = (process.env.PRO_BYPASS_USER_IDS ?? '')
     .split(',')
@@ -159,7 +169,7 @@ export async function hasActiveSubscriptionForUserId(
   ctx: Pick<DbCtx, 'db'>,
   userId: string,
 ): Promise<boolean> {
-  if (isProBypassUserId(userId)) return true;
+  if (!isBillingEnabled() || isProBypassUserId(userId)) return true;
 
   const sub = await ctx.db
     .query('subscriptions')
@@ -189,6 +199,12 @@ export const isProUser = query({
   },
 });
 
+export const billingEnabled = query({
+  args: {},
+  returns: v.boolean(),
+  handler: async () => isBillingEnabled(),
+});
+
 export const hasCompletedOnboarding = query({
   args: {},
   returns: v.boolean(),
@@ -202,7 +218,8 @@ export const hasCompletedOnboarding = query({
     }
     if (!user) return false;
 
-    if (isProBypassUserId(user._id)) return true;
+    // Onboarding only chooses between a trial and the free plan.
+    if (!isBillingEnabled() || isProBypassUserId(user._id)) return true;
 
     const sub = await ctx.db
       .query('subscriptions')

@@ -9,11 +9,12 @@ import { PricingModal } from './PricingModal';
  * Renders nothing when the user is on an active paid plan.
  */
 export function SubscriptionBadge() {
-  const { isActive, isTrialing, trialDaysLeft, isLoading } = useSubscription();
+  const { billingEnabled, isActive, isTrialing, trialDaysLeft, isLoading } = useSubscription();
   const { isAuthenticated } = useAuth();
   const [showPricing, setShowPricing] = useState(false);
 
   if (!isAuthenticated) return null;
+  if (!isLoading && !billingEnabled) return null;
   if (isLoading) {
     return (
       <div className="agendex-topbar-control">

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { ProFeature } from '@agendex/shared/types';
 import type { Id } from './_generated/dataModel';
 import type { MutationCtx } from './_generated/server';
@@ -9,6 +9,16 @@ import {
   hasActiveSubscriptionForUserId,
   type SubscriptionAccessState,
 } from './subscriptions';
+
+// These tests cover the hosted deployment, which charges for accounts.
+const previousBillingEnabled = process.env.BILLING_ENABLED;
+beforeAll(() => {
+  process.env.BILLING_ENABLED = '1';
+});
+afterAll(() => {
+  if (previousBillingEnabled === undefined) delete process.env.BILLING_ENABLED;
+  else process.env.BILLING_ENABLED = previousBillingEnabled;
+});
 
 const subscriptionId = 'subscription-test' as Id<'subscriptions'>;
 const userId = 'subscription-expiry-test-user';

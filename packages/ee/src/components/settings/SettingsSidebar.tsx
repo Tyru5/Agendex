@@ -5,6 +5,7 @@ import { PRIMARY_RGB_FALLBACK } from './constants';
 interface SidebarProps {
   user: { name: string; email: string; image?: string | null };
   provider: string | null;
+  billingEnabled: boolean;
   statusLabel: string;
   isActive: boolean;
   isTrialing: boolean;
@@ -40,6 +41,7 @@ const shortcuts = getAppShortcuts({ ee: true });
 export function SettingsSidebar({
   user,
   provider,
+  billingEnabled,
   statusLabel,
   isActive,
   isTrialing,
@@ -68,19 +70,21 @@ export function SettingsSidebar({
         <div className="mt-4 text-[17px] font-semibold text-text">{user.name}</div>
         <div className="mt-1 text-[13px] text-secondary truncate max-w-full">{user.email}</div>
 
-        <div className="mt-3 flex items-center gap-2">
-          <span
-            className="inline-flex items-center px-3 py-1 rounded-full text-[12px] font-semibold"
-            style={{
-              background: isActive
-                ? `rgba(var(--primary-rgb, ${PRIMARY_RGB_FALLBACK}), 0.15)`
-                : 'var(--hover)',
-              color: isActive ? 'var(--primary)' : 'var(--secondary)',
-            }}
-          >
-            {statusLabel} Plan
-          </span>
-        </div>
+        {billingEnabled && (
+          <div className="mt-3 flex items-center gap-2">
+            <span
+              className="inline-flex items-center px-3 py-1 rounded-full text-[12px] font-semibold"
+              style={{
+                background: isActive
+                  ? `rgba(var(--primary-rgb, ${PRIMARY_RGB_FALLBACK}), 0.15)`
+                  : 'var(--hover)',
+                color: isActive ? 'var(--primary)' : 'var(--secondary)',
+              }}
+            >
+              {statusLabel} Plan
+            </span>
+          </div>
+        )}
 
         {provider && (
           <div className="mt-3">
@@ -90,67 +94,69 @@ export function SettingsSidebar({
       </div>
 
       {/* Plan Summary Card */}
-      <div className="rounded-2xl border border-border bg-surface p-5">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-[14px] font-semibold text-text">Plan Details</h3>
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="text-tertiary"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="10" />
-            <polyline points="12 6 12 12 16 14" />
-          </svg>
-        </div>
-
-        <div className="space-y-3">
-          <div className="flex items-center justify-between text-[13px]">
-            <span className="text-secondary">Status</span>
-            <span className="text-text font-medium">{statusLabel}</span>
+      {billingEnabled && (
+        <div className="rounded-2xl border border-border bg-surface p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-[14px] font-semibold text-text">Plan Details</h3>
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="text-tertiary"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
           </div>
 
-          {cadence && (
+          <div className="space-y-3">
             <div className="flex items-center justify-between text-[13px]">
-              <span className="text-secondary">Billing</span>
-              <span className="text-text font-medium">{cadence}</span>
+              <span className="text-secondary">Status</span>
+              <span className="text-text font-medium">{statusLabel}</span>
             </div>
-          )}
 
-          {renewalDate && (
-            <div className="flex items-center justify-between text-[13px]">
-              <span className="text-secondary">Renews</span>
-              <span className="text-text font-medium">{renewalDate}</span>
-            </div>
-          )}
+            {cadence && (
+              <div className="flex items-center justify-between text-[13px]">
+                <span className="text-secondary">Billing</span>
+                <span className="text-text font-medium">{cadence}</span>
+              </div>
+            )}
 
-          {isTrialing && (
-            <div className="mt-2 flex items-center gap-2 text-[12px] text-secondary bg-hover px-3 py-2 rounded-xl">
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <polyline points="12 6 12 12 16 14" />
-              </svg>
-              {trialDaysLeft} day{trialDaysLeft !== 1 ? 's' : ''} remaining in trial
-            </div>
-          )}
+            {renewalDate && (
+              <div className="flex items-center justify-between text-[13px]">
+                <span className="text-secondary">Renews</span>
+                <span className="text-text font-medium">{renewalDate}</span>
+              </div>
+            )}
+
+            {isTrialing && (
+              <div className="mt-2 flex items-center gap-2 text-[12px] text-secondary bg-hover px-3 py-2 rounded-xl">
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <polyline points="12 6 12 12 16 14" />
+                </svg>
+                {trialDaysLeft} day{trialDaysLeft !== 1 ? 's' : ''} remaining in trial
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Keyboard Shortcuts Card */}
       <div className="rounded-2xl border border-border bg-surface p-5">

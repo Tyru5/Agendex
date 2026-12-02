@@ -489,7 +489,8 @@ When the local Convex site is exposed through a stable same-origin proxy, set
 `BETTER_AUTH_BASE_URL` to that public application origin so OAuth callbacks do
 not point at Convex's private loopback URL.
 
-- EE billing:
+- EE billing (only when `BILLING_ENABLED=1`, which the hosted deployment sets; unset, every signed-in user gets every feature):
+  - `BILLING_ENABLED`
   - `STRIPE_SECRET_KEY`
   - `STRIPE_WEBHOOK_SECRET`
   - `STRIPE_MONTHLY_PRICE_ID`

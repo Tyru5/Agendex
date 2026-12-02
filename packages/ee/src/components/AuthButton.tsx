@@ -96,6 +96,7 @@ export function AuthButton() {
   const { theme, themeDefinition } = useTheme();
   const {
     subscription,
+    billingEnabled,
     isActive,
     canManageBilling,
     isTrialing,
@@ -335,7 +336,7 @@ export function AuthButton() {
                       {user.email}
                     </div>
                   )}
-                  {(isActive || isTrialing) && (
+                  {billingEnabled && (isActive || isTrialing) && (
                     <div className="mt-1.5 text-[11px] text-secondary">
                       {isTrialing
                         ? `Trial · ${trialDaysLeft}d left`

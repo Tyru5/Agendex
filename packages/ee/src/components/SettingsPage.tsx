@@ -40,8 +40,15 @@ function BackArrow() {
 
 export function SettingsPage() {
   const { user, isAuthenticated, isLoading, signOut } = useAuth();
-  const { subscription, isActive, canManageBilling, isTrialing, trialDaysLeft, createPortal } =
-    useSubscription();
+  const {
+    subscription,
+    billingEnabled,
+    isActive,
+    canManageBilling,
+    isTrialing,
+    trialDaysLeft,
+    createPortal,
+  } = useSubscription();
   const { devices } = useDaemonStatus();
   const [, navigate] = useLocation();
   const [showPricing, setShowPricing] = useState(false);
@@ -157,6 +164,7 @@ export function SettingsPage() {
           <SettingsSidebar
             user={user}
             provider={provider}
+            billingEnabled={billingEnabled}
             statusLabel={subView.statusLabel}
             isActive={isActive}
             isTrialing={isTrialing}
@@ -174,6 +182,7 @@ export function SettingsPage() {
                 <AccountTab
                   user={user}
                   subscription={subscription}
+                  billingEnabled={billingEnabled}
                   isActive={isActive}
                   canManageBilling={canManageBilling}
                   isTrialing={isTrialing}

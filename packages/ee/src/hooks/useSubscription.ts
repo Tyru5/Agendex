@@ -31,6 +31,7 @@ export function useSubscription(options: UseSubscriptionOptions = {}) {
 
   const subscription = useQuery(api.subscriptions.getMySubscriptionQuery, enabled ? {} : 'skip');
   const isProUser = useQuery(api.subscriptions.isProUser, enabled ? {} : 'skip');
+  const billingEnabledQuery = useQuery(api.subscriptions.billingEnabled, enabled ? {} : 'skip');
   const onboardingDone = useQuery(api.subscriptions.hasCompletedOnboarding, enabled ? {} : 'skip');
   const createCheckout = useAction(api.subscriptions.createCheckoutSession);
   const createPortal = useAction(api.subscriptions.createPortalSession);
@@ -54,6 +55,8 @@ export function useSubscription(options: UseSubscriptionOptions = {}) {
 
   return {
     subscription: sub,
+    /** False on deployments that don't charge, such as self-hosted ones: hide plan and billing UI. */
+    billingEnabled: billingEnabledQuery === true,
     isActive,
     canManageBilling,
     isTrialing,

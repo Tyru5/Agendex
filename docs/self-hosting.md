@@ -65,6 +65,8 @@ For a production deployment whose only public application is `https://agendex.yo
 
 ### Billing
 
+Self-hosted deployments don't need billing. Leave `BILLING_ENABLED` unset and every signed-in user gets every feature, with no trial, plan selection, or Stripe setup. The hosted Agendex deployment sets `BILLING_ENABLED=1` to charge for accounts; only then are the Stripe variables below used.
+
 | Variable                  | Value                                   |
 | ------------------------- | --------------------------------------- |
 | `STRIPE_SECRET_KEY`       | Stripe secret key for the EE deployment |
@@ -72,7 +74,7 @@ For a production deployment whose only public application is `https://agendex.yo
 | `STRIPE_MONTHLY_PRICE_ID` | Stripe price ID for monthly plans       |
 | `STRIPE_YEARLY_PRICE_ID`  | Stripe price ID for yearly plans        |
 
-Stripe is only required once you want checkout, customer portal, or paid subscription renewals. You can defer these while bringing up auth and the EE UI locally, but Cloud Pro usage beyond the built-in trial flow depends on subscription state being configured correctly.
+With `BILLING_ENABLED=1`, a user needs an active trial or subscription to use the cloud, and the Stripe variables above power checkout, the customer portal, and renewals.
 
 ## 5. Configure EE client environment variables
 

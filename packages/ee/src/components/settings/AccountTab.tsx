@@ -20,6 +20,7 @@ import { DataExportSection } from './DataExportSection';
 interface AccountTabProps {
   user: { name: string; email: string; image?: string | null };
   subscription: Subscription | null | undefined;
+  billingEnabled: boolean;
   isActive: boolean;
   canManageBilling: boolean;
   isTrialing: boolean;
@@ -569,6 +570,7 @@ function DeleteConfirmModal({
 export function AccountTab({
   user,
   subscription,
+  billingEnabled,
   isActive,
   canManageBilling,
   isTrialing,
@@ -599,88 +601,96 @@ export function AccountTab({
 
   return (
     <div className="space-y-10">
-      {/* Choose Your Plan */}
-      <section>
-        <SectionHeading>Choose Your Plan</SectionHeading>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <PlanCard
-            badge="Self-Hosted"
-            name="Free"
-            price="$0"
-            period="/forever"
-            features={FREE_FEATURES}
-            cta="View on GitHub"
-            ctaHref="https://github.com/Tyru5/agendex"
-            isCurrentPlan={!isActive}
-          />
-          <PlanCard
-            badge="Pro"
-            name="Cloud"
-            price={`$${MONTHLY_PRICE}`}
-            period="/mo"
-            features={PRO_FEATURES}
-            cta={
-              isActive && !isTrialing
-                ? 'Current Plan'
-                : isTrialing
-                  ? `Trial · ${trialDaysLeft}d left`
-                  : 'Upgrade to Pro'
-            }
-            onCtaClick={isActive && !isTrialing ? undefined : onUpgrade}
-            isCurrentPlan={isActive && !isTrialing}
-            isAccent
-          />
-        </div>
-        <p className="text-[12px] text-tertiary mt-3">
-          * Prices shown do not include taxes. Taxes are added at checkout where required.
-        </p>
-      </section>
-
-      {/* Billing Preferences */}
-      <section>
-        <SectionHeading>Billing Preferences</SectionHeading>
-        <div className="rounded-2xl border border-border bg-surface p-5">
-          {canManageBilling && !isFreePlan ? (
-            <>
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-[14px] font-medium text-text">Receipts & Invoices</div>
-                  <div className="text-[13px] text-secondary mt-0.5">
-                    Sent to {user.email} when a payment succeeds.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleManageBilling}
-                  disabled={portalLoading}
-                  className="text-[13px] px-3.5 py-1.5 rounded-xl border border-border bg-transparent text-text cursor-pointer font-medium transition-colors duration-150 hover:bg-hover disabled:opacity-50 disabled:cursor-default shrink-0"
-                >
-                  {portalLoading ? 'Redirecting...' : 'Manage Billing'}
-                </button>
-              </div>
-              {portalError && <div className="text-[12px] text-red-400 mt-2">{portalError}</div>}
-            </>
-          ) : (
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <div className="text-[14px] font-medium text-text">Billing Preferences</div>
-                <div className="text-[13px] text-secondary mt-0.5">Available on the Pro plan.</div>
-              </div>
-              <button
-                type="button"
-                onClick={onUpgrade}
-                className="text-[13px] px-3.5 py-1.5 rounded-xl border-none cursor-pointer font-semibold shrink-0"
-                style={{
-                  background: 'var(--primary)',
-                  color: `var(--accent-contrast, ${PRIMARY_CONTRAST_FALLBACK})`,
-                }}
-              >
-                Upgrade to Pro
-              </button>
+      {billingEnabled && (
+        <>
+          {/* Choose Your Plan */}
+          <section>
+            <SectionHeading>Choose Your Plan</SectionHeading>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <PlanCard
+                badge="Self-Hosted"
+                name="Free"
+                price="$0"
+                period="/forever"
+                features={FREE_FEATURES}
+                cta="View on GitHub"
+                ctaHref="https://github.com/Tyru5/agendex"
+                isCurrentPlan={!isActive}
+              />
+              <PlanCard
+                badge="Pro"
+                name="Cloud"
+                price={`$${MONTHLY_PRICE}`}
+                period="/mo"
+                features={PRO_FEATURES}
+                cta={
+                  isActive && !isTrialing
+                    ? 'Current Plan'
+                    : isTrialing
+                      ? `Trial · ${trialDaysLeft}d left`
+                      : 'Upgrade to Pro'
+                }
+                onCtaClick={isActive && !isTrialing ? undefined : onUpgrade}
+                isCurrentPlan={isActive && !isTrialing}
+                isAccent
+              />
             </div>
-          )}
-        </div>
-      </section>
+            <p className="text-[12px] text-tertiary mt-3">
+              * Prices shown do not include taxes. Taxes are added at checkout where required.
+            </p>
+          </section>
+
+          {/* Billing Preferences */}
+          <section>
+            <SectionHeading>Billing Preferences</SectionHeading>
+            <div className="rounded-2xl border border-border bg-surface p-5">
+              {canManageBilling && !isFreePlan ? (
+                <>
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-[14px] font-medium text-text">Receipts & Invoices</div>
+                      <div className="text-[13px] text-secondary mt-0.5">
+                        Sent to {user.email} when a payment succeeds.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleManageBilling}
+                      disabled={portalLoading}
+                      className="text-[13px] px-3.5 py-1.5 rounded-xl border border-border bg-transparent text-text cursor-pointer font-medium transition-colors duration-150 hover:bg-hover disabled:opacity-50 disabled:cursor-default shrink-0"
+                    >
+                      {portalLoading ? 'Redirecting...' : 'Manage Billing'}
+                    </button>
+                  </div>
+                  {portalError && (
+                    <div className="text-[12px] text-red-400 mt-2">{portalError}</div>
+                  )}
+                </>
+              ) : (
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-[14px] font-medium text-text">Billing Preferences</div>
+                    <div className="text-[13px] text-secondary mt-0.5">
+                      Available on the Pro plan.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onUpgrade}
+                    className="text-[13px] px-3.5 py-1.5 rounded-xl border-none cursor-pointer font-semibold shrink-0"
+                    style={{
+                      background: 'var(--primary)',
+                      color: `var(--accent-contrast, ${PRIMARY_CONTRAST_FALLBACK})`,
+                    }}
+                  >
+                    Upgrade to Pro
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        </>
+      )}
 
       {/* Appearance */}
       <AppearanceSettingsSection />
