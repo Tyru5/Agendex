@@ -35,6 +35,17 @@ async function runCli(
   };
 }
 
+/** Fails with the CLI's output, which names the reason (e.g. a ready timeout). */
+function expectExitCode(
+  result: { code: number; stdout: string; stderr: string },
+  expected: number,
+): void {
+  if (result.code === expected) return;
+  throw new Error(
+    `agendex exited ${result.code}, expected ${expected}\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
+  );
+}
+
 function readPidInfo(path: string): DaemonPidInfo | null {
   if (!existsSync(path)) return null;
   try {
@@ -135,7 +146,7 @@ test('CLI start and stop terminate both supervisor and worker', async () => {
   let bodyPassed = false;
   try {
     const started = await runCli(['start'], tempRoot, env);
-    expect(started.code).toBe(0);
+    expectExitCode(started, 0);
 
     const info = readPidInfo(pidPath);
     supervisorPid = info?.pid;
@@ -145,7 +156,7 @@ test('CLI start and stop terminate both supervisor and worker', async () => {
     expect(Number.isInteger(workerPid) && isRunning(workerPid as number)).toBe(true);
 
     const stopped = await runCli(['stop'], tempRoot, env);
-    expect(stopped.code).toBe(0);
+    expectExitCode(stopped, 0);
     expect(existsSync(pidPath)).toBe(false);
     expect(supervisorPid !== undefined && isRunning(supervisorPid)).toBe(false);
     expect(workerPid !== undefined && isRunning(workerPid)).toBe(false);
@@ -178,7 +189,7 @@ test.skipIf(process.platform !== 'darwin')(
     let workerPid: number | undefined;
     let bodyPassed = false;
     try {
-      expect((await runCli(['start'], tempRoot, env)).code).toBe(0);
+      expectExitCode(await runCli(['start'], tempRoot, env), 0);
       const info = await waitForPidInfo(pidPath, (record) => record.ready === true);
       supervisorPid = info.pid;
       workerPid = info.workerPid;
@@ -187,7 +198,7 @@ test.skipIf(process.platform !== 'darwin')(
       expect(info.bootId).toMatch(/^darwin:bootsessionuuid:[\da-f-]{36}$/);
       expect(info.bootIds?.[0]).toBe(info.bootId);
       const normalStatus = await runCli(['status'], tempRoot, env);
-      expect(normalStatus.code).toBe(0);
+      expectExitCode(normalStatus, 0);
       expect(normalStatus.stdout).toContain(`PID ${supervisorPid}`);
       expect(normalStatus.stdout).toContain('via CLI');
       const legacy = info.bootIds?.find((id) => id.startsWith('darwin:{'));
@@ -201,17 +212,17 @@ test.skipIf(process.platform !== 'darwin')(
       const legacyRecord = JSON.stringify({ ...info, bootId: drifted, bootIds: [drifted] });
       writeFileSync(pidPath, legacyRecord);
       const status = await runCli(['status'], tempRoot, env);
-      expect(status.code).toBe(0);
+      expectExitCode(status, 0);
       expect(status.stdout).toContain(`PID ${supervisorPid}`);
       expect(status.stdout).toContain('via CLI');
       expect(readFileSync(pidPath, 'utf8')).toBe(legacyRecord);
       const secondStart = await runCli(['start'], tempRoot, env);
-      expect(secondStart.code).toBe(0);
+      expectExitCode(secondStart, 0);
       expect(secondStart.stdout).toContain(`daemon already running (PID ${supervisorPid})`);
       expect(readPidInfo(pidPath)?.pid).toBe(supervisorPid);
       expect(readPidInfo(pidPath)?.workerPid).toBe(workerPid);
       expect(readFileSync(pidPath, 'utf8')).toBe(legacyRecord);
-      expect((await runCli(['stop'], tempRoot, env)).code).toBe(0);
+      expectExitCode(await runCli(['stop'], tempRoot, env), 0);
       expect(isRunning(supervisorPid)).toBe(false);
       expect(workerPid !== undefined && isRunning(workerPid)).toBe(false);
       expect(existsSync(pidPath)).toBe(false);
@@ -244,7 +255,7 @@ test('CLI start remains singleton while a ready worker is restarting', async () 
 
   let bodyPassed = false;
   try {
-    expect((await runCli(['start'], tempRoot, env)).code).toBe(0);
+    expectExitCode(await runCli(['start'], tempRoot, env), 0);
     const first = readPidInfo(pidPath);
     supervisorPid = first?.pid;
     workerPid = first?.workerPid;
@@ -255,11 +266,11 @@ test('CLI start remains singleton while a ready worker is restarting', async () 
     await waitForProcessExit(workerPid as number);
 
     const secondStart = await runCli(['start'], tempRoot, env);
-    expect(secondStart.code).toBe(0);
+    expectExitCode(secondStart, 0);
     expect(secondStart.stdout).toContain(`daemon already running (PID ${supervisorPid})`);
     expect(readPidInfo(pidPath)?.pid).toBe(supervisorPid);
 
-    expect((await runCli(['stop'], tempRoot, env)).code).toBe(0);
+    expectExitCode(await runCli(['stop'], tempRoot, env), 0);
     expect(supervisorPid !== undefined && isRunning(supervisorPid)).toBe(false);
     bodyPassed = true;
   } finally {
@@ -302,8 +313,8 @@ test('initial startup drains an orphaned worker before a replacement starts', as
     process.kill(oldSupervisorPid, 'SIGKILL');
     const replacementStart = runCli(['start'], tempRoot, env);
 
-    expect((await firstStart).code).toBe(1);
-    expect((await replacementStart).code).toBe(0);
+    expectExitCode(await firstStart, 1);
+    expectExitCode(await replacementStart, 0);
     expect(oldWorkerPid !== undefined && isRunning(oldWorkerPid)).toBe(false);
 
     const replacement = await waitForPidInfo(pidPath, (info) => info.ready === true);
@@ -312,7 +323,7 @@ test('initial startup drains an orphaned worker before a replacement starts', as
     expect(replacementSupervisorPid).not.toBe(oldSupervisorPid);
     expect(replacementWorkerPid).not.toBe(oldWorkerPid);
 
-    expect((await runCli(['stop'], tempRoot, env)).code).toBe(0);
+    expectExitCode(await runCli(['stop'], tempRoot, env), 0);
     bodyPassed = true;
   } finally {
     await cleanupTempRoot(
@@ -345,7 +356,7 @@ test('CLI stop drains a worker orphaned by a crashed supervisor', async () => {
 
   let bodyPassed = false;
   try {
-    expect((await runCli(['start'], tempRoot, env)).code).toBe(0);
+    expectExitCode(await runCli(['start'], tempRoot, env), 0);
     const running = await waitForPidInfo(pidPath, (info) => info.ready === true);
     supervisorPid = running.pid;
     workerPid = running.workerPid;
@@ -353,7 +364,7 @@ test('CLI stop drains a worker orphaned by a crashed supervisor', async () => {
 
     process.kill(supervisorPid, 'SIGKILL');
     const stopped = await runCli(['stop'], tempRoot, env);
-    expect(stopped.code).toBe(0);
+    expectExitCode(stopped, 0);
     expect(workerPid !== undefined && isRunning(workerPid)).toBe(false);
     expect(existsSync(pidPath)).toBe(false);
     bodyPassed = true;

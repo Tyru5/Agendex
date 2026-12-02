@@ -11,7 +11,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { hostname } from 'node:os';
+import { hostname, uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { getConfigDir } from '@agendex/shared';
 
@@ -249,11 +249,23 @@ export function readDarwinBootIdentities(
 }
 
 function recordWrittenAfterBoot(info: DaemonPidInfo, options: DaemonPidFreshnessOptions): boolean {
+  const currentBootTimeMs = options.currentBootTimeMs ?? windowsBootTimeMs();
   return (
     Number.isFinite(info.startedAtMs) &&
-    Number.isFinite(options.currentBootTimeMs) &&
-    (info.startedAtMs as number) >= (options.currentBootTimeMs as number)
+    Number.isFinite(currentBootTimeMs) &&
+    (info.startedAtMs as number) >= (currentBootTimeMs as number)
   );
+}
+
+/**
+ * Windows boot time from the kernel tick count, with no subprocess. When the PowerShell
+ * boot ID probe is slow or fails, a live daemon's ticks ID can't be compared, and without
+ * this fallback `start`, `stop` and `status` would all treat it as stale. Uptime never
+ * exceeds the time since boot, so this can land after the true boot (by ~30s observed)
+ * but not before: it can misjudge a record as stale, never accept a pre-reboot one.
+ */
+function windowsBootTimeMs(): number | undefined {
+  return process.platform === 'win32' ? Date.now() - uptime() * 1000 : undefined;
 }
 
 /**
@@ -584,7 +596,8 @@ function readWindowsBootIdentities(): string[] {
         '-Command',
         '(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks',
       ],
-      { encoding: 'utf8', timeout: 1_000, windowsHide: true },
+      // PowerShell + WMI takes ~0.5s on a fast desktop and more on loaded CI runners.
+      { encoding: 'utf8', timeout: 5_000, windowsHide: true },
     ).trim();
     return lastBoot ? [`win32:${lastBoot}`] : [];
   } catch {

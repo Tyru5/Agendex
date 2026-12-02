@@ -10,7 +10,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, uptime } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'bun:test';
@@ -291,6 +291,21 @@ test('macOS boot probes collect validated identities independently and prefer UU
     expect(calls).toEqual(['kern.bootsessionuuid', 'kern.boottime']);
   }
 });
+
+test.skipIf(process.platform !== 'win32')(
+  'a failed Windows boot ID probe falls back to the boot time from uptime',
+  () => {
+    const record = {
+      pid: process.pid,
+      hostname: 'current-host',
+      bootId: 'win32:638123456789012345',
+    };
+    const probeFailed = { currentHostname: 'current-host', currentBootId: null };
+    expect(isDaemonPidInfoCurrent({ ...record, startedAtMs: Date.now() }, probeFailed)).toBe(true);
+    const beforeBoot = Date.now() - (uptime() + 60) * 1000;
+    expect(isDaemonPidInfoCurrent({ ...record, startedAtMs: beforeBoot }, probeFailed)).toBe(false);
+  },
+);
 
 test('missing macOS boot evidence cannot use the Windows timestamp fallback', () => {
   for (const bootId of [
@@ -690,7 +705,8 @@ test('only one process can reclaim and acquire the same stale startup lock', asy
       return results;
     };
 
-    const deadline = Date.now() + 5_000;
+    // Two cold Bun starts can take several seconds on a loaded Windows runner.
+    const deadline = Date.now() + 15_000;
     let results = readSettledResults();
     while (results === null && Date.now() < deadline) {
       await Bun.sleep(10);
@@ -709,4 +725,4 @@ test('only one process can reclaim and acquire the same stale startup lock', asy
     }
     await Promise.all(contenders.map((process) => process.exited));
   }
-});
+}, 20_000);
