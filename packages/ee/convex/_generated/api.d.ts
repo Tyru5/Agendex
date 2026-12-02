@@ -41,6 +41,7 @@ import type * as planVersions from "../planVersions.js";
 import type * as planViews from "../planViews.js";
 import type * as planVisibility from "../planVisibility.js";
 import type * as plannotator from "../plannotator.js";
+import type * as plannotatorLive from "../plannotatorLive.js";
 import type * as plans from "../plans.js";
 import type * as privacy from "../privacy.js";
 import type * as shareAccess from "../shareAccess.js";
@@ -95,6 +96,7 @@ declare const fullApi: ApiFromModules<{
   planViews: typeof planViews;
   planVisibility: typeof planVisibility;
   plannotator: typeof plannotator;
+  plannotatorLive: typeof plannotatorLive;
   plans: typeof plans;
   privacy: typeof privacy;
   shareAccess: typeof shareAccess;
