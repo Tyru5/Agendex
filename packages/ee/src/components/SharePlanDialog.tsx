@@ -1,4 +1,4 @@
-import type { Plan } from '@agendex/web';
+import { formatViewCount, type Plan } from '@agendex/web';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
 import { useAction, useMutation, useQuery } from 'convex/react';
@@ -6,6 +6,7 @@ import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } f
 import { usePublishing } from '../hooks/usePublishing.ts';
 import { normalizeLocalDevUrl } from '../lib/auth-client.ts';
 import { formatShareLinkExpiry, timeAgo } from '../lib/formatTime.ts';
+import { EyeIcon } from './PlanViewCount.tsx';
 
 const appUrl = normalizeLocalDevUrl(
   (import.meta.env.VITE_APP_URL as string) || window.location.origin,
@@ -20,6 +21,8 @@ type ShareLinkRow = {
   createdAt: number;
   hasPassword: boolean;
   expiresAt?: number;
+  viewCount: number;
+  lastViewedAt?: number;
 };
 
 type ShareLinkExpiry = 'never' | '1d' | '7d' | '30d';
@@ -386,7 +389,18 @@ export function SharePlanDialog({
                   >
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <span className="text-[11px] text-tertiary tabular-nums">
-                        {timeAgo(link.createdAt)} · {formatShareLinkExpiry(link.expiresAt)}
+                        {timeAgo(link.createdAt)} · {formatShareLinkExpiry(link.expiresAt)} ·{' '}
+                        <span
+                          className="inline-flex items-center gap-1 align-middle"
+                          title={
+                            link.lastViewedAt !== undefined
+                              ? `Last viewed ${timeAgo(link.lastViewedAt)}`
+                              : 'Not viewed yet'
+                          }
+                        >
+                          <EyeIcon size={12} />
+                          {formatViewCount(link.viewCount)}
+                        </span>
                       </span>
                       {link.hasPassword && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-secondary">

@@ -62,6 +62,7 @@ const accountSectionValidator = v.union(
   v.literal('uploadReservations'),
   v.literal('avatarUploadReservations'),
   v.literal('assignedReviews'),
+  v.literal('viewedPlans'),
 );
 
 const planSectionValidator = v.union(
@@ -73,6 +74,8 @@ const planSectionValidator = v.union(
   v.literal('writebacks'),
   v.literal('planTags'),
   v.literal('reviews'),
+  v.literal('views'),
+  v.literal('shareLinkViews'),
 );
 
 function serializePage(result: { page: unknown[]; isDone: boolean; continueCursor: string }) {
@@ -375,6 +378,14 @@ export const listAccountSectionPage = internalQuery({
             .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
             .paginate(paginationOpts),
         );
+      case 'viewedPlans':
+        // Plans this account viewed (including other owners' plans).
+        return serializePage(
+          await ctx.db
+            .query('planViewers')
+            .withIndex('by_viewerKey', (q) => q.eq('viewerKey', `user:${ownerId}`))
+            .paginate(paginationOpts),
+        );
       case 'assignedReviews': {
         const result = await ctx.db
           .query('planReviewRequests')
@@ -536,6 +547,20 @@ export const listPlanSectionPage = internalQuery({
           await ctx.db
             .query('planTags')
             .withIndex('by_plan', (q) => q.eq('planId', planId))
+            .paginate(paginationOpts),
+        );
+      case 'views':
+        return serializePage(
+          await ctx.db
+            .query('planViewStats')
+            .withIndex('by_planId', (q) => q.eq('planId', planId))
+            .paginate(paginationOpts),
+        );
+      case 'shareLinkViews':
+        return serializePage(
+          await ctx.db
+            .query('shareLinkViewStats')
+            .withIndex('by_planId', (q) => q.eq('planId', planId))
             .paginate(paginationOpts),
         );
     }

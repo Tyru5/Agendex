@@ -41,7 +41,8 @@ type AccountSection =
   | 'pendingUploads'
   | 'uploadReservations'
   | 'avatarUploadReservations'
-  | 'assignedReviews';
+  | 'assignedReviews'
+  | 'viewedPlans';
 
 type PlanSection =
   | 'versions'
@@ -51,7 +52,9 @@ type PlanSection =
   | 'planLinks'
   | 'writebacks'
   | 'planTags'
-  | 'reviews';
+  | 'reviews'
+  | 'views'
+  | 'shareLinkViews';
 
 type ExportComment = {
   _id: Id<'comments'>;
@@ -407,6 +410,10 @@ export const buildDataExport = internalAction({
         jsonArrayStream(accountPageFetcher(ctx, ownerId, 'assignedReviews')),
       );
       zip.file(
+        `${root}/viewed-plans.json`,
+        jsonArrayStream(accountPageFetcher(ctx, ownerId, 'viewedPlans')),
+      );
+      zip.file(
         `${root}/agent-avatars.json`,
         jsonArrayStream(accountPageFetcher(ctx, ownerId, 'agentAvatars')),
       );
@@ -508,6 +515,8 @@ export const buildDataExport = internalAction({
             ['writebacks', 'writebacks.json'],
             ['planTags', 'plan-tags.json'],
             ['reviews', 'team-reviews.json'],
+            ['views', 'views.json'],
+            ['shareLinkViews', 'share-link-views.json'],
           ];
           for (const [section, fileName] of sectionFiles) {
             zip.file(

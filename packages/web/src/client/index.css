@@ -949,6 +949,18 @@
   white-space: nowrap;
 }
 
+.sidebar-plan-views {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sidebar-plan-views > svg {
+  opacity: 0.8;
+}
+
 .sidebar-plan-session {
   color: var(--secondary);
   font-weight: 500;
@@ -4353,6 +4365,32 @@ body {
 .plan-header-extra > .plan-plannotator-badge {
   flex-basis: 100%;
   order: 4;
+}
+
+.plan-header-extra > .plan-view-count {
+  order: 2;
+}
+
+.plan-view-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  color: var(--tertiary);
+  font-size: 12px;
+  font-weight: 540;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.plan-view-count > svg {
+  opacity: 0.75;
+}
+
+.plan-view-count-unique {
+  color: var(--tertiary);
+  opacity: 0.8;
 }
 
 .plan-filter-mismatch-banner {

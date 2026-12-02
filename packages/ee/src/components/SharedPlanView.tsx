@@ -14,7 +14,7 @@ import {
   useFullscreen,
 } from '@agendex/web';
 import { api } from '@convex/_generated/api';
-import { useAction, useQuery } from 'convex/react';
+import { useAction, useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { ConvexError } from 'convex/values';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useHotkey } from '@tanstack/react-hotkeys';
@@ -39,6 +39,30 @@ function timeAgo(date: string | number): string {
   if (hrs < 24) return `${hrs} hour${hrs !== 1 ? 's' : ''} ago`;
   const days = Math.floor(hrs / 24);
   return `${days} day${days !== 1 ? 's' : ''} ago`;
+}
+
+const SHARE_VISITOR_ID_KEY = 'agendex.shareVisitorId';
+let fallbackVisitorId: string | null = null;
+
+/** 32 hex chars; getRandomValues works on plain-HTTP origins, unlike randomUUID. */
+function randomVisitorId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Stable anonymous id so one browser counts as one share viewer; never tied to an account. */
+function shareVisitorId(): string {
+  try {
+    const existing = localStorage.getItem(SHARE_VISITOR_ID_KEY);
+    if (existing && /^[A-Za-z0-9_-]{16,64}$/.test(existing)) return existing;
+    const created = randomVisitorId();
+    localStorage.setItem(SHARE_VISITOR_ID_KEY, created);
+    return created;
+  } catch {
+    // Storage blocked: keep one id for this page's lifetime.
+    fallbackVisitorId ??= randomVisitorId();
+    return fallbackVisitorId;
+  }
 }
 
 /** Stored git links only. Raw plan metadata never crosses the public share boundary. */
@@ -272,6 +296,22 @@ function SharedPlanViewInner({
         : null,
     [plan],
   );
+
+  // Count the view once the plan is actually visible (after any password unlock)
+  // and the session has resolved, so signed-in viewers aren't counted as anonymous.
+  const recordSharedView = useMutation(api.planViews.recordSharedPlanView);
+  const { isLoading: authLoading } = useConvexAuth();
+  const visiblePlanId = plan?._id;
+  useEffect(() => {
+    if (!visiblePlanId || authLoading) return;
+    void recordSharedView({
+      token,
+      ...(accessProof ? { accessProof } : {}),
+      visitorId: shareVisitorId(),
+    }).catch(() => {
+      // Best-effort analytics; never block reading the plan.
+    });
+  }, [visiblePlanId, authLoading, token, accessProof, recordSharedView]);
 
   const openDashboard = useCallback(() => navigate(DASHBOARD_PATH), [navigate]);
   const showMarketingPricing = useCallback(() => navigate(MARKETING_PRICING_PATH), [navigate]);

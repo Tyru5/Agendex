@@ -21,6 +21,7 @@ export { EmptyStateView } from './client/components/EmptyStateView.tsx';
 export type { EmptyStateViewProps, PlanViewMode } from './client/components/EmptyStateView.tsx';
 export type { ShortcutHint } from './client/lib/shortcuts.ts';
 export { APP_SHORTCUTS, getAppShortcuts, shortcutDisplayKeys } from './client/lib/shortcuts.ts';
+export { formatCompactCount, formatViewCount } from './client/lib/view-count.ts';
 export { ExitFullscreenIcon, FullscreenIcon } from './client/components/FullscreenIcons.tsx';
 export type { LandingPageProps } from './client/components/LandingPage.tsx';
 export { LandingPage } from './client/components/LandingPage.tsx';

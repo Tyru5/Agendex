@@ -22,6 +22,7 @@ import {
   receiptTagStatus,
 } from '../lib/plan-receipt-format.ts';
 import type { PlanState } from '../lib/plan-state.ts';
+import { formatCompactCount, formatViewCount } from '../lib/view-count.ts';
 import { AgentIcon } from './AgentIcon.tsx';
 import { CustomDirTree } from './CustomDirTree.tsx';
 import { FolderTree, MoveToFolderMenu } from './FolderTree.tsx';
@@ -140,6 +141,27 @@ const PlanRow = memo(function PlanRow({
       <span className="sidebar-plan-meta-label">{getAgentLabel(plan.agent)}</span>
       <span aria-hidden="true">·</span>
       <RelativeTime date={plan.updatedAt} />
+      {plan.viewCount ? (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="sidebar-plan-views" title={formatViewCount(plan.viewCount)}>
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              width={10}
+              height={10}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+            >
+              <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <span className="sr-only">{formatViewCount(plan.viewCount)}</span>
+            <span aria-hidden="true">{formatCompactCount(plan.viewCount)}</span>
+          </span>
+        </>
+      ) : null}
       {hasSessionSiblings && (
         <>
           <span aria-hidden="true">·</span>

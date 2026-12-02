@@ -445,6 +445,45 @@ export default defineSchema({
     .index('by_owner_pinned', ['ownerId', 'pinned'])
     .index('by_plan', ['planId']),
 
+  // Denormalized per-plan view counters (one row per plan), split by how the
+  // viewer reached the plan.
+  planViewStats: defineTable({
+    planId: v.id('plans'),
+    // The plan's owner, so the plan list can load every count in one indexed read.
+    ownerId: v.string(),
+    totalViews: v.number(),
+    ownerViews: v.number(),
+    workspaceViews: v.number(),
+    shareViews: v.number(),
+    uniqueViewers: v.number(),
+    lastViewedAt: v.number(),
+  })
+    .index('by_planId', ['planId'])
+    .index('by_ownerId', ['ownerId']),
+
+  // Counted views per share link. Kept off `shareLinks` because every share-page
+  // query reads that row; writing it on each view would re-run them all.
+  shareLinkViewStats: defineTable({
+    shareLinkId: v.id('shareLinks'),
+    planId: v.id('plans'),
+    viewCount: v.number(),
+    lastViewedAt: v.number(),
+  })
+    .index('by_shareLinkId', ['shareLinkId'])
+    .index('by_planId', ['planId']),
+
+  // One row per (plan, viewer) for unique counts and repeat-view dedupe.
+  // viewerKey is `user:<authUserId>` or `visitor:<sha256(planId:visitorId)>`.
+  planViewers: defineTable({
+    planId: v.id('plans'),
+    viewerKey: v.string(),
+    views: v.number(),
+    firstViewedAt: v.number(),
+    lastCountedAt: v.number(),
+  })
+    .index('by_planId_and_viewerKey', ['planId', 'viewerKey'])
+    .index('by_viewerKey', ['viewerKey']),
+
   agentAvatars: defineTable({
     ownerId: v.string(),
     agent: v.string(),
@@ -479,6 +518,7 @@ export default defineSchema({
         v.literal('planPreferences'),
         v.literal('planReviewRequests'),
         v.literal('filePlanMentions'),
+        v.literal('planViews'),
       ),
     ),
     attempt: v.number(),

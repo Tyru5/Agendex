@@ -304,6 +304,7 @@ const planDeletionPhaseValidator = v.union(
   v.literal('planPreferences'),
   v.literal('planReviewRequests'),
   v.literal('filePlanMentions'),
+  v.literal('planViews'),
 );
 
 const accountDeletionJobValidator = v.object({
@@ -654,6 +655,14 @@ export const runAccountDeletionBatch = internalMutation({
       const rows = await ctx.db
         .query('planTags')
         .withIndex('by_owner_plan', (q) => q.eq('ownerId', ownerId))
+        .take(ACCOUNT_DELETION_BATCH_SIZE);
+      for (const row of rows) await ctx.db.delete(row._id);
+      deleted = rows.length;
+    } else if (job.phase === 'planViewers') {
+      // The user's own viewer rows on other people's plans; aggregate counts stay.
+      const rows = await ctx.db
+        .query('planViewers')
+        .withIndex('by_viewerKey', (q) => q.eq('viewerKey', `user:${ownerId}`))
         .take(ACCOUNT_DELETION_BATCH_SIZE);
       for (const row of rows) await ctx.db.delete(row._id);
       deleted = rows.length;

@@ -38,6 +38,7 @@ import type * as planSourcePath from "../planSourcePath.js";
 import type * as planTags from "../planTags.js";
 import type * as planVersioning from "../planVersioning.js";
 import type * as planVersions from "../planVersions.js";
+import type * as planViews from "../planViews.js";
 import type * as planVisibility from "../planVisibility.js";
 import type * as plannotator from "../plannotator.js";
 import type * as plans from "../plans.js";
@@ -91,6 +92,7 @@ declare const fullApi: ApiFromModules<{
   planTags: typeof planTags;
   planVersioning: typeof planVersioning;
   planVersions: typeof planVersions;
+  planViews: typeof planViews;
   planVisibility: typeof planVisibility;
   plannotator: typeof plannotator;
   plans: typeof plans;

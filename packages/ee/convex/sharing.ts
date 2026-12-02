@@ -6,6 +6,7 @@ import { action, internalMutation, internalQuery, mutation, query } from './_gen
 import { authComponent } from './auth';
 import { requireFeatureForUserId } from './entitlements';
 import { isVisiblePlan } from './planVisibility';
+import { deleteShareLinkViewStats } from './planViews';
 import {
   formatShareAccessProof,
   generateShareAccessProofSecret,
@@ -251,6 +252,7 @@ export const expireShareLinkInternal = internalMutation({
       return null;
     }
 
+    await deleteShareLinkViewStats(ctx, shareLink._id);
     await ctx.db.delete(shareLink._id);
     return null;
   },
@@ -276,6 +278,7 @@ export const revokeShareLink = mutation({
       throw new ConvexError('Access denied');
     }
 
+    await deleteShareLinkViewStats(ctx, args.shareLinkId);
     await ctx.db.delete(args.shareLinkId);
     return null;
   },
@@ -290,6 +293,8 @@ export const getShareLinks = query({
       createdAt: v.number(),
       hasPassword: v.boolean(),
       expiresAt: v.optional(v.number()),
+      viewCount: v.number(),
+      lastViewedAt: v.optional(v.number()),
     }),
   ),
   handler: async (ctx, args) => {
@@ -314,15 +319,24 @@ export const getShareLinks = query({
       .collect();
 
     const now = Date.now();
-    return links
-      .filter((link) => isShareLinkLive(link, now))
-      .map((link) => ({
-        _id: link._id,
-        token: link.token,
-        createdAt: link.createdAt,
-        hasPassword: !!link.passwordHash,
-        ...(link.expiresAt !== undefined && { expiresAt: link.expiresAt }),
-      }));
+    const live = links.filter((link) => isShareLinkLive(link, now));
+    return await Promise.all(
+      live.map(async (link) => {
+        const stats = await ctx.db
+          .query('shareLinkViewStats')
+          .withIndex('by_shareLinkId', (q) => q.eq('shareLinkId', link._id))
+          .unique();
+        return {
+          _id: link._id,
+          token: link.token,
+          createdAt: link.createdAt,
+          hasPassword: !!link.passwordHash,
+          ...(link.expiresAt !== undefined && { expiresAt: link.expiresAt }),
+          viewCount: stats?.viewCount ?? 0,
+          ...(stats && { lastViewedAt: stats.lastViewedAt }),
+        };
+      }),
+    );
   },
 });
 

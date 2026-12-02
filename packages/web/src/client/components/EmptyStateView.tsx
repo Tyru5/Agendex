@@ -3,6 +3,7 @@ import { getAgentLabel } from '../lib/agent-colors.ts';
 import { type AgentStats, api, type Plan, type UsageSummary } from '../lib/api.ts';
 import { getAppShortcuts, shortcutDisplayKeys, type ShortcutHint } from '../lib/shortcuts.ts';
 import { formatTokens, formatUsd } from '../lib/usage-format.ts';
+import { formatViewCount } from '../lib/view-count.ts';
 import { AgentIcon } from './AgentIcon.tsx';
 import { fireTriviaConfetti } from './easter-eggs/trivia-confetti.ts';
 import { type UsageLoader, UsageView } from './UsageView.tsx';
@@ -451,7 +452,10 @@ function AgentPlansBrowser({
                     onClick={() => onSelectPlan?.(plan)}
                   >
                     <span className="empty-state-plan-row-title">{plan.title}</span>
-                    <span className="empty-state-plan-row-meta">{timeAgo(plan.updatedAt)}</span>
+                    <span className="empty-state-plan-row-meta">
+                      {timeAgo(plan.updatedAt)}
+                      {plan.viewCount ? ` · ${formatViewCount(plan.viewCount)}` : ''}
+                    </span>
                   </button>
                 </li>
               ))}
@@ -468,6 +472,7 @@ function AgentPlansBrowser({
                     <span className="empty-state-plan-card-title">{plan.title}</span>
                     <span className="empty-state-plan-card-meta">
                       Updated {timeAgo(plan.updatedAt)}
+                      {plan.viewCount ? ` · ${formatViewCount(plan.viewCount)}` : ''}
                     </span>
                   </button>
                 </li>

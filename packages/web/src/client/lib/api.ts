@@ -140,6 +140,8 @@ export interface Plan {
   metadata: Record<string, unknown>;
   /** Checklist progress for rows shipped without content (cloud lists). */
   checklist?: PlanChecklistSummary;
+  /** Cloud-only counted views; absent locally and for never-viewed plans. */
+  viewCount?: number;
   /** False for cloud list stubs; only hydrated bodies may advance the read boundary. */
   contentLoaded?: boolean;
 }

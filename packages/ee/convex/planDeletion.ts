@@ -22,6 +22,7 @@ export const PLAN_DELETION_PHASES = [
   'planPreferences',
   'planReviewRequests',
   'filePlanMentions',
+  'planViews',
 ] as const;
 
 export type PlanDeletionPhase = (typeof PLAN_DELETION_PHASES)[number];
@@ -139,6 +140,26 @@ export async function deletePlanRelatedDataBatch(
       .take(batchSize);
     for (const row of rows) await ctx.db.delete(row._id);
     deleted = rows.length;
+  } else if (phase === 'planViews') {
+    const viewers = await ctx.db
+      .query('planViewers')
+      .withIndex('by_planId_and_viewerKey', (q) => q.eq('planId', planId))
+      .take(batchSize);
+    // Share the batch budget: link stats get what viewers left, the plan's
+    // stats row goes last once both are drained.
+    const linkStats = await ctx.db
+      .query('shareLinkViewStats')
+      .withIndex('by_planId', (q) => q.eq('planId', planId))
+      .take(batchSize - viewers.length);
+    const stats =
+      viewers.length + linkStats.length < batchSize
+        ? await ctx.db
+            .query('planViewStats')
+            .withIndex('by_planId', (q) => q.eq('planId', planId))
+            .take(1)
+        : [];
+    for (const row of [...viewers, ...linkStats, ...stats]) await ctx.db.delete(row._id);
+    deleted = viewers.length + linkStats.length + stats.length;
   } else {
     const rows = await ctx.db
       .query('planPreferences')

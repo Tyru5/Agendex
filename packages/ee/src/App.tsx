@@ -105,6 +105,7 @@ import { LocalIpDisclosureNotice } from './components/LocalIpDisclosureNotice.ts
 import { PaywallGuard } from './components/PaywallGuard.tsx';
 import { CloudPlanGitLinks } from './components/CloudPlanGitLinks.tsx';
 import { PlanTagsBar } from './components/PlanTagsBar.tsx';
+import { PlanViewCount } from './components/PlanViewCount.tsx';
 import { PricingModal } from './components/PricingModal.tsx';
 import { SharePlanDialog } from './components/SharePlanDialog.tsx';
 import { useAuth } from './hooks/useAuth.ts';
@@ -733,6 +734,8 @@ function PlanHeaderExtra({
   if (!canUseCloudPlanMetadata(mode, isPro)) return undefined;
   return (
     <>
+      {/* Local plans (no owner) can linger briefly after switching to cloud; their ids aren't Convex ids. */}
+      {plan.ownerId && <PlanViewCount planId={plan.id} />}
       {canManagePersonalTags && <PlanTagsBar planId={plan.id} />}
       <CloudPlanGitLinks planId={plan.id} metadata={plan.metadata} />
       <CloudPlannotatorBadge plan={plan} />
