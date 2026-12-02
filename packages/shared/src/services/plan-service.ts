@@ -418,10 +418,11 @@ async function parseGenericMarkdownPlan(
     let metadata = extraMetadata;
     const fmMatch = content.match(/^---\s*\n([\s\S]*?)\n---\s*\n/);
     if (fmMatch) {
-      const agentLine = fmMatch[1]?.match(/^agent:\s*(.+)$/m);
+      // `[ \t]*(\S.*)`: an empty `agent:` must not capture the next frontmatter line.
+      const agentLine = fmMatch[1]?.match(/^agent:[ \t]*(\S.*)$/m);
       if (agentLine?.[1]) agent = agentLine[1].trim();
       // Older CLI versions wrote the placeholder `latest` when the hook payload had no id.
-      const sessionId = fmMatch[1]?.match(/^sessionId:\s*(.+)$/m)?.[1]?.trim();
+      const sessionId = fmMatch[1]?.match(/^sessionId:[ \t]*(\S.*)$/m)?.[1]?.trim();
       if (sessionId && sessionId !== 'latest')
         metadata = { ...extraMetadata, sessionId, sessionIdSource: 'frontmatter' };
     }

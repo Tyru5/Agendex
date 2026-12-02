@@ -736,10 +736,14 @@ test('scan reads hook-captured sessionId frontmatter and ignores the legacy late
   const hooksDir = join(getConfigDir(), 'plans', 'hooks', 'codex');
   const sessionPlanPath = join(hooksDir, 'session-1', 'plan.md');
   const latestPlanPath = join(hooksDir, 'latest', 'plan.md');
+  const emptyAgentPlanPath = join(hooksDir, 'session-2', 'plan.md');
   const body = '# Ship lineage\n\n- [ ] Parse session frontmatter\n- [ ] Add tests\n';
 
   await mkdir(join(hooksDir, 'session-1'), { recursive: true });
   await mkdir(join(hooksDir, 'latest'), { recursive: true });
+  await mkdir(join(hooksDir, 'session-2'), { recursive: true });
+  // An empty `agent:` must not capture the following frontmatter line as the agent.
+  await writeFile(emptyAgentPlanPath, `---\nagent:\nsessionId: session-2\n---\n${body}`, 'utf-8');
   await writeFile(
     sessionPlanPath,
     `---\nagent: codex\nsource: hook\nsessionId: session-1\n---\n${body}`,
@@ -763,6 +767,9 @@ test('scan reads hook-captured sessionId frontmatter and ignores the legacy late
   expect(sessionPlan?.metadata.sessionIdSource).toBe('frontmatter');
   expect(latestPlan).toBeDefined();
   expect(latestPlan?.metadata.sessionId).toBeUndefined();
+  const emptyAgentPlan = getAll().find((plan) => plan.filePath === emptyAgentPlanPath);
+  expect(emptyAgentPlan?.agent).toBe('unknown');
+  expect(emptyAgentPlan?.metadata.sessionId).toBe('session-2');
 });
 
 test('scan keeps valuable user-created and custom markdown plans indexable', async () => {

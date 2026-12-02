@@ -81,7 +81,7 @@ export function parseUploadFile(
   const override = agentOverride?.trim();
   let agent = override || 'uploaded';
   if (!override && fmMatch) {
-    const agentLine = fmMatch[1]?.match(/^agent:\s*(.+)$/m);
+    const agentLine = fmMatch[1]?.match(/^agent:[ \t]*(\S.*)$/m);
     if (agentLine?.[1]) agent = agentLine[1].trim();
   }
 

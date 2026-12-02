@@ -127,6 +127,11 @@ test('parseUploadFile falls back to filename when no heading', () => {
   expect(r.title).toBe('my-plan');
 });
 
+test('parseUploadFile ignores an empty agent line instead of reading the next line', () => {
+  const r = parseUploadFile('/tmp/p.md', '---\nagent:\nsessionId: abc\n---\n# Titled\n');
+  expect(r.agent).toBe('uploaded');
+});
+
 test('parseUploadFile reads agent from frontmatter and strips it from body', () => {
   const content = '---\nagent: codex\n---\n# Titled\n\nBody';
   const r = parseUploadFile('/tmp/p.md', content);
