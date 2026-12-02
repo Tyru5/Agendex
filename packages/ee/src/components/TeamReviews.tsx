@@ -6,7 +6,7 @@ import type { FunctionReturnType } from 'convex/server';
 
 type Review = FunctionReturnType<typeof api.teamReviews.inbox>['page'][number];
 const buttonClass =
-  'rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed';
+  'rounded-md border border-border px-3 py-1.5 text-sm text-text hover:bg-hover aria-pressed:bg-hover aria-pressed:font-medium disabled:opacity-50 disabled:cursor-not-allowed';
 const statusLabels = {
   pending: 'Pending review',
   approved: 'Approved',
@@ -72,7 +72,7 @@ export function ReviewCard({
         <span className="text-xs text-secondary">
           Revision {review.planVersion} · {review.reviewerName}
         </span>
-        {review.unread && <span className="text-xs text-primary">Unread</span>}
+        {review.unread && <span className="text-xs font-medium text-[var(--accent)]">Unread</span>}
       </div>
       {review.message && <p className="text-sm whitespace-pre-wrap">{review.message}</p>}
       {review.decisionNote && (
@@ -90,7 +90,7 @@ export function ReviewCard({
               onChange={(e) => setNote(e.target.value)}
               maxLength={4000}
               rows={2}
-              className="mt-1 w-full rounded-md border border-border bg-background p-2"
+              className="mt-1 w-full rounded-md border border-border bg-surface text-text p-2"
               disabled={busy}
             />
           </label>
@@ -139,7 +139,7 @@ export function ReviewCard({
         </div>
       )}
       {error && (
-        <p role="alert" className="text-sm text-error">
+        <p role="alert" className="text-sm text-[var(--danger)]">
           {error}
         </p>
       )}
@@ -229,7 +229,7 @@ export function TeamReviewPlanPanel({ planId }: { planId: string }) {
                 onChange={(e) => setMessage(e.target.value)}
                 rows={2}
                 maxLength={4000}
-                className="mt-1 w-full rounded-md border border-border bg-background p-2"
+                className="mt-1 w-full rounded-md border border-border bg-surface text-text p-2"
               />
             </label>
             <button
@@ -248,7 +248,7 @@ export function TeamReviewPlanPanel({ planId }: { planId: string }) {
           </p>
         )}
         {error && (
-          <p role="alert" className="text-sm text-error">
+          <p role="alert" className="text-sm text-[var(--danger)]">
             {error}
           </p>
         )}
@@ -281,6 +281,7 @@ export function TeamReviewPlanPanel({ planId }: { planId: string }) {
 
 function ReviewInboxDialog({ children, onClose }: { children: ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const pressedBackdrop = useRef(false);
   useEffect(() => {
     const dialog = ref.current;
     const previous = document.activeElement as HTMLElement | null;
@@ -291,6 +292,8 @@ function ReviewInboxDialog({ children, onClose }: { children: ReactNode; onClose
     };
   }, []);
   return (
+    // Backdrop click is a pointer shortcut; Esc (onCancel) is the keyboard path.
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events
     <dialog
       ref={ref}
       aria-label="Team review inbox"
@@ -298,9 +301,19 @@ function ReviewInboxDialog({ children, onClose }: { children: ReactNode; onClose
         e.preventDefault();
         onClose();
       }}
-      className="fixed w-[min(42rem,calc(100vw-2rem))] max-h-[80vh] overflow-y-auto rounded-xl border border-border bg-background text-primary p-5 shadow-xl"
+      // The dialog has no padding or border, so only backdrop clicks target it directly.
+      // Require the press to start there too, so a drag out of a note keeps the dialog.
+      onPointerDown={(e) => {
+        pressedBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (pressedBackdrop.current && e.target === e.currentTarget) onClose();
+      }}
+      className="m-auto w-[min(42rem,calc(100vw-2rem))] bg-transparent text-text backdrop:bg-text/35"
     >
-      {children}
+      <div className="max-h-[80vh] overflow-y-auto rounded-xl border border-border bg-surface p-5 shadow-xl">
+        {children}
+      </div>
     </dialog>
   );
 }
