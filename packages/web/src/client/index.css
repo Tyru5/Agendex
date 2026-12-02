@@ -289,9 +289,9 @@
 
 .sidebar-primary-action {
   min-width: 0;
-  height: 31px;
+  height: 32px;
   border: 1px solid color-mix(in oklch, var(--accent) 30%, var(--border));
-  border-radius: 6px;
+  border-radius: 8px;
   background: color-mix(in oklch, var(--sidebar-accent) 11%, var(--surface-raised));
   color: var(--text);
   transition:
@@ -316,7 +316,7 @@
   height: 32px;
   flex: 0 0 32px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--sidebar-soft-surface);
   color: var(--tertiary);
   display: inline-flex;

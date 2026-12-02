@@ -100,6 +100,7 @@ import { CloudUpgrade } from './components/CloudUpgrade.tsx';
 import { LapsedPlanCleanup } from './components/LapsedPlanCleanup.tsx';
 import { CommentThread } from './components/CommentThread.tsx';
 import { DashboardTopbar } from './components/DashboardTopbar.tsx';
+import { UploadIcon } from './components/topbar/TopbarIcons.tsx';
 import { DesktopSignInPage } from './components/DesktopSignInPage.tsx';
 import { LocalIpDisclosureNotice } from './components/LocalIpDisclosureNotice.tsx';
 import { PaywallGuard } from './components/PaywallGuard.tsx';
@@ -1924,6 +1925,8 @@ function useDashboardSidebar({
   onScheduleClose,
   onClearFilters,
   onSelectPlan,
+  onNewPlan,
+  onUpload,
   splitPlanId,
   onOpenInSplitView,
   planState,
@@ -1959,6 +1962,8 @@ function useDashboardSidebar({
   onScheduleClose: () => void;
   onClearFilters: () => void;
   onSelectPlan: (plan: Plan | undefined) => void;
+  onNewPlan: () => void;
+  onUpload: () => void;
   splitPlanId?: string;
   onOpenInSplitView?: (plan: Plan) => void;
   planState: PlanState;
@@ -2029,6 +2034,54 @@ function useDashboardSidebar({
       }}
     >
       {onResize && !sidebarHidden && <SidebarResizeHandle onResize={onResize} />}
+      {(mode === 'local' || (mode === 'cloud' && isPro)) && (
+        <div
+          className="sidebar-command-zone"
+          style={
+            backendStatus === 'offline'
+              ? {
+                  opacity: 0.35,
+                  filter: 'blur(1.5px)',
+                  pointerEvents: 'none',
+                  transition: 'opacity 0.3s, filter 0.3s',
+                }
+              : { transition: 'opacity 0.3s, filter 0.3s' }
+          }
+        >
+          <div className="sidebar-command-strip">
+            <button
+              type="button"
+              onClick={onNewPlan}
+              aria-label="Create new plan"
+              title="Create new plan"
+              className="sidebar-primary-action flex-1 px-3 text-[12px] font-semibold tracking-[0] cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              <svg
+                aria-hidden="true"
+                width="11"
+                height="11"
+                viewBox="0 0 12 12"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              >
+                <path d="M6 1v10M1 6h10" />
+              </svg>
+              New plan
+            </button>
+            <button
+              type="button"
+              onClick={onUpload}
+              aria-label="Upload plan"
+              title="Upload plan"
+              className="sidebar-icon-action"
+            >
+              <UploadIcon />
+            </button>
+          </div>
+        </div>
+      )}
       {mode === 'local' && <HiddenPlansRecoveryButton />}
       <div
         ref={scrollViewportRef}
@@ -3216,6 +3269,8 @@ function useDashboard({
           onScheduleClose={peek.scheduleClose}
           onClearFilters={clearFilters}
           onSelectPlan={(plan) => startViewTransition(() => setSelectedPlan(plan))}
+          onNewPlan={handleNewPlan}
+          onUpload={handleUpload}
           splitPlanId={splitPlanId ?? undefined}
           onOpenInSplitView={(plan: Plan) => startViewTransition(() => openPlanInSplitView(plan))}
           planState={planState}
