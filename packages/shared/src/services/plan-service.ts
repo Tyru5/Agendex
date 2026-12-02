@@ -912,8 +912,12 @@ export function getAgentStats() {
   }
   for (const plan of store.values()) {
     if (!isIndexablePlan(plan)) continue;
+    // Custom-dir and user-created plans can name an agent with no adapter. Keyed by
+    // the exact plan.agent the plan-list filter matches, so a frontmatter alias such
+    // as `Codex` gets its own row rather than merging into `codex-cli`.
     const s = stats.get(plan.agent);
     if (s) s.count++;
+    else stats.set(plan.agent, { count: 1, writable: false });
   }
   return Array.from(stats.entries()).map(([agent, s]) => ({
     agent,

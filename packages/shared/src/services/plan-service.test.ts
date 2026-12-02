@@ -801,6 +801,8 @@ test('scan keeps valuable user-created and custom markdown plans indexable', asy
   expect(plans).toHaveLength(2);
   expect(plans.every((plan) => plan.metadata.lowValue !== true)).toBe(true);
   expect(getIndexablePlans()).toHaveLength(2);
+  // Dashboard totals sum these counts, so plans with no adapter must still be counted.
+  expect(getAgentStats().reduce((sum, stat) => sum + stat.planCount, 0)).toBe(2);
 });
 
 test('rescanFile annotates user-created and custom markdown plans', async () => {
