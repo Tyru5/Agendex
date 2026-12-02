@@ -374,8 +374,8 @@ export function ToolsUsedPage({ onBack, homeHref = '/' }: ToolsUsedPageProps) {
 
           <SubpageSection id="open-source" title="Open source">
             <Body>
-              Agendex is a Bun workspaces monorepo under the AGPL-3.0 license. Source, issues, and
-              pull requests are on GitHub.
+              Agendex is a Bun workspaces monorepo under the MIT license. Source, issues, and pull
+              requests are on GitHub.
             </Body>
             <div className="flex flex-wrap gap-2.5">
               <a

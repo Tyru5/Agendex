@@ -609,9 +609,7 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
               Account settings or with <InlineCode>AGENDEX_DISABLE_LOCAL_IP=1</InlineCode>.
             </Body>
             <Callout>
-              The web packages are AGPL-3.0 open source (everything except{' '}
-              <InlineCode>packages/ee</InlineCode>, which is source-available under the Agendex
-              Enterprise License). You can read exactly what leaves your machine.
+              Agendex is MIT-licensed open source, so you can read exactly what leaves your machine.
             </Callout>
           </SubpageSection>
 
