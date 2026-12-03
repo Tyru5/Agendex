@@ -2,7 +2,7 @@ import { canUsePersonalCloudMetadata } from './cloud-query-mode';
 import { expect, test } from 'bun:test';
 import {
   canManageCustomPlanSources,
-  canUseTechDependencyChart,
+  canUseDashboardFeatures,
   canUseCloudPlanMetadata,
   listsOwnCloudPlans,
   shouldQueryCloudPlanTags,
@@ -35,11 +35,11 @@ test('Given local Pro mode When checking cloud metadata eligibility Then cloud-o
   expect(canUseCloudPlanMetadata('cloud', true)).toBe(true);
 });
 
-test('Given the tech dependency chart When checking availability Then only cloud Pro mode enables it', () => {
-  expect(canUseTechDependencyChart('local', false)).toBe(false);
-  expect(canUseTechDependencyChart('local', true)).toBe(false);
-  expect(canUseTechDependencyChart('cloud', false)).toBe(false);
-  expect(canUseTechDependencyChart('cloud', true)).toBe(true);
+test('Given dashboard features When checking availability Then local mode always has them and cloud needs an active account', () => {
+  expect(canUseDashboardFeatures('local', false)).toBe(true);
+  expect(canUseDashboardFeatures('local', true)).toBe(true);
+  expect(canUseDashboardFeatures('cloud', false)).toBe(false);
+  expect(canUseDashboardFeatures('cloud', true)).toBe(true);
 });
 
 test('Given local mode When checking custom source management eligibility Then it is available', () => {

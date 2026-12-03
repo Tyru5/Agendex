@@ -584,3 +584,56 @@ describe('request hardening', () => {
     }
   });
 });
+
+describe('local plan authoring', () => {
+  // User story: a dashboard user writes a plan, sees it in the list, then edits it on disk.
+  test('creates a plan file for a known agent and edits it with PATCH', async () => {
+    const created = await postJson('/plans', {
+      agent: 'junie',
+      title: 'Archive stale sessions',
+      content: 'Move sessions older than 90 days to cold storage.',
+    });
+    expect(created.status).toBe(201);
+    const plan = (await created.json()) as { id: string; filePath: string };
+    expect(plan.filePath.startsWith(join(workspace, '.junie', 'plans'))).toBe(true);
+    expect(await Bun.file(plan.filePath).text()).toBe(
+      '# Archive stale sessions\n\nMove sessions older than 90 days to cold storage.',
+    );
+    // A rescan reloads overrides from config: the short plan must stay visible.
+    await scan();
+    const listed = (await (await plans.request('/plans?limit=200')).json()) as {
+      plans: Array<{ id: string }>;
+    };
+    expect(listed.plans.some((p) => p.id === plan.id)).toBe(true);
+
+    const edited = await plans.request(`/plans/${plan.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: '# Archive stale sessions\n\nKeep 30 days hot.' }),
+    });
+    expect(edited.status).toBe(200);
+    expect(await Bun.file(plan.filePath).text()).toBe(
+      '# Archive stale sessions\n\nKeep 30 days hot.',
+    );
+  });
+
+  // User story: a crafted request cannot inject frontmatter or write for an unknown agent.
+  test('rejects unknown agents, multi-line titles, and empty content', async () => {
+    const base = { agent: 'junie', title: 'Plan', content: 'Body' };
+    for (const body of [
+      { ...base, agent: 'junie\ninjected: true' },
+      { ...base, agent: 'not-an-agent' },
+      { ...base, title: 'Plan\n---' },
+      { ...base, content: '   ' },
+      { ...base, title: 42 },
+    ]) {
+      expect((await postJson('/plans', body)).status).toBe(400);
+    }
+    const missing = await plans.request('/plans/unknown', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'x' }),
+    });
+    expect(missing.status).toBe(404);
+  });
+});

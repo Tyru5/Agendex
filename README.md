@@ -418,8 +418,8 @@ Key endpoints:
 - `GET /api/v1/plan-sources`
 - `POST /api/v1/plan-sources` with `{ "path": "/path/to/plans" }`
 - `DELETE /api/v1/plan-sources` with `{ "path": "/path/to/plans" }`
-- `PUT /api/v1/plans/:id` -> returns `403` in OSS (Cloud Pro only)
-- `POST /api/v1/plans` -> returns `403` in OSS (Cloud Pro only)
+- `POST /api/v1/plans` with `{ "agent", "title", "content" }` writes a new plan file for an indexed agent (into that agent's plan directory when it is writable, otherwise into the config directory's `plans/`) and returns it with `201`. Plans you create are never hidden by the low-value classifier.
+- `PATCH /api/v1/plans/:id` (or `PUT`) with `{ "content" }` rewrites a plan you created or one from a writable adapter; other plans return `403`.
 
 WebSocket updates (used by the desktop and Cloud Pro dashboards; the OSS dashboard does not subscribe):
 

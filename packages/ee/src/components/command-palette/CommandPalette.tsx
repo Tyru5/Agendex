@@ -440,21 +440,24 @@ export function CommandPalette({
       });
     }
 
-    cmds.push({
-      id: 'manage-history',
-      label: 'Manage Plan History',
-      group: 'plans',
-      icon: <ClockIcon />,
-      footerHint: 'View plan version history',
-      proOnly: true,
-      action: () => {
-        if (!isPro) {
-          onShowPricing();
-        } else {
-          onHistory();
-        }
-      },
-    });
+    // Plan history is stored in the cloud, so it exists only in cloud mode.
+    if (mode === 'cloud') {
+      cmds.push({
+        id: 'manage-history',
+        label: 'Manage Plan History',
+        group: 'plans',
+        icon: <ClockIcon />,
+        footerHint: 'View plan version history',
+        proOnly: true,
+        action: () => {
+          if (!isPro) {
+            onShowPricing();
+          } else {
+            onHistory();
+          }
+        },
+      });
+    }
 
     if (visibleUnseenPlans.length > 0) {
       cmds.push({

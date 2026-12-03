@@ -13,7 +13,7 @@ const PLANS_PAGE_SIZE = 25;
 // Stats rows are tiny, so view counts load in much larger pages.
 const VIEW_COUNTS_PAGE_SIZE = 1000;
 
-export function useCloudPlans(): {
+export function useCloudPlans(enabled = true): {
   plans: Plan[];
   loading: boolean;
   /** True once every page has been fetched (or the query failed). */
@@ -22,7 +22,7 @@ export function useCloudPlans(): {
 } {
   const { results, status, loadMore } = usePaginatedQuery(
     api.plans.getMyPublishedPlans,
-    {},
+    enabled ? {} : 'skip',
     { initialNumItems: PLANS_PAGE_SIZE },
   );
   // Kept out of the page query so a new view doesn't re-read full plan documents.
@@ -30,7 +30,7 @@ export function useCloudPlans(): {
   // UI bundle ahead of its backend) never blank the plan list.
   const viewCountPages = usePaginatedQuery_experimental({
     query: api.planViews.listMyPlanViewCounts,
-    args: {},
+    args: enabled ? {} : 'skip',
     initialNumItems: VIEW_COUNTS_PAGE_SIZE,
   });
   const viewCountRows = viewCountPages.status === 'error' ? undefined : viewCountPages.data;

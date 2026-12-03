@@ -101,7 +101,6 @@ import { LapsedPlanCleanup } from './components/LapsedPlanCleanup.tsx';
 import { CommentThread } from './components/CommentThread.tsx';
 import { DashboardTopbar } from './components/DashboardTopbar.tsx';
 import { UploadIcon } from './components/topbar/TopbarIcons.tsx';
-import { DesktopSignInPage } from './components/DesktopSignInPage.tsx';
 import { LocalIpDisclosureNotice } from './components/LocalIpDisclosureNotice.tsx';
 import { PaywallGuard } from './components/PaywallGuard.tsx';
 import { CloudPlanGitLinks } from './components/CloudPlanGitLinks.tsx';
@@ -130,7 +129,7 @@ import {
   canUseCloudPlanMetadata,
   listsOwnCloudPlans,
   canUsePersonalCloudMetadata,
-  canUseTechDependencyChart,
+  canUseDashboardFeatures,
   shouldQueryCloudPlanTags,
 } from './lib/cloud-query-mode.ts';
 import { getDesktopCloudToken, isDesktop, setDesktopModePref } from './lib/desktop.ts';
@@ -355,6 +354,7 @@ function useDashboardData(
   localPlanState: PlanState,
   cloudPlanState: PlanState,
   workspaceRole: 'owner' | 'member' | 'none',
+  signedIn: boolean,
 ) {
   const localEnabled = mode === 'local';
   // Invited reviewers can use cloud plans/team reviews with their owner's entitlement.
@@ -369,10 +369,10 @@ function useDashboardData(
     [sortBy],
   );
   const localPlans = usePlans(filters, localEnabled);
-  const cloudPlans = useCloudPlans();
+  const cloudPlans = useCloudPlans(mode === 'cloud');
   const localAgents = useAgents(localEnabled);
   const localBackendStatus = useBackendStatus(undefined, localEnabled);
-  const { aggregateStatus: daemonStatus, devices: daemonDevices } = useDaemonStatus();
+  const { aggregateStatus: daemonStatus, devices: daemonDevices } = useDaemonStatus(signedIn);
   const cloudBackendStatus = cloudPlans.loading
     ? 'checking'
     : cloudPlans.error
@@ -1452,6 +1452,11 @@ function useDashboardMain({
         : 'Inline plan annotations are available on Cloud Pro.'
       : undefined;
   const isCloudReview = canUseCloudPlanMetadata(mode, isPro);
+  // The local API saves only plans the user wrote or ones from a writable adapter.
+  const canEditPlan = (plan: Plan | undefined) =>
+    mode === 'cloud' ||
+    plan?.metadata.userCreated === true ||
+    agents.some((stats) => stats.agent === plan?.agent && stats.writable);
   const canOpenShare = isCloudReview || (mode === 'cloud' && canManageShareLinks);
   const plannotatorToolsVisible =
     showPlannotatorTools ||
@@ -1562,7 +1567,7 @@ function useDashboardMain({
               onComparePlanPair ? (other) => onComparePlanPair(selectedPlan, other) : undefined
             }
             mode="split"
-            onEdit={onEdit}
+            onEdit={canEditPlan(selectedPlan) ? onEdit : undefined}
             onChartWideChange={onChartWideChange}
             onToggleChart={onToggleChart}
             onHistory={isCloudReview ? onHistory : undefined}
@@ -1712,13 +1717,13 @@ function useDashboardMain({
             </div>
           }
         >
-          <PaywallGuard onBack={onClose}>
-            {mode === 'cloud' ? (
+          {mode === 'cloud' ? (
+            <PaywallGuard onBack={onClose}>
               <CloudPlanCreator agents={agents} onClose={onClose} onCreated={onCreated} />
-            ) : (
-              <PlanCreator agents={agents} onClose={onClose} onCreated={onCreated} />
-            )}
-          </PaywallGuard>
+            </PaywallGuard>
+          ) : (
+            <PlanCreator agents={agents} onClose={onClose} onCreated={onCreated} />
+          )}
         </Suspense>
       ) : selectedPlan ? (
         editing ? (
@@ -1813,7 +1818,7 @@ function useDashboardMain({
                 crossAgent={crossAgent}
                 onSelectRelatedPlan={onSelectRelatedPlan}
                 onComparePlan={onComparePlan}
-                onEdit={onEdit}
+                onEdit={canEditPlan(selectedPlan) ? onEdit : undefined}
                 onChartWideChange={onChartWideChange}
                 onToggleChart={onToggleChart}
                 onHistory={isCloudReview ? onHistory : undefined}
@@ -2414,6 +2419,7 @@ function useDashboard({
   const localPlanState = usePlanState();
   const cloudPlanState = useCloudPlanPreferences();
   const canManageLocalPlanSources = canManageCustomPlanSources(mode, isPro, canSwitchMode);
+  const dashboardFeatures = canUseDashboardFeatures(mode, isPro);
   // Cleanup (delete plans, list/revoke share links) works for owners whose Pro
   // has lapsed; members of an active workspace only read the owner's plans.
   const ownsCloudPlans = listsOwnCloudPlans({
@@ -2463,6 +2469,7 @@ function useDashboard({
     localPlanState,
     cloudPlanState,
     workspaceRole,
+    isAuthenticated,
   );
 
   // Local mode always; cloud mode only for synced plans the local API indexed (localPlanId).
@@ -2653,7 +2660,7 @@ function useDashboard({
       workspaceFilter,
     ],
   );
-  const techChartEnabled = canUseTechDependencyChart(mode, isPro);
+  const techChartEnabled = dashboardFeatures;
   const effectiveChartHidden = techChartEnabled ? chartHidden : true;
 
   const setSelectedPlan = useCallback(
@@ -2764,7 +2771,7 @@ function useDashboard({
   useUnseenPlanToasts({
     plans,
     planState,
-    isPro,
+    isPro: dashboardFeatures,
     ready: plansComplete && planStateReady,
     baselineKey: mode,
     selectedPlanId: selectedPlan?.id,
@@ -2898,7 +2905,7 @@ function useDashboard({
   useHotkey('Mod+Shift+B', toggleBrief);
 
   function handleNewPlan() {
-    if (isPro) {
+    if (dashboardFeatures) {
       startViewTransition(() => setActivePanel('creating'));
     } else {
       setShowPricingModal(true);
@@ -3112,7 +3119,7 @@ function useDashboard({
           sidebarPinnedOpen={sidebarPinnedOpen}
           sidebarVisible={sidebarVisible}
           sidebarHidden={sidebarHidden}
-          isPro={isPro}
+          isPro={dashboardFeatures}
           mode={mode}
           backendStatus={backendStatus}
           backendIndicator={backendIndicator}
@@ -3252,7 +3259,7 @@ function useDashboard({
           mode={mode}
           backendStatus={backendStatus}
           cloudSyncPaused={cloudSyncPaused}
-          isPro={isPro}
+          isPro={dashboardFeatures}
           loading={loading || fileSearchLoading}
           error={error ?? fileSearchError}
           notice={fileSearchNotice}
@@ -3460,22 +3467,16 @@ export function DashboardRoute() {
   if (routeAuthenticated && onboardingResolved && needsOnboarding)
     return <Redirect to="/welcome" />;
 
-  // Desktop: a valid cloud session is required to render any plan/agent info.
-  // Without one we show a dedicated sign-in view. Local mode remains available
-  // via the in-app local/cloud toggle once signed in.
+  // Desktop: the bundled local API always runs, so the dashboard opens in local
+  // mode without an account. A stored cloud session switches it to cloud mode;
+  // signing in from the account menu reloads the window into that state.
   if (desktop) {
     if (routeAuthenticated) {
       if (!onboardingResolved) return <BootLoadingView />;
       return renderDashboard('cloud');
     }
-    // Only wait on the cloud session check when there is a stored token to
-    // verify; with none, the user is unauthenticated by definition, so show the
-    // gate straight away instead of hanging on a request to a cloud endpoint we
-    // can't address yet.
-    if (desktopHasCloudToken && (routeLoading || processingOtt)) {
-      return <BootLoadingView />;
-    }
-    return <DesktopSignInPage />;
+    // Only a stored token needs verifying; without one there is nothing to wait for.
+    return renderDashboard('local', desktopHasCloudToken && (routeLoading || processingOtt));
   }
 
   if (hasCachedToken) {

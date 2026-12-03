@@ -21,8 +21,8 @@ export interface DaemonStatusResult {
   devices: DaemonDeviceInfo[];
 }
 
-export function useDaemonStatus(): DaemonStatusResult {
-  const result = useQuery(api.cli.getDaemonStatus);
+export function useDaemonStatus(enabled = true): DaemonStatusResult {
+  const result = useQuery(api.cli.getDaemonStatus, enabled ? {} : 'skip');
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {

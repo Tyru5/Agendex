@@ -4,8 +4,13 @@ export function canUseCloudPlanMetadata(mode: CloudQueryMode, isPro: boolean): b
   return mode === 'cloud' && isPro;
 }
 
-export function canUseTechDependencyChart(mode: CloudQueryMode, isPro: boolean): boolean {
-  return mode === 'cloud' && isPro;
+/**
+ * Dashboard features that run on the user's machine (tech chart, unseen tracking, pins,
+ * folders, split view, plan authoring). Local mode always has them; cloud mode has them
+ * while the account is active, which is always unless the deployment sets BILLING_ENABLED.
+ */
+export function canUseDashboardFeatures(mode: CloudQueryMode, isPro: boolean): boolean {
+  return mode === 'local' || isPro;
 }
 
 export function canManageCustomPlanSources(
