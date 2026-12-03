@@ -190,7 +190,7 @@ async function main() {
     });
     processes.push({ name: 'vite', process: vite });
     const viteReady = await waitForHttp(VITE_URL, 60_000);
-    if (!viteReady.ok) throw new Error('Vite EE client did not become ready on 5174');
+    if (!viteReady.ok) throw new Error('Vite dashboard client did not become ready on 5174');
 
     const electronPath = resolve('packages/desktop/node_modules/.bin/electron');
     const mainPath = resolve('packages/desktop/out/main/index.js');

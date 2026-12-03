@@ -16,7 +16,7 @@ type ActiveToast = {
 export function useUnseenPlanToasts({
   plans,
   planState,
-  isPro,
+  dashboardFeatures,
   ready,
   baselineKey,
   selectedPlanId,
@@ -24,7 +24,7 @@ export function useUnseenPlanToasts({
 }: {
   plans: Plan[];
   planState: PlanState;
-  isPro: boolean;
+  dashboardFeatures: boolean;
   ready: boolean;
   /** When this changes (e.g. local ↔ cloud), re-baseline without toasting. */
   baselineKey: string;
@@ -71,9 +71,9 @@ export function useUnseenPlanToasts({
   }, []);
 
   useEffect(() => {
-    // One effect owns the baseline lifecycle: reset when not ready / not Pro,
+    // One effect owns the baseline lifecycle: reset when not ready / features off,
     // re-baseline on mode switches, then toast only post-baseline arrivals.
-    if (!isPro || !ready) {
+    if (!dashboardFeatures || !ready) {
       baselineEstablishedRef.current = false;
       return;
     }
@@ -142,5 +142,5 @@ export function useUnseenPlanToasts({
         },
       });
     }
-  }, [plans, planState, isPro, ready, baselineKey, selectedPlanId, onSelectPlan]);
+  }, [plans, planState, dashboardFeatures, ready, baselineKey, selectedPlanId, onSelectPlan]);
 }

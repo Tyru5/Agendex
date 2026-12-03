@@ -1,7 +1,7 @@
 export type CloudQueryMode = 'cloud' | 'local';
 
-export function canUseCloudPlanMetadata(mode: CloudQueryMode, isPro: boolean): boolean {
-  return mode === 'cloud' && isPro;
+export function canUseCloudPlanMetadata(mode: CloudQueryMode, canAccessCloud: boolean): boolean {
+  return mode === 'cloud' && canAccessCloud;
 }
 
 /**
@@ -9,44 +9,44 @@ export function canUseCloudPlanMetadata(mode: CloudQueryMode, isPro: boolean): b
  * folders, split view, plan authoring). Local mode always has them; cloud mode has them
  * while the account is active, which is always unless the deployment sets BILLING_ENABLED.
  */
-export function canUseDashboardFeatures(mode: CloudQueryMode, isPro: boolean): boolean {
-  return mode === 'local' || isPro;
+export function canUseDashboardFeatures(mode: CloudQueryMode, canAccessCloud: boolean): boolean {
+  return mode === 'local' || canAccessCloud;
 }
 
 export function canManageCustomPlanSources(
   mode: CloudQueryMode,
-  isPro: boolean,
+  canAccessCloud: boolean,
   canSwitchMode: boolean,
 ): boolean {
-  return mode === 'local' || (canSwitchMode && canUseCloudPlanMetadata(mode, isPro));
+  return mode === 'local' || (canSwitchMode && canUseCloudPlanMetadata(mode, canAccessCloud));
 }
 
 export function shouldQueryCloudPlanTags({
   mode,
-  isPro,
+  canAccessCloud,
   selectedTagCount,
   planCount,
 }: {
   readonly mode: CloudQueryMode;
-  readonly isPro: boolean;
+  readonly canAccessCloud: boolean;
   readonly selectedTagCount: number;
   readonly planCount: number;
 }): boolean {
-  return canUseCloudPlanMetadata(mode, isPro) && selectedTagCount > 0 && planCount > 0;
+  return canUseCloudPlanMetadata(mode, canAccessCloud) && selectedTagCount > 0 && planCount > 0;
 }
 
 /** Personal tags/collections require the caller's own subscription, unlike team review reads. */
 export function canUsePersonalCloudMetadata(
   mode: CloudQueryMode,
-  isPro: boolean,
+  canAccessCloud: boolean,
   role: 'owner' | 'member' | 'none',
 ): boolean {
-  return canUseCloudPlanMetadata(mode, isPro) && role === 'owner';
+  return canUseCloudPlanMetadata(mode, canAccessCloud) && role === 'owner';
 }
 
 /**
  * Whether the cloud plan list shows the caller's own plans, so cleanup (delete,
- * revoke share links, delete comments) applies even after Pro lapses. Mirrors
+ * revoke share links, delete comments) applies even after the subscription lapses. Mirrors
  * `resolvePublishedPlansOwnerId`: only a member of a workspace whose owner is
  * active sees someone else's plans; a member of a lapsed workspace, like
  * everyone else, sees their own.

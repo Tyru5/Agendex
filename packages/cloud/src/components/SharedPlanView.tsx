@@ -464,7 +464,7 @@ function SharedPlanViewInner({
         onSelectPlan={() => {
           // No plan switching in shared view
         }}
-        isPro={false}
+        dashboardFeatures={false}
         mode="cloud"
         hideTrigger
         onNewPlan={openDashboard}

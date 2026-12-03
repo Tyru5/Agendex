@@ -98,7 +98,7 @@ export function CommandPalette({
   plans,
   selectedId,
   onSelectPlan,
-  isPro,
+  dashboardFeatures,
   mode,
   hideTrigger = false,
   onNewPlan,
@@ -122,7 +122,7 @@ export function CommandPalette({
   plans: Plan[];
   selectedId: string | undefined;
   onSelectPlan: (plan: Plan) => void;
-  isPro: boolean;
+  dashboardFeatures: boolean;
   mode: 'local' | 'cloud';
   hideTrigger?: boolean;
   onNewPlan: () => void;
@@ -407,9 +407,9 @@ export function CommandPalette({
       group: 'actions',
       icon: <PlusIcon />,
       footerHint: 'Create a new plan',
-      proOnly: mode === 'cloud',
+      needsDashboardFeatures: mode === 'cloud',
       action: () => {
-        if (mode === 'cloud' && !isPro) {
+        if (mode === 'cloud' && !dashboardFeatures) {
           onShowPricing();
         } else {
           onNewPlan();
@@ -436,7 +436,7 @@ export function CommandPalette({
         icon: <ChartIcon />,
         footerHint: 'Show or hide tech dependency chart (⇧⌘G)',
         action: onToggleChart,
-        proOnly: true,
+        needsDashboardFeatures: true,
       });
     }
 
@@ -448,9 +448,9 @@ export function CommandPalette({
         group: 'plans',
         icon: <ClockIcon />,
         footerHint: 'View plan version history',
-        proOnly: true,
+        needsDashboardFeatures: true,
         action: () => {
-          if (!isPro) {
+          if (!dashboardFeatures) {
             onShowPricing();
           } else {
             onHistory();
@@ -588,7 +588,7 @@ export function CommandPalette({
     return cmds;
   }, [
     mode,
-    isPro,
+    dashboardFeatures,
     theme,
     resolvedTheme,
     themeDefinition.label,
@@ -633,7 +633,7 @@ export function CommandPalette({
     filteredPlans,
     search,
     selectedPlanId: selectedId,
-    isPro,
+    dashboardFeatures,
     onClose: closeModal,
     onSelectPlan,
     onOpenInSplitView,
@@ -952,7 +952,7 @@ export function CommandPalette({
                         const cmd = item.command;
                         const fi = getFocusableIndex(item);
                         const focused = fi === focusedIndex;
-                        const gated = cmd.proOnly && !isPro;
+                        const gated = cmd.needsDashboardFeatures && !dashboardFeatures;
 
                         return (
                           <button

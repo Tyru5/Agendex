@@ -59,7 +59,7 @@ export function DashboardTopbar({
   sidebarPinnedOpen,
   sidebarVisible,
   sidebarHidden,
-  isPro,
+  dashboardFeatures,
   mode,
   backendStatus,
   backendIndicator,
@@ -97,7 +97,7 @@ export function DashboardTopbar({
   sidebarPinnedOpen: boolean;
   sidebarVisible: boolean;
   sidebarHidden: boolean;
-  isPro: boolean;
+  dashboardFeatures: boolean;
   mode: 'local' | 'cloud';
   backendStatus: string;
   backendIndicator: { label: string; color: string };
@@ -166,7 +166,7 @@ export function DashboardTopbar({
         sidebarVisible={sidebarVisible}
         sidebarHidden={sidebarHidden}
         sidebarWidth={sidebarWidthProp ?? 260}
-        isPro={isPro}
+        dashboardFeatures={dashboardFeatures}
         hasUnseenPlans={hasUnseenPlans}
         mode={mode}
         backendStatus={backendStatus}
@@ -185,7 +185,7 @@ export function DashboardTopbar({
           filters={filters}
           selectedId={selectedPlan?.id}
           onSelectPlan={onSelectPlan}
-          isPro={isPro}
+          dashboardFeatures={dashboardFeatures}
           mode={mode}
           onNewPlan={onNewPlan}
           onUpload={onUpload}
@@ -245,7 +245,7 @@ export function DashboardTopbar({
         <div className="w-px h-4 bg-border mx-0.5" />
 
         <SubscriptionBadge />
-        {mode === 'cloud' && isPro && <TeamReviewInbox onOpenPlan={openReviewPlan} />}
+        {mode === 'cloud' && dashboardFeatures && <TeamReviewInbox onOpenPlan={openReviewPlan} />}
         <AuthButton />
       </div>
     </div>

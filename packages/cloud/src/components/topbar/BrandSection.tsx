@@ -6,7 +6,7 @@ export function BrandSection({
   sidebarVisible,
   sidebarHidden,
   sidebarWidth,
-  isPro,
+  dashboardFeatures,
   hasUnseenPlans,
   mode,
   backendStatus,
@@ -19,7 +19,7 @@ export function BrandSection({
   sidebarVisible: boolean;
   sidebarHidden: boolean;
   sidebarWidth: number;
-  isPro: boolean;
+  dashboardFeatures: boolean;
   hasUnseenPlans: boolean;
   mode: 'local' | 'cloud';
   backendStatus: string;
@@ -52,7 +52,7 @@ export function BrandSection({
         >
           <SidebarToggleIcon hidden={sidebarHidden} />
         </button>
-        {sidebarHidden && isPro && hasUnseenPlans && (
+        {sidebarHidden && dashboardFeatures && hasUnseenPlans && (
           <span
             className="sidebar-dot absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-[var(--accent)] pointer-events-none"
             aria-label="Unread plans"
@@ -68,7 +68,7 @@ export function BrandSection({
         <AgendexLogo />
       </button>
 
-      {(mode === 'local' || (mode === 'cloud' && isPro)) && showTopbarActions && (
+      {(mode === 'local' || (mode === 'cloud' && dashboardFeatures)) && showTopbarActions && (
         <div
           className="flex items-center gap-1 ml-1.5 transition-[opacity,transform,filter] duration-200 ease-in-out"
           style={{

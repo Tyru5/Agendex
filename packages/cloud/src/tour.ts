@@ -5,7 +5,7 @@ type DashboardMode = 'local' | 'cloud';
 
 export interface DashboardTourOptions {
   mode: DashboardMode;
-  /** Plan-sources topbar action is rendered (local mode, or Pro cloud). */
+  /** Plan-sources topbar action is rendered (local plan sources, or cleanup of the user's own cloud plans). */
   canManagePlanSources: boolean;
   /** Desktop cloud/local switch is rendered. */
   canSwitchMode: boolean;

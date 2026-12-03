@@ -432,7 +432,7 @@ test('uses an injected in-memory credential store for desktop workers', async ()
   expect(cloud.heartbeats).toHaveLength(1);
 });
 
-test('does not treat a Cloud Pro entitlement response as expired authentication', async () => {
+test('does not treat a subscription-required response as expired authentication', async () => {
   await useTempHome();
   const cloud = await startCloudApi([], { syncStatus: 403 });
   let authExpiredCount = 0;

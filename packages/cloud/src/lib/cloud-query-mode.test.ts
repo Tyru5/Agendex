@@ -8,29 +8,29 @@ import {
   shouldQueryCloudPlanTags,
 } from './cloud-query-mode.ts';
 
-test('Given local mode with Pro tags selected When checking cloud tag query eligibility Then it is skipped', () => {
+test('Given local mode with tags selected and cloud access When checking cloud tag query eligibility Then it is skipped', () => {
   expect(
     shouldQueryCloudPlanTags({
       mode: 'local',
-      isPro: true,
+      canAccessCloud: true,
       selectedTagCount: 1,
       planCount: 1,
     }),
   ).toBe(false);
 });
 
-test('Given cloud mode with Pro tags selected When checking cloud tag query eligibility Then it runs', () => {
+test('Given cloud mode with tags selected and cloud access When checking cloud tag query eligibility Then it runs', () => {
   expect(
     shouldQueryCloudPlanTags({
       mode: 'cloud',
-      isPro: true,
+      canAccessCloud: true,
       selectedTagCount: 1,
       planCount: 1,
     }),
   ).toBe(true);
 });
 
-test('Given local Pro mode When checking cloud metadata eligibility Then cloud-only UI is disabled', () => {
+test('Given local mode with cloud access When checking cloud metadata eligibility Then cloud-only UI is disabled', () => {
   expect(canUseCloudPlanMetadata('local', true)).toBe(false);
   expect(canUseCloudPlanMetadata('cloud', true)).toBe(true);
 });
@@ -46,15 +46,15 @@ test('Given local mode When checking custom source management eligibility Then i
   expect(canManageCustomPlanSources('local', false, false)).toBe(true);
 });
 
-test('Given desktop cloud Pro mode When checking custom source management eligibility Then it is available', () => {
+test('Given desktop cloud mode with access When checking custom source management eligibility Then it is available', () => {
   expect(canManageCustomPlanSources('cloud', true, true)).toBe(true);
 });
 
-test('Given hosted cloud Pro mode When checking custom source management eligibility Then it is hidden', () => {
+test('Given hosted cloud mode with access When checking custom source management eligibility Then it is hidden', () => {
   expect(canManageCustomPlanSources('cloud', true, false)).toBe(false);
 });
 
-test('Given desktop cloud free mode When checking custom source management eligibility Then it is hidden', () => {
+test('Given desktop cloud mode without access When checking custom source management eligibility Then it is hidden', () => {
   expect(canManageCustomPlanSources('cloud', false, true)).toBe(false);
 });
 

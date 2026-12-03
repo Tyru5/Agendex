@@ -3,7 +3,7 @@ import { type DbCtx, hasActiveSubscription, hasActiveSubscriptionForUserId } fro
 
 export const SUBSCRIPTION_REQUIRED = 'Hosted cloud subscription required';
 
-/** Account-wide subscriber check for writes. Use `hasActiveSubscription`, not `hasProEntitlement`: workspace members inherit read access to the owner's cloud data but must not use the owner's subscription for mutations. Always passes when billing is off. */
+/** Account-wide subscriber check for writes. Use `hasActiveSubscription`, not `hasCloudAccess`: workspace members inherit read access to the owner's cloud data but must not use the owner's subscription for mutations. Always passes when billing is off. */
 export async function requireSubscription(ctx: DbCtx): Promise<void> {
   if (!(await hasActiveSubscription(ctx))) throw new ConvexError(SUBSCRIPTION_REQUIRED);
 }

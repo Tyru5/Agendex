@@ -66,7 +66,7 @@ export function buildDetectedGitChips(metadata: unknown): PlanGitChip[] {
 }
 
 /**
- * Git/PR linkage for cloud plans (Pro): detected workspace context from
+ * Git/PR linkage for cloud plans: detected workspace context from
  * `metadata.git` plus manually linked branches/commits/PRs stored in Convex.
  */
 export function CloudPlanGitLinks({ planId, metadata }: { planId: string; metadata: unknown }) {

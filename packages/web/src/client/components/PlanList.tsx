@@ -428,7 +428,7 @@ type PlanListProps = {
   plans: Plan[];
   selectedId: string | undefined;
   onSelect: (plan: Plan | undefined) => void;
-  isPro?: boolean;
+  dashboardFeatures?: boolean;
   splitPlanId?: string;
   onOpenInSplitView?: (plan: Plan) => void;
   planState?: PlanState;
@@ -457,7 +457,7 @@ export function PlanList(props: PlanListProps) {
     plans,
     selectedId,
     onSelect,
-    isPro = false,
+    dashboardFeatures = false,
     splitPlanId,
     onOpenInSplitView,
     planState: planStateProp,
@@ -534,7 +534,7 @@ export function PlanList(props: PlanListProps) {
   );
 
   useEffect(() => {
-    if (!isPro) return;
+    if (!dashboardFeatures) return;
     if (!selectedPlan) {
       lastAutoSeenKeyRef.current = null;
       return;
@@ -543,7 +543,7 @@ export function PlanList(props: PlanListProps) {
     if (lastAutoSeenKeyRef.current === nextKey) return;
     lastAutoSeenKeyRef.current = nextKey;
     planState.markSeen(selectedPlan.id, selectedPlan.updatedAt);
-  }, [selectedPlan, planState, isPro]);
+  }, [selectedPlan, planState, dashboardFeatures]);
 
   // Collection order renders every plan, custom-source ones included, as one ordered list.
   const { customDirPlans, nonCustomPlans } = useMemo(
@@ -552,7 +552,7 @@ export function PlanList(props: PlanListProps) {
   );
 
   const { pinnedPlans, unseenPlans, regularPlans } = useMemo(() => {
-    if (!isPro || onMovePlan) {
+    if (!dashboardFeatures || onMovePlan) {
       return { pinnedPlans: [], unseenPlans: [], regularPlans: nonCustomPlans };
     }
 
@@ -573,7 +573,7 @@ export function PlanList(props: PlanListProps) {
     }
 
     return { pinnedPlans: pinned, unseenPlans: unseen, regularPlans: rest };
-  }, [nonCustomPlans, planState, selectedId, isPro, onMovePlan]);
+  }, [nonCustomPlans, planState, selectedId, dashboardFeatures, onMovePlan]);
 
   const listRef = useRef<HTMLDivElement>(null);
   const pendingMoveFocusRef = useRef<{ planId: string; control: MoveControl } | null>(null);
@@ -620,7 +620,7 @@ export function PlanList(props: PlanListProps) {
 
   function handleClick(plan: Plan) {
     const nextPlan = plan.id === selectedId ? undefined : plan;
-    if (nextPlan && isPro) planState.markSeen(nextPlan.id, nextPlan.updatedAt);
+    if (nextPlan && dashboardFeatures) planState.markSeen(nextPlan.id, nextPlan.updatedAt);
     onSelect(nextPlan);
   }
 
@@ -632,7 +632,7 @@ export function PlanList(props: PlanListProps) {
   }
 
   function handleContextMenu(e: React.MouseEvent<HTMLElement>, plan: Plan) {
-    if (!isPro && !folderState) return;
+    if (!dashboardFeatures && !folderState) return;
     e.preventDefault();
     // Keyboard-initiated contextmenu events carry no pointer position; anchor to the row.
     if (e.clientX === 0 && e.clientY === 0) {
@@ -644,7 +644,7 @@ export function PlanList(props: PlanListProps) {
   }
 
   function handleMenuKey(e: React.KeyboardEvent<HTMLButtonElement>, plan: Plan) {
-    if (!isPro && !folderState) return;
+    if (!dashboardFeatures && !folderState) return;
     e.preventDefault();
     const rect = e.currentTarget.getBoundingClientRect();
     openContextMenuAt(e.currentTarget, plan, rect.left + 12, rect.bottom - 4);
@@ -702,7 +702,7 @@ export function PlanList(props: PlanListProps) {
     [],
   );
   const submitRename = useCallback(() => latestHandlers.current.handleSubmitRename(), []);
-  const menuEnabled = isPro || Boolean(folderState);
+  const menuEnabled = dashboardFeatures || Boolean(folderState);
   const rowMenuProps = menuEnabled
     ? { onPlanContextMenu: openPlanContextMenu, onPlanMenuKey: openPlanMenuFromKey }
     : {};
@@ -746,11 +746,11 @@ export function PlanList(props: PlanListProps) {
                   key={plan.id}
                   plan={plan}
                   selected={plan.id === selectedId}
-                  unseen={isPro && planState.isUnseen(plan.id, plan.updatedAt)}
+                  unseen={dashboardFeatures && planState.isUnseen(plan.id, plan.updatedAt)}
                   hasSessionSiblings={sessionSiblingIds.has(plan.id)}
                   receipt={receiptSummaryForPlan(receipts, plan)}
                   onSelectPlan={selectPlan}
-                  isSplit={isPro && plan.id === splitPlanId}
+                  isSplit={dashboardFeatures && plan.id === splitPlanId}
                   {...rowMenuProps}
                   isRenaming={renamingPlanId === plan.id}
                   renameValue={renamingPlanId === plan.id ? renameValue : undefined}
@@ -846,11 +846,11 @@ export function PlanList(props: PlanListProps) {
               key={plan.id}
               plan={plan}
               selected={plan.id === selectedId}
-              unseen={isPro && planState.isUnseen(plan.id, plan.updatedAt)}
+              unseen={dashboardFeatures && planState.isUnseen(plan.id, plan.updatedAt)}
               hasSessionSiblings={sessionSiblingIds.has(plan.id)}
               receipt={receiptSummaryForPlan(receipts, plan)}
               onSelectPlan={selectPlan}
-              isSplit={isPro && plan.id === splitPlanId}
+              isSplit={dashboardFeatures && plan.id === splitPlanId}
               {...rowMenuProps}
               isRenaming={renamingPlanId === plan.id}
               renameValue={renamingPlanId === plan.id ? renameValue : undefined}
@@ -869,11 +869,11 @@ export function PlanList(props: PlanListProps) {
               key={plan.id}
               plan={plan}
               selected={plan.id === selectedId}
-              unseen={isPro && planState.isUnseen(plan.id, plan.updatedAt)}
+              unseen={dashboardFeatures && planState.isUnseen(plan.id, plan.updatedAt)}
               hasSessionSiblings={sessionSiblingIds.has(plan.id)}
               receipt={receiptSummaryForPlan(receipts, plan)}
               onSelectPlan={selectPlan}
-              isSplit={isPro && plan.id === splitPlanId}
+              isSplit={dashboardFeatures && plan.id === splitPlanId}
               {...rowMenuProps}
               isRenaming={renamingPlanId === plan.id}
               renameValue={renamingPlanId === plan.id ? renameValue : undefined}
@@ -898,7 +898,7 @@ export function PlanList(props: PlanListProps) {
           );
         })
       )}
-      {isPro && contextMenu && (
+      {dashboardFeatures && contextMenu && (
         <PlanContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
@@ -1045,7 +1045,7 @@ export function PlanList(props: PlanListProps) {
           )}
         </PlanContextMenu>
       )}
-      {!isPro && folderState && contextMenu && (
+      {!dashboardFeatures && folderState && contextMenu && (
         <PlanContextMenu
           x={contextMenu.x}
           y={contextMenu.y}

@@ -9,7 +9,7 @@ test('activity brief is integrated into the dashboard', () => {
   expect(eeAppSource).toContain('agendex-brief-trigger');
 });
 
-test('cloud usage is loaded from Convex instead of the OSS API route', () => {
+test('cloud usage is loaded from Convex instead of the local API route', () => {
   expect(eeAppSource).toContain('api.cli.getUsage');
   expect(eeAppSource).toContain("usageSummary={mode === 'cloud' ? cloudUsage : undefined}");
   expect(eeAppSource).toContain("usageLoader={mode === 'cloud' ? loadCloudUsage : undefined}");

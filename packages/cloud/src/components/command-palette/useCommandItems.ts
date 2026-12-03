@@ -7,7 +7,7 @@ export interface Command {
   group: 'actions' | 'plans' | 'settings' | 'support';
   icon: ReactNode;
   footerHint: string;
-  proOnly?: boolean;
+  needsDashboardFeatures?: boolean;
   closeOnSelect?: boolean;
   action: () => void;
 }
@@ -38,7 +38,7 @@ export function useCommandItems({
   filteredPlans,
   search,
   selectedPlanId: _selectedPlanId,
-  isPro: _isPro,
+  dashboardFeatures: _dashboardFeatures,
   onClose,
   onSelectPlan,
   onOpenInSplitView,
@@ -49,7 +49,7 @@ export function useCommandItems({
   filteredPlans: Plan[];
   search: string;
   selectedPlanId: string | undefined;
-  isPro: boolean;
+  dashboardFeatures: boolean;
   onClose: () => void;
   onSelectPlan?: (plan: Plan) => void;
   onOpenInSplitView?: (plan: Plan) => void;

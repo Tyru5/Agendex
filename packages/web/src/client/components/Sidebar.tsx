@@ -36,7 +36,7 @@ interface SidebarProps {
   onSearchFocusRequest?: () => void;
   filteredPlans: Plan[];
   selectedPlanId?: string;
-  isPro?: boolean;
+  dashboardFeatures?: boolean;
   splitPlanId?: string;
   onSelectPlan: (plan: Plan | undefined) => void;
   onOpenInSplitView?: (plan: Plan) => void;
@@ -77,7 +77,7 @@ export function Sidebar({
   onSearchFocusRequest,
   filteredPlans,
   selectedPlanId,
-  isPro,
+  dashboardFeatures,
   splitPlanId,
   onSelectPlan,
   onOpenInSplitView,
@@ -188,7 +188,7 @@ export function Sidebar({
           <PlanList
             plans={filteredPlans}
             selectedId={selectedPlanId}
-            isPro={isPro}
+            dashboardFeatures={dashboardFeatures}
             splitPlanId={splitPlanId}
             onSelect={(plan) => startViewTransition(() => onSelectPlan(plan))}
             onOpenInSplitView={onOpenInSplitView}

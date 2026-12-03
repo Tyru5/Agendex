@@ -350,7 +350,7 @@ function useDashboardData(
   search: string,
   selectedTags: string[],
   selectedCollection: string | undefined,
-  isPro: boolean,
+  canAccessCloud: boolean,
   localPlanState: PlanState,
   cloudPlanState: PlanState,
   workspaceRole: 'owner' | 'member' | 'none',
@@ -359,7 +359,7 @@ function useDashboardData(
   const localEnabled = mode === 'local';
   // Invited reviewers can use cloud plans/team reviews with their owner's entitlement.
   // Personal tags/collections retain their existing subscriber-only authorization.
-  const cloudPlanMetadataEnabled = canUsePersonalCloudMetadata(mode, isPro, workspaceRole);
+  const cloudPlanMetadataEnabled = canUsePersonalCloudMetadata(mode, canAccessCloud, workspaceRole);
   // Workspace members cannot write the plan owner's personal preferences.
   // Keep their read/pin markers locally, using the existing local preference store.
   const planState = cloudPlanMetadataEnabled ? cloudPlanState : localPlanState;
@@ -435,7 +435,7 @@ function useDashboardData(
     api.planTags.getPlanTagMembershipsForTags,
     shouldQueryCloudPlanTags({
       mode,
-      isPro: isPro && workspaceRole === 'owner',
+      canAccessCloud: canAccessCloud && workspaceRole === 'owner',
       selectedTagCount: selectedTags.length,
       planCount: plans.length,
     })
@@ -719,20 +719,20 @@ function findLivePlannotatorReplacement(plan: Plan, plans: Plan[]): Plan | undef
 
 function PlanHeaderExtra({
   plan,
-  isPro,
+  canAccessCloud,
   mode,
 }: {
   plan: Plan;
-  isPro: boolean;
+  canAccessCloud: boolean;
   mode: DashboardMode;
 }) {
   const { user } = useAuth();
   const { role } = useWorkspaceAccess();
   const canManagePersonalTags =
-    canUsePersonalCloudMetadata(mode, isPro, role) &&
+    canUsePersonalCloudMetadata(mode, canAccessCloud, role) &&
     Boolean(user?.id) &&
     plan.ownerId === String(user?.id);
-  if (!canUseCloudPlanMetadata(mode, isPro)) return undefined;
+  if (!canUseCloudPlanMetadata(mode, canAccessCloud)) return undefined;
   return (
     <>
       {/* Local plans (no owner) can linger briefly after switching to cloud; their ids aren't Convex ids. */}
@@ -953,7 +953,7 @@ function CloudPlanReviewWorkspace({
   sessionCost,
 }: {
   plan: Plan;
-  planContext: { mode: DashboardMode; isPro: boolean; canOpenShare: boolean };
+  planContext: { mode: DashboardMode; canAccessCloud: boolean; canOpenShare: boolean };
   annotationState: CloudAnnotationState;
   annotationAccess: { canWrite: boolean; unavailableMessage?: string; daemonAvailable: boolean };
   toolbarState: { showPlannotatorTools: boolean; showComments: boolean };
@@ -972,7 +972,7 @@ function CloudPlanReviewWorkspace({
   receipt: PlanReceiptState;
   sessionCost: PlanSessionCostState;
 }) {
-  const { mode, isPro } = planContext;
+  const { mode, canAccessCloud } = planContext;
   const {
     canWrite: canWriteAnnotations,
     unavailableMessage: annotationUpgradeMessage,
@@ -1088,10 +1088,12 @@ function CloudPlanReviewWorkspace({
             onEdit={onEdit}
             onChartWideChange={onChartWideChange}
             onToggleChart={onToggleChart}
-            onHistory={canUseCloudPlanMetadata(mode, isPro) ? onHistory : undefined}
+            onHistory={canUseCloudPlanMetadata(mode, canAccessCloud) ? onHistory : undefined}
             onShare={planContext.canOpenShare ? onShare : undefined}
             actionToolbarExtra={actionToolbarExtra}
-            headerExtra={<PlanHeaderExtra plan={plan} isPro={isPro} mode={mode} />}
+            headerExtra={
+              <PlanHeaderExtra plan={plan} canAccessCloud={canAccessCloud} mode={mode} />
+            }
             outlineHidden={outlineHidden}
             chartHidden={chartHidden}
             annotations={annotationState.annotations}
@@ -1219,7 +1221,7 @@ function CommentPanelIcon() {
 
 function useDashboardMain({
   mode,
-  isPro,
+  canAccessCloud,
   canManageShareLinks,
   isWorkspaceAccessLoading,
   backendStatus,
@@ -1273,8 +1275,8 @@ function useDashboardMain({
   plansComplete = true,
 }: {
   mode: DashboardMode;
-  isPro: boolean;
-  /** Owner may open the share dialog to list/revoke links, even after Pro lapses. */
+  canAccessCloud: boolean;
+  /** Owner may open the share dialog to list/revoke links, even after their subscription lapses. */
   canManageShareLinks: boolean;
   isWorkspaceAccessLoading: boolean;
   backendStatus: string;
@@ -1366,7 +1368,7 @@ function useDashboardMain({
     [convex],
   );
   const crossAgent = useMemo<CrossAgentOptions>(() => {
-    const linksEnabled = mode === 'cloud' && isPro;
+    const linksEnabled = mode === 'cloud' && canAccessCloud;
     return {
       loadContent: loadRelatedPlanContent,
       loadLinkReferences: linksEnabled ? loadRelatedPlanLinks : undefined,
@@ -1374,7 +1376,7 @@ function useDashboardMain({
       plansComplete,
     };
   }, [
-    isPro,
+    canAccessCloud,
     loadRelatedPlanContent,
     loadRelatedPlanLinks,
     mode,
@@ -1394,11 +1396,11 @@ function useDashboardMain({
   );
   const selectedAnnotationState = useCloudPlanAnnotations({
     plan: selectedPlan,
-    enabled: mode === 'cloud' && isPro && Boolean(selectedPlan),
+    enabled: mode === 'cloud' && canAccessCloud && Boolean(selectedPlan),
   });
   const splitAnnotationState = useCloudPlanAnnotations({
     plan: splitPlan,
-    enabled: mode === 'cloud' && isPro && Boolean(splitPlan),
+    enabled: mode === 'cloud' && canAccessCloud && Boolean(splitPlan),
   });
   // Cloud plans reach local receipts only through the id the local index gave them.
   const selectedReceipt = usePlanReceipt(
@@ -1436,22 +1438,28 @@ function useDashboardMain({
   const { user } = useAuth();
   const currentUserId = user?.id ? String(user.id) : undefined;
   const canWriteSelectedAnnotations =
-    mode === 'cloud' && isPro && Boolean(currentUserId) && selectedPlan?.ownerId === currentUserId;
+    mode === 'cloud' &&
+    canAccessCloud &&
+    Boolean(currentUserId) &&
+    selectedPlan?.ownerId === currentUserId;
   const canWriteSplitAnnotations =
-    mode === 'cloud' && isPro && Boolean(currentUserId) && splitPlan?.ownerId === currentUserId;
+    mode === 'cloud' &&
+    canAccessCloud &&
+    Boolean(currentUserId) &&
+    splitPlan?.ownerId === currentUserId;
   const selectedAnnotationUnavailableMessage =
     mode === 'cloud' && selectedPlan && !canWriteSelectedAnnotations
-      ? isPro
+      ? canAccessCloud
         ? 'Only the plan owner can create inline annotations.'
         : 'Inline plan annotations need a hosted cloud subscription.'
       : undefined;
   const splitAnnotationUnavailableMessage =
     mode === 'cloud' && splitPlan && !canWriteSplitAnnotations
-      ? isPro
+      ? canAccessCloud
         ? 'Only the plan owner can create inline annotations.'
         : 'Inline plan annotations need a hosted cloud subscription.'
       : undefined;
-  const isCloudReview = canUseCloudPlanMetadata(mode, isPro);
+  const isCloudReview = canUseCloudPlanMetadata(mode, canAccessCloud);
   // The local API saves only plans the user wrote or ones from a writable adapter.
   const canEditPlan = (plan: Plan | undefined) =>
     mode === 'cloud' ||
@@ -1573,7 +1581,9 @@ function useDashboardMain({
             onHistory={isCloudReview ? onHistory : undefined}
             onShare={canOpenShare ? onShare : undefined}
             actionToolbarExtra={actionToolbarExtra}
-            headerExtra={<PlanHeaderExtra plan={selectedPlan} isPro={isPro} mode={mode} />}
+            headerExtra={
+              <PlanHeaderExtra plan={selectedPlan} canAccessCloud={canAccessCloud} mode={mode} />
+            }
             chartHidden={chartHidden}
             annotations={selectedAnnotationState.annotations}
             selectedAnnotationId={selectedAnnotationState.selectedAnnotationId}
@@ -1611,10 +1621,12 @@ function useDashboardMain({
             mode="split"
             onChartWideChange={onChartWideChange}
             onToggleChart={onToggleChart}
-            onHistory={isPro ? onHistory : undefined}
+            onHistory={canAccessCloud ? onHistory : undefined}
             onShare={canOpenShare ? onShare : undefined}
             actionToolbarExtra={actionToolbarExtra}
-            headerExtra={<PlanHeaderExtra plan={splitPlan} isPro={isPro} mode={mode} />}
+            headerExtra={
+              <PlanHeaderExtra plan={splitPlan} canAccessCloud={canAccessCloud} mode={mode} />
+            }
             chartHidden={chartHidden}
             annotations={splitAnnotationState.annotations}
             selectedAnnotationId={splitAnnotationState.selectedAnnotationId}
@@ -1644,7 +1656,7 @@ function useDashboardMain({
           <SharePlanDialog
             plan={selectedPlan}
             mode={mode}
-            canCreateLinks={isPro}
+            canCreateLinks={canAccessCloud}
             onClose={onCloseShare}
           />
         )}
@@ -1662,7 +1674,7 @@ function useDashboardMain({
         <CloudSyncPausedNotice cloudSyncPaused={cloudSyncPaused} />
       )}
       {selectionFilterNotice}
-      {mode === 'cloud' && !isPro ? (
+      {mode === 'cloud' && !canAccessCloud ? (
         <>
           {canOpenShare && selectedPlan && (
             <LapsedPlanCleanup plan={selectedPlan} onManageShareLinks={onShare} />
@@ -1785,10 +1797,10 @@ function useDashboardMain({
           )
         ) : (
           <>
-            {isPro && mode === 'cloud' ? (
+            {canAccessCloud && mode === 'cloud' ? (
               <CloudPlanReviewWorkspace
                 plan={selectedPlan}
-                planContext={{ mode, isPro, canOpenShare }}
+                planContext={{ mode, canAccessCloud, canOpenShare }}
                 annotationState={selectedAnnotationState}
                 annotationAccess={{
                   canWrite: canWriteSelectedAnnotations,
@@ -1824,7 +1836,13 @@ function useDashboardMain({
                 onHistory={isCloudReview ? onHistory : undefined}
                 onShare={canOpenShare ? onShare : undefined}
                 actionToolbarExtra={actionToolbarExtra}
-                headerExtra={<PlanHeaderExtra plan={selectedPlan} isPro={isPro} mode={mode} />}
+                headerExtra={
+                  <PlanHeaderExtra
+                    plan={selectedPlan}
+                    canAccessCloud={canAccessCloud}
+                    mode={mode}
+                  />
+                }
                 outlineHidden={outlineHidden}
                 chartHidden={chartHidden}
                 annotations={selectedAnnotationState.annotations}
@@ -1845,7 +1863,7 @@ function useDashboardMain({
               <SharePlanDialog
                 plan={selectedPlan}
                 mode={mode}
-                canCreateLinks={isPro}
+                canCreateLinks={canAccessCloud}
                 onClose={onCloseShare}
               />
             )}
@@ -1913,7 +1931,7 @@ function useDashboardSidebar({
   mode,
   backendStatus,
   cloudSyncPaused,
-  isPro,
+  dashboardFeatures,
   loading,
   error,
   notice,
@@ -1950,7 +1968,7 @@ function useDashboardSidebar({
   mode: DashboardMode;
   backendStatus: string;
   cloudSyncPaused: boolean;
-  isPro: boolean;
+  dashboardFeatures: boolean;
   loading: boolean;
   error: string | null | undefined;
   notice?: string;
@@ -2039,7 +2057,7 @@ function useDashboardSidebar({
       }}
     >
       {onResize && !sidebarHidden && <SidebarResizeHandle onResize={onResize} />}
-      {(mode === 'local' || (mode === 'cloud' && isPro)) && (
+      {(mode === 'local' || (mode === 'cloud' && dashboardFeatures)) && (
         <div
           className="sidebar-command-zone"
           style={
@@ -2126,7 +2144,7 @@ function useDashboardSidebar({
             plans={filteredPlans}
             selectedId={selectedPlan?.id}
             onSelect={onSelectPlan}
-            isPro={isPro}
+            dashboardFeatures={dashboardFeatures}
             splitPlanId={splitPlanId}
             onOpenInSplitView={onOpenInSplitView}
             planState={planState}
@@ -2412,21 +2430,21 @@ function useDashboard({
   const sharing = activePanel === 'sharing';
   const sidebarBeforeWide = useRef<boolean | null>(null);
   const {
-    canAccessCloud: isPro,
+    canAccessCloud,
     isLoading: isWorkspaceAccessLoading,
     role: workspaceRole,
   } = useWorkspaceAccess();
   const localPlanState = usePlanState();
   const cloudPlanState = useCloudPlanPreferences();
-  const canManageLocalPlanSources = canManageCustomPlanSources(mode, isPro, canSwitchMode);
-  const dashboardFeatures = canUseDashboardFeatures(mode, isPro);
-  // Cleanup (delete plans, list/revoke share links) works for owners whose Pro
-  // has lapsed; members of an active workspace only read the owner's plans.
+  const canManageLocalPlanSources = canManageCustomPlanSources(mode, canAccessCloud, canSwitchMode);
+  const dashboardFeatures = canUseDashboardFeatures(mode, canAccessCloud);
+  // Cleanup (delete plans, list/revoke share links) works for owners whose
+  // subscription has lapsed; members of an active workspace only read the owner's plans.
   const ownsCloudPlans = listsOwnCloudPlans({
     mode,
     isLoading: isWorkspaceAccessLoading,
     role: workspaceRole,
-    canAccessCloud: isPro,
+    canAccessCloud,
   });
   const canManageCloudPlanSources = ownsCloudPlans && !canManageLocalPlanSources;
   const canShowPlanSourcesAction = canManageLocalPlanSources || canManageCloudPlanSources;
@@ -2465,7 +2483,7 @@ function useDashboard({
     search,
     selectedTags,
     selectedCollection,
-    isPro,
+    canAccessCloud,
     localPlanState,
     cloudPlanState,
     workspaceRole,
@@ -2771,7 +2789,7 @@ function useDashboard({
   useUnseenPlanToasts({
     plans,
     planState,
-    isPro: dashboardFeatures,
+    dashboardFeatures,
     ready: plansComplete && planStateReady,
     baselineKey: mode,
     selectedPlanId: selectedPlan?.id,
@@ -2946,10 +2964,10 @@ function useDashboard({
   const renamePlanMutation = useMutation(api.plans.renamePlan);
   const handleRenamePlan = useCallback(
     async (planId: string, newTitle: string) => {
-      if (mode !== 'cloud' || !isPro) return;
+      if (mode !== 'cloud' || !canAccessCloud) return;
       await renamePlanMutation({ planId: planId as Id<'plans'>, title: newTitle });
     },
-    [mode, isPro, renamePlanMutation],
+    [mode, canAccessCloud, renamePlanMutation],
   );
 
   const deletePlanMutation = useMutation(api.plans.deletePlan);
@@ -3119,7 +3137,7 @@ function useDashboard({
           sidebarPinnedOpen={sidebarPinnedOpen}
           sidebarVisible={sidebarVisible}
           sidebarHidden={sidebarHidden}
-          isPro={dashboardFeatures}
+          dashboardFeatures={dashboardFeatures}
           mode={mode}
           backendStatus={backendStatus}
           backendIndicator={backendIndicator}
@@ -3259,7 +3277,7 @@ function useDashboard({
           mode={mode}
           backendStatus={backendStatus}
           cloudSyncPaused={cloudSyncPaused}
-          isPro={dashboardFeatures}
+          dashboardFeatures={dashboardFeatures}
           loading={loading || fileSearchLoading}
           error={error ?? fileSearchError}
           notice={fileSearchNotice}
@@ -3281,7 +3299,7 @@ function useDashboard({
           splitPlanId={splitPlanId ?? undefined}
           onOpenInSplitView={(plan: Plan) => startViewTransition(() => openPlanInSplitView(plan))}
           planState={planState}
-          onRenamePlan={mode === 'cloud' && isPro ? handleRenamePlan : undefined}
+          onRenamePlan={mode === 'cloud' && canAccessCloud ? handleRenamePlan : undefined}
           onDeletePlan={ownsCloudPlans ? handleDeletePlan : undefined}
           onMovePlan={collectionOrder ? handleMoveCollectionPlan : undefined}
           onRemoveCustomDir={canManageLocalPlanSources ? handleRemoveCustomDir : undefined}
@@ -3294,7 +3312,7 @@ function useDashboard({
         <PlanReadProvider mode={mode} userId={user?.id ? String(user.id) : undefined}>
           <DashboardMainView
             mode={mode}
-            isPro={isPro}
+            canAccessCloud={canAccessCloud}
             canManageShareLinks={ownsCloudPlans}
             isWorkspaceAccessLoading={isWorkspaceAccessLoading}
             backendStatus={backendStatus}
@@ -3356,7 +3374,9 @@ function useDashboard({
         </PlanReadProvider>
 
         {showPricingModal && <PricingModal onClose={() => setShowPricingModal(false)} />}
-        <LocalIpDisclosureNotice enabled={mode === 'cloud' && isPro && !isWorkspaceAccessLoading} />
+        <LocalIpDisclosureNotice
+          enabled={mode === 'cloud' && canAccessCloud && !isWorkspaceAccessLoading}
+        />
       </div>
     </FilePlanLookupContext.Provider>
   );

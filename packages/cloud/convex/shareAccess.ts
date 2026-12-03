@@ -206,8 +206,9 @@ export async function findSharedPlanAccess(
     return { kind: 'unavailable', reason: 'plan_not_found' };
   }
 
-  // Sharing is a Pro feature: a lapsed owner's links stop serving (exactly
-  // like revoked links) and resume if the subscription is restored.
+  // Sharing needs an active subscription when billing is on: a lapsed owner's
+  // links stop serving (exactly like revoked links) and resume if the
+  // subscription is restored.
   if (!(await hasActiveSubscriptionForUserId(ctx, plan.ownerId))) {
     return { kind: 'unavailable', reason: 'revoked' };
   }

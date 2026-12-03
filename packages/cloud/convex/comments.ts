@@ -70,7 +70,8 @@ async function validateCommentAccess(
   const userId = authenticatedUserId ?? (await authComponent.safeGetAuthUser(ctx))?._id;
   if (userId === plan.ownerId) {
     // Reading is needed to find comments to delete, so a lapsed owner may
-    // still list them; writing (add/edit) stays a Pro feature.
+    // still list them; writing (add/edit) still needs a subscription
+    // when billing is on.
     if (!ownerMayReadWithoutSubscription) await requireSubscription(ctx);
     return;
   }

@@ -1,6 +1,6 @@
 /**
  * Pure git-forge helpers shared between the CLI (sync-time enrichment), the
- * Convex backend (plan link normalization), and the EE client (chip URLs).
+ * Convex backend (plan link normalization), and the dashboard client (chip URLs).
  *
  * This module MUST stay free of Node built-ins so it can run in the default
  * Convex runtime and the browser. Node-dependent git helpers live in `git.ts`.
