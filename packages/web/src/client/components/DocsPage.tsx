@@ -88,7 +88,7 @@ const QUICKSTART_STEPS = [
   },
   {
     title: 'Open the workspace',
-    body: 'Opens the Agendex web app in your default browser. Search, filter, and inspect everything your agents have planned.',
+    body: 'Opens the Agendex web app in your default browser. Sign in to search, filter, and inspect your synced plans.',
     command: 'agendex open',
   },
 ] as const;
@@ -301,9 +301,9 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
 
           <SubpageSection id="installation" title="Installation">
             <Body>
-              Agendex ships as a single global CLI, <InlineCode>agendex-cli</InlineCode>. The
-              dashboard opens from the daemon when you need the workspace — there is nothing else to
-              install.
+              Agendex ships as a single global CLI, <InlineCode>agendex-cli</InlineCode>, for
+              indexing, agent search over MCP, and cloud sync. To browse plans in a dashboard
+              without an account, install Agendex Desktop from /download.
             </Body>
             <SubHeading>Prerequisites</SubHeading>
             <Body>
@@ -379,8 +379,14 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
               ))}
             </div>
             <Callout>
-              No account is required for any of the above. Run{' '}
-              <InlineCode>agendex login</InlineCode> only when you want Cloud sync and sharing — see{' '}
+              The first three steps need no account. <InlineCode>agendex open</InlineCode> shows
+              your plans after <InlineCode>agendex login</InlineCode> turns on cloud sync. To browse
+              plans on this machine without an account, use Agendex Desktop; your coding agents can
+              search them with{' '}
+              <span className="whitespace-nowrap">
+                <InlineCode>agendex mcp</InlineCode>
+              </span>
+              . See{' '}
               <a
                 href="#cloud-sync"
                 className="font-semibold text-[var(--landing-text)] underline decoration-[var(--landing-border-strong)] underline-offset-[3px] hover:decoration-[var(--landing-accent)]"

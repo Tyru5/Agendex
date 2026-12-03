@@ -402,6 +402,7 @@ body:has(.intent-page) {
 .intent-page .close .cmd code { font-size: clamp(16px, 1.1vw + 10px, 26px); text-underline-offset: 9px; }
 .intent-page .close .then { margin-top: 36px; max-width: 58ch; }
 .intent-page .close .then code { font-weight: 600; }
+.intent-page .close .then a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; font-weight: 700; }
 .intent-page .then code,
 .intent-page .after code,
 .intent-page .ans code,

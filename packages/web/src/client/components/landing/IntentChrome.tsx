@@ -69,10 +69,11 @@ export function InstallClose({ announce }: { announce: (message: string) => void
       </h2>
       <InstallTabs options={CLI_INSTALL_OPTIONS} label="Install with" announce={announce} />
       <p className="then">
-        Then <code>agendex configure</code> to pick your agents,{' '}
-        <code>agendex add-dir ~/plans --live</code> for your own folders, and{' '}
-        <code>agendex open</code> to read. No account. For the cloud, <code>agendex login</code> and{' '}
-        <code>agendex start</code>.
+        Then <code>agendex configure</code> to pick your agents and{' '}
+        <code>agendex add-dir ~/plans</code> for your own folders. Your agents search every plan
+        with <code>agendex mcp</code>, no account needed; to read them yourself, get the free{' '}
+        <a href="/download">desktop app</a>. For the cloud, <code>agendex login</code>,{' '}
+        <code>agendex start</code> and <code>agendex open</code>.
       </p>
     </section>
   );
