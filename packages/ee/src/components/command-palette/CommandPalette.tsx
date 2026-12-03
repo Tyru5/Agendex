@@ -1,15 +1,22 @@
 import {
   AgentIcon,
+  DARK_THEMES,
   deriveFilterChips,
   filterPlans,
   FOCUS_PLAN_SEARCH_EVENT,
   getAgentLabel,
+  LIGHT_THEMES,
+  matchesThemeSearch,
+  normalizeThemeSearchText,
   type AgentStats,
   type Plan,
   type PlanDateBucket,
   type PlanFilterChip,
   type PlanSortBy,
   type PlanState,
+  type ThemeDefinition,
+  type ThemePreference,
+  ThemeSwatch,
   TOUR_TARGET,
   usePlanState,
   useTheme,
@@ -28,7 +35,16 @@ import { type Command, useCommandItems } from './useCommandItems';
 const INITIAL_PLAN_BATCH_SIZE = 100;
 const PLAN_BATCH_SIZE = 100;
 
-type PaletteView = 'commands' | 'filters';
+type PaletteView = 'commands' | 'filters' | 'themes';
+
+type ThemePaletteOption =
+  | { value: 'system'; label: string; badge: string; def: 'system' }
+  | {
+      value: ThemeDefinition['id'];
+      label: string;
+      badge: string;
+      def: ThemeDefinition;
+    };
 
 type TagOption = { _id: string; name: string; color?: string };
 type CollectionOption = { _id: string; name: string };
@@ -129,13 +145,16 @@ export function CommandPalette({
   const [mounted, setMounted] = useState(false);
   const [visiblePlanCount, setVisiblePlanCount] = useState(INITIAL_PLAN_BATCH_SIZE);
   const [view, setView] = useState<PaletteView>('commands');
+  const [themeQuery, setThemeQuery] = useState('');
+  const [themeFocusedIndex, setThemeFocusedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const themeInputRef = useRef<HTMLInputElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const openFrameRef = useRef<ReturnType<typeof requestAnimationFrame>>(undefined);
   const scrollRef = useRef<HTMLDivElement>(null);
   const localPlanState = usePlanState();
   const planState = planStateProp ?? localPlanState;
-  const { resolvedTheme, setTheme } = useTheme();
+  const { theme, resolvedTheme, systemTheme, themeDefinition, setTheme } = useTheme();
   const modalExitMs = 220;
 
   const isMac = useMemo(() => {
@@ -162,6 +181,8 @@ export function CommandPalette({
 
     setVisiblePlanCount(INITIAL_PLAN_BATCH_SIZE);
     setView('commands');
+    setThemeQuery('');
+    setThemeFocusedIndex(0);
     setMounted(true);
     openFrameRef.current = requestAnimationFrame(() => {
       setOpen(true);
@@ -190,7 +211,7 @@ export function CommandPalette({
         openModal();
       }
       if (e.key === 'Escape') {
-        if (mounted && view === 'filters') {
+        if (mounted && (view === 'filters' || view === 'themes')) {
           e.preventDefault();
           setView('commands');
         } else {
@@ -212,7 +233,13 @@ export function CommandPalette({
 
   useEffect(() => {
     if (!open) return;
-    const timerId = setTimeout(() => inputRef.current?.focus(), 0);
+    const timerId = setTimeout(() => {
+      if (view === 'themes') {
+        themeInputRef.current?.focus();
+      } else {
+        inputRef.current?.focus();
+      }
+    }, 0);
     return () => clearTimeout(timerId);
   }, [open, view]);
 
@@ -227,6 +254,56 @@ export function CommandPalette({
       if (openFrameRef.current) cancelAnimationFrame(openFrameRef.current);
     };
   }, []);
+
+  const themeOptions = useMemo<ThemePaletteOption[]>(() => {
+    const all: ThemePaletteOption[] = [
+      {
+        value: 'system',
+        label: 'System',
+        badge: systemTheme === 'dark' ? 'Auto · Dark' : 'Auto · Light',
+        def: 'system',
+      },
+      ...DARK_THEMES.map((def) => ({
+        value: def.id,
+        label: def.label,
+        badge: 'Dark',
+        def,
+      })),
+      ...LIGHT_THEMES.map((def) => ({
+        value: def.id,
+        label: def.label,
+        badge: 'Light',
+        def,
+      })),
+    ];
+    const q = normalizeThemeSearchText(themeQuery.trim());
+    if (!q) return all;
+    return all.filter((opt) =>
+      opt.def === 'system' ? 'system auto os default'.includes(q) : matchesThemeSearch(opt.def, q),
+    );
+  }, [systemTheme, themeQuery]);
+
+  const onThemeKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      const isVimNext = e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'n';
+      const isVimPrev = e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'p';
+
+      if (e.key === 'ArrowDown' || isVimNext) {
+        e.preventDefault();
+        setThemeFocusedIndex((i) => Math.min(i + 1, Math.max(0, themeOptions.length - 1)));
+      } else if (e.key === 'ArrowUp' || isVimPrev) {
+        e.preventDefault();
+        setThemeFocusedIndex((i) => Math.max(i - 1, 0));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const opt = themeOptions[themeFocusedIndex];
+        if (opt) {
+          setTheme(opt.value as ThemePreference);
+        }
+      }
+    },
+    [setTheme, themeFocusedIndex, themeOptions],
+  );
 
   const toggleTheme = useCallback(() => {
     const next = resolvedTheme === 'dark' ? 'light' : 'dark';
@@ -432,11 +509,25 @@ export function CommandPalette({
     }
 
     cmds.push({
+      id: 'change-theme',
+      label: 'Change Theme',
+      group: 'settings',
+      icon: <PaletteIcon />,
+      footerHint: `Current: ${theme === 'system' ? `System (${themeDefinition.label})` : themeDefinition.label}`,
+      closeOnSelect: false,
+      action: () => {
+        setThemeQuery('');
+        setThemeFocusedIndex(0);
+        setView('themes');
+      },
+    });
+
+    cmds.push({
       id: 'toggle-theme',
-      label: 'Toggle Theme',
+      label: 'Toggle Light / Dark',
       group: 'settings',
       icon: resolvedTheme === 'dark' ? <MoonIcon /> : <SunIcon />,
-      footerHint: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`,
+      footerHint: `Switch to ${resolvedTheme === 'dark' ? 'Agendex Light' : 'Agendex Dark'}`,
       action: toggleTheme,
     });
 
@@ -495,7 +586,9 @@ export function CommandPalette({
   }, [
     mode,
     isPro,
+    theme,
     resolvedTheme,
+    themeDefinition.label,
     splitPlanId,
     onCloseSplit,
     onNewPlan,
@@ -555,10 +648,15 @@ export function CommandPalette({
     }
   }, [hasMorePlans, loadMorePlans, view]);
 
+  const activeThemeOption = themeOptions[themeFocusedIndex];
   const footerHint =
     view === 'filters'
       ? `${filteredPlans.length} matching plan${filteredPlans.length === 1 ? '' : 's'} · Changes apply instantly`
-      : commandFooterHint;
+      : view === 'themes'
+        ? activeThemeOption
+          ? `Apply ${activeThemeOption.label} · Changes apply immediately`
+          : ''
+        : commandFooterHint;
 
   useEffect(() => {
     if (!open) return;
@@ -573,7 +671,8 @@ export function CommandPalette({
   }, [focusedIndex, focusableItems.length, hasMorePlans, loadMorePlans]);
 
   useEffect(() => {
-    if (focusedIndex < 0) return;
+    const activeIdx = view === 'themes' ? themeFocusedIndex : focusedIndex;
+    if (activeIdx < 0) return;
 
     const container = scrollRef.current;
     const el = container?.querySelector('[data-focused="true"]') as HTMLElement | null;
@@ -588,7 +687,7 @@ export function CommandPalette({
     } else if (eRect.top < cRect.top) {
       container.scrollTop -= cRect.top - eRect.top + 8;
     }
-  }, [focusedIndex, view]);
+  }, [focusedIndex, themeFocusedIndex, view]);
 
   return (
     <>
@@ -614,7 +713,13 @@ export function CommandPalette({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={view === 'filters' ? 'Plan filters' : 'Search plans and commands'}
+          aria-label={
+            view === 'filters'
+              ? 'Plan filters'
+              : view === 'themes'
+                ? 'Choose theme'
+                : 'Search plans and commands'
+          }
           className="fixed inset-0 z-[120] flex items-start sm:items-center justify-center px-3 sm:px-4 py-[8vh] sm:py-4"
           style={{
             background: 'color-mix(in oklch, var(--bg) 72%, transparent)',
@@ -641,7 +746,7 @@ export function CommandPalette({
               onMouseDown={(e) => e.stopPropagation()}
             >
               <div className="flex items-center gap-3 py-3 px-3.5 border-b border-border shrink-0">
-                {view === 'filters' ? (
+                {view === 'filters' || view === 'themes' ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -665,6 +770,20 @@ export function CommandPalette({
                       Narrow by source, workspace, or activity
                     </div>
                   </div>
+                ) : view === 'themes' ? (
+                  <input
+                    ref={themeInputRef}
+                    type="search"
+                    value={themeQuery}
+                    onChange={(e) => {
+                      setThemeQuery(e.target.value);
+                      setThemeFocusedIndex(0);
+                    }}
+                    onKeyDown={onThemeKeyDown}
+                    placeholder="Filter themes (e.g. Tokyo Night, Dracula, Catppuccin)..."
+                    aria-label="Filter themes"
+                    className="flex-1 min-w-0 outline-none bg-transparent border-none font-[inherit] text-[14px] text-text placeholder:text-tertiary"
+                  />
                 ) : (
                   <input
                     ref={inputRef}
@@ -745,6 +864,71 @@ export function CommandPalette({
               >
                 {view === 'filters' && filters ? (
                   <PlanFiltersView filters={filters} />
+                ) : view === 'themes' ? (
+                  themeOptions.length === 0 ? (
+                    <div className="p-3 text-[12px] text-tertiary text-center">
+                      No matching themes
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-0.5">
+                      {themeOptions.map((opt, idx) => {
+                        const focused = idx === themeFocusedIndex;
+                        const selected = theme === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={selected}
+                            data-focused={focused || undefined}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setThemeFocusedIndex(idx);
+                              setTheme(opt.value as ThemePreference);
+                              themeInputRef.current?.focus();
+                            }}
+                            onMouseEnter={() => setThemeFocusedIndex(idx)}
+                            className="w-full text-left flex items-center justify-between gap-2.5 py-2 px-2.5 rounded-lg cursor-pointer border-none font-[inherit] transition-colors duration-75"
+                            style={{
+                              background: focused ? 'var(--hover)' : 'transparent',
+                            }}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <ThemeSwatch theme={opt.def} size="md" />
+                              <span
+                                className="text-[13px] truncate"
+                                style={{
+                                  fontWeight: selected ? 600 : 500,
+                                  color: selected ? 'var(--text)' : 'var(--secondary)',
+                                }}
+                              >
+                                {opt.label}
+                              </span>
+                            </span>
+                            <span className="flex items-center gap-2 shrink-0">
+                              <span className="text-[11px] text-tertiary">{opt.badge}</span>
+                              {selected && (
+                                <svg
+                                  aria-hidden="true"
+                                  xmlns="http://www.w3.org/2000/svg"
+                                  fill="none"
+                                  viewBox="0 0 24 24"
+                                  strokeWidth={2.5}
+                                  stroke="currentColor"
+                                  className="w-3.5 h-3.5 text-[var(--accent)]"
+                                >
+                                  <path
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    d="m4.5 12.75 6 6 9-13.5"
+                                  />
+                                </svg>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
                 ) : flatItems.length === 0 ? (
                   <div className="p-3 text-[12px] text-tertiary text-center">No results</div>
                 ) : (
@@ -1468,6 +1652,29 @@ function PaperclipIcon() {
         strokeLinejoin="round"
         d="m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.503 1.503 0 0 0 2.124 2.122l7.81-7.81"
       />
+    </svg>
+  );
+}
+
+function PaletteIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      viewBox="0 0 24 24"
+      strokeWidth={1.8}
+      stroke="currentColor"
+      className="w-[14px] h-[14px]"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5H13a1.5 1.5 0 0 1 0-3h3.5A4.5 4.5 0 0 0 21 8.5C21 5.462 16.97 3 12 3Z"
+      />
+      <circle cx="7.5" cy="10.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="10.5" cy="7.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="7.5" r="1" fill="currentColor" stroke="none" />
     </svg>
   );
 }

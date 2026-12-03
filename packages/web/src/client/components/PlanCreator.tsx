@@ -1,6 +1,6 @@
 import { defaultKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, keymap } from '@codemirror/view';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -28,14 +28,17 @@ export function PlanCreator({
 
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView>(undefined);
+  const themeCompartmentRef = useRef(new Compartment());
   const containerRef = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
   const { resolvedTheme } = useTheme();
+  const resolvedThemeRef = useRef(resolvedTheme);
+  resolvedThemeRef.current = resolvedTheme;
 
   useEffect(() => {
     if (!editorRef.current) return;
 
-    const isDark = resolvedTheme === 'dark';
+    const isDark = resolvedThemeRef.current === 'dark';
 
     const state = EditorState.create({
       doc: '',
@@ -48,13 +51,24 @@ export function PlanCreator({
             setContent(update.state.doc.toString());
           }
         }),
-        ...(isDark ? [oneDark] : []),
+        themeCompartmentRef.current.of(isDark ? oneDark : []),
       ],
     });
 
     const view = new EditorView({ state, parent: editorRef.current });
     viewRef.current = view;
-    return () => view.destroy();
+    return () => {
+      view.destroy();
+      viewRef.current = undefined;
+    };
+  }, []);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: themeCompartmentRef.current.reconfigure(resolvedTheme === 'dark' ? oneDark : []),
+    });
   }, [resolvedTheme]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {

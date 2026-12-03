@@ -1,9 +1,10 @@
 import { defaultKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, keymap } from '@codemirror/view';
 import { useEffect, useRef, useState } from 'react';
+import { useTheme } from '../hooks/useTheme.ts';
 import { api, type Plan } from '../lib/api.ts';
 
 export function PlanEditor({
@@ -17,13 +18,17 @@ export function PlanEditor({
 }) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView>(undefined);
+  const themeCompartmentRef = useRef(new Compartment());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const { resolvedTheme } = useTheme();
+  const resolvedThemeRef = useRef(resolvedTheme);
+  resolvedThemeRef.current = resolvedTheme;
 
   useEffect(() => {
     if (!editorRef.current) return;
 
-    const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const isDark = resolvedThemeRef.current === 'dark';
 
     const state = EditorState.create({
       doc: plan.content,
@@ -31,7 +36,7 @@ export function PlanEditor({
         markdown(),
         keymap.of(defaultKeymap),
         EditorView.lineWrapping,
-        ...(isDark ? [oneDark] : []),
+        themeCompartmentRef.current.of(isDark ? oneDark : []),
       ],
     });
 
@@ -41,8 +46,19 @@ export function PlanEditor({
     });
 
     viewRef.current = view;
-    return () => view.destroy();
-  }, [plan.content]);
+    return () => {
+      view.destroy();
+      viewRef.current = undefined;
+    };
+  }, [plan.id, plan.content]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: themeCompartmentRef.current.reconfigure(resolvedTheme === 'dark' ? oneDark : []),
+    });
+  }, [resolvedTheme]);
 
   async function save() {
     if (!viewRef.current) return;

@@ -1,5 +1,5 @@
 import { api } from '@convex/_generated/api';
-import { PRODUCT_TOUR_VERSION, startViewTransition } from '@agendex/web';
+import { PRODUCT_TOUR_VERSION, startViewTransition, ThemeGallery, useTheme } from '@agendex/web';
 import { useMutation, useQuery } from 'convex/react';
 import { useState } from 'react';
 import { createPortal as createReactPortal } from 'react-dom';
@@ -187,6 +187,29 @@ function PlanCard({
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
   return <h2 className="text-[20px] font-semibold text-text mb-4">{children}</h2>;
+}
+
+function AppearanceSettingsSection() {
+  const { theme, themeDefinition } = useTheme();
+  const activeLabel =
+    theme === 'system' ? `System (${themeDefinition.label})` : themeDefinition.label;
+
+  return (
+    <section>
+      <SectionHeading>Appearance</SectionHeading>
+      <div className="rounded-2xl border border-border bg-surface p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+          <div className="text-[14px] font-medium text-text">Theme</div>
+          <span className="text-[12px] text-secondary">{activeLabel}</span>
+        </div>
+        <p className="mb-4 max-w-[640px] text-[13px] leading-relaxed text-secondary">
+          Choose a built-in light or dark color theme for the workspace and code blocks, or follow
+          your system appearance automatically.
+        </p>
+        <ThemeGallery />
+      </div>
+    </section>
+  );
 }
 
 function PlanViewerSettingsSection() {
@@ -658,6 +681,9 @@ export function AccountTab({
           )}
         </div>
       </section>
+
+      {/* Appearance */}
+      <AppearanceSettingsSection />
 
       {/* Sync Privacy */}
       <PrivacySettingsSection />

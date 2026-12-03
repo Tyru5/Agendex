@@ -771,6 +771,7 @@ html[data-agendex-desktop='true'] .agendex-topbar :is(
     [role='button'],
     [role='group'],
     [role='combobox'],
+    [role='dialog'],
     [role='listbox'],
     [role='menu'],
     [role='menuitem'],

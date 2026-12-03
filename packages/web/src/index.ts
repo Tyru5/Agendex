@@ -97,10 +97,27 @@ export { TechDependencyChart } from './client/components/TechDependencyChart.tsx
 export type {
   ResolvedTheme,
   ThemeContextValue,
+  ThemeDefinition,
+  ThemeId,
   ThemePreference,
 } from './client/components/ThemeProvider.tsx';
 export { ThemeContext, ThemeProvider } from './client/components/ThemeProvider.tsx';
+export { ThemeGallery, ThemePickerList, ThemeSwatch } from './client/components/ThemePicker.tsx';
 export { ThemeToggle } from './client/components/ThemeToggle.tsx';
+export type { ThemeSwatches } from './client/lib/themes.ts';
+export {
+  DARK_THEMES,
+  getThemeDefinition,
+  isThemeId,
+  isThemePreference,
+  LIGHT_THEMES,
+  matchesThemeSearch,
+  normalizeThemeSearchText,
+  resolveThemeAppearance,
+  resolveThemeId,
+  THEME_STORAGE_KEY,
+  THEMES,
+} from './client/lib/themes.ts';
 export { Topbar } from './client/components/Topbar.tsx';
 export { WipMarquee } from './client/components/WipMarquee.tsx';
 

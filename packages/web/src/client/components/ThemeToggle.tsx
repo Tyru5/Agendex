@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTheme } from '../hooks/useTheme.ts';
-import type { ThemePreference } from './ThemeProvider.tsx';
-
-const OPTIONS: { value: ThemePreference; label: string }[] = [
-  { value: 'system', label: 'System' },
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
-];
+import { ThemePickerList } from './ThemePicker.tsx';
 
 function SunMoonIcon({ resolved }: { resolved: 'light' | 'dark' }) {
   if (resolved === 'dark') {
@@ -49,9 +43,10 @@ function SunMoonIcon({ resolved }: { resolved: 'light' | 'dark' }) {
 }
 
 export function ThemeToggle() {
-  const { theme, resolvedTheme, setTheme } = useTheme();
+  const { theme, resolvedTheme, themeDefinition } = useTheme();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -62,57 +57,50 @@ export function ThemeToggle() {
       }
     }
 
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    }
+
     document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [open]);
+
+  const activeLabel =
+    theme === 'system' ? `System (${themeDefinition.label})` : themeDefinition.label;
 
   return (
     <div ref={ref} className="agendex-topbar-control relative">
       <button
+        ref={triggerRef}
         type="button"
-        aria-label="Toggle theme"
+        aria-label={`Change theme (${activeLabel})`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        title={`Theme: ${activeLabel}`}
         onClick={() => setOpen((v) => !v)}
         className="agendex-topbar-button w-[30px] h-[30px] rounded-lg border border-border cursor-pointer flex items-center justify-center"
-        style={{
-          background: open ? 'var(--hover)' : 'transparent',
-        }}
       >
         <SunMoonIcon resolved={resolvedTheme} />
       </button>
 
       {open && (
-        <div className="agendex-popover agendex-popover--enter absolute top-[calc(100%+6px)] right-0 min-w-[140px] rounded-[10px] p-1 z-[100]">
-          {OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => {
-                setTheme(opt.value);
-                setOpen(false);
-              }}
-              className="w-full flex items-center justify-between gap-2 p-[7px_10px] text-[12.5px] font-[inherit] rounded-[7px] border-0 cursor-pointer"
-              style={{
-                fontWeight: theme === opt.value ? 550 : 400,
-                background: theme === opt.value ? 'var(--hover)' : 'transparent',
-                color: theme === opt.value ? 'var(--text)' : 'var(--secondary)',
-              }}
-            >
-              {opt.label}
-              {theme === opt.value && (
-                <svg
-                  aria-hidden="true"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  strokeWidth={2.5}
-                  stroke="currentColor"
-                  className="w-3 h-3"
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
-                </svg>
-              )}
-            </button>
-          ))}
+        <div
+          role="dialog"
+          aria-label="Choose theme"
+          className="agendex-popover agendex-popover--enter absolute top-[calc(100%+6px)] right-0 w-[224px] rounded-[10px] p-1.5 z-[100]"
+        >
+          <div className="px-2.5 pt-1 pb-1.5 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-tertiary">Theme</span>
+            <span className="text-[11px] text-secondary truncate">{themeDefinition.label}</span>
+          </div>
+          <ThemePickerList maxHeightClass="max-h-[360px]" />
         </div>
       )}
     </div>
