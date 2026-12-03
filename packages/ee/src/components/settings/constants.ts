@@ -1,25 +1,21 @@
 export const FREE_FEATURES = [
-  'Local plan indexing & search',
-  'Implemented agent adapters',
-  'Plan receipts from git history',
+  'Every feature, MIT licensed',
+  'Local plan indexing, search & receipts',
+  'Plan creation, uploads & editing',
+  'Tech charts & activity brief',
   'MCP server for your coding agents',
-  'Custom plan source directories',
-  'Full source access',
-  'No accounts required',
+  'Self-host the cloud stack yourself',
+  'No account required',
 ];
 
-export const PRO_FEATURES = [
-  'Everything in Self-Hosted',
-  'Cloud sync via CLI daemon',
+export const HOSTED_FEATURES = [
+  'The same software, run for you',
+  'Cloud sync from the CLI, daemon, or desktop',
   'Shareable plan links with optional password and expiry',
-  'Comment threads',
-  'Tags, ordered collections, and plan history',
-  'Activity brief with plan updates and checklist progress',
-  'Technology dependency charts',
-  'New plan tracking & indicators',
-  'Plan creation from dashboard',
+  'Comments, tags, collections & plan history',
   'Up to 5 workspace members',
   'Access from any device',
+  'One price for the whole account',
 ];
 
 export const PRIMARY_RGB_FALLBACK = '139, 92, 246';

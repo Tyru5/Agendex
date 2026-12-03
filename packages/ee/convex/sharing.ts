@@ -1,10 +1,9 @@
-import { ProFeature } from '@agendex/shared/types';
 import { ConvexError, v } from 'convex/values';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { action, internalMutation, internalQuery, mutation, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireFeatureForUserId } from './entitlements';
+import { SUBSCRIPTION_REQUIRED, requireSubscriptionForUserId } from './entitlements';
 import { isVisiblePlan } from './planVisibility';
 import { deleteShareLinkViewStats } from './planViews';
 import {
@@ -168,9 +167,7 @@ export const createShareLink = action({
 
     const hasShareLinks = await ctx.runQuery(api.subscriptions.isProUser);
     if (!hasShareLinks) {
-      throw new ConvexError(
-        `Cloud Pro subscription required for feature: ${ProFeature.SHARE_LINKS}`,
-      );
+      throw new ConvexError(SUBSCRIPTION_REQUIRED);
     }
 
     await ctx.runQuery(api.plans.getPlan, { planId: args.planId });
@@ -205,7 +202,7 @@ export const createShareLinkInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireFeatureForUserId(ctx, args.createdBy, ProFeature.SHARE_LINKS);
+    await requireSubscriptionForUserId(ctx, args.createdBy);
     const plan = await ctx.db.get(args.planId);
     if (!plan || !isVisiblePlan(plan)) {
       throw new ConvexError('Plan not found');

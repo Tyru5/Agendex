@@ -1,9 +1,8 @@
-import { ProFeature } from '@agendex/shared/types';
 import { ConvexError, v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireFeature } from './entitlements';
+import { requireSubscription } from './entitlements';
 import { tagValidator } from './validators';
 
 export const MAX_PLANS_PER_TAG_QUERY = 100;
@@ -54,7 +53,7 @@ export const getTagsForPlans = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const planIds = normalizeBoundedIds(
       args.planIds,
@@ -138,7 +137,7 @@ export const getPlanTagMembershipsForTags = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const ownerId = user._id;
     // URL input: drop duplicates and ignore ids past the cap instead of throwing.
@@ -183,7 +182,7 @@ export const addTag = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const [planDocument, tagDocument] = await Promise.all([
       ctx.db.get(args.planId),
@@ -224,7 +223,7 @@ export const removeTag = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const plan = requireOwnedDocument(await ctx.db.get(args.planId), user._id, 'Plan');
     requireOwnedDocuments([await ctx.db.get(args.tagId)], plan.ownerId, 'Tag');
@@ -250,7 +249,7 @@ export const setTagsForPlan = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const tagIds = normalizeBoundedIds(args.tagIds, MAX_TAGS_PER_PLAN, 'tags for a plan');
     const plan = requireOwnedDocument(await ctx.db.get(args.planId), user._id, 'Plan');

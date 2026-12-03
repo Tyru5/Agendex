@@ -159,7 +159,7 @@ function LandingPageInner({
             cta={
               pricingCtaNode ?? (
                 <button type="button" className="cta" onClick={showLoginDialog}>
-                  Sign up for Cloud Pro
+                  Sign up for the hosted cloud
                 </button>
               )
             }

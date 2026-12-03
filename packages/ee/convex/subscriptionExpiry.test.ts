@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { ProFeature } from '@agendex/shared/types';
 import type { Id } from './_generated/dataModel';
 import type { MutationCtx } from './_generated/server';
-import { requireFeatureForUserId } from './entitlements';
+import { requireSubscriptionForUserId } from './entitlements';
 import {
   type DbCtx,
   expireInternalTrialIfCurrent,
@@ -172,7 +171,7 @@ test('sharing authorization fails closed after the stored expiry transition', as
   let rejected = false;
 
   try {
-    await requireFeatureForUserId(ctx, userId, ProFeature.SHARE_LINKS);
+    await requireSubscriptionForUserId(ctx, userId);
   } catch {
     rejected = true;
   }

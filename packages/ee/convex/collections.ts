@@ -1,4 +1,3 @@
-import { ProFeature } from '@agendex/shared/types';
 import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
@@ -10,7 +9,7 @@ import {
   query,
 } from './_generated/server';
 import { authComponent } from './auth';
-import { requireFeature } from './entitlements';
+import { requireSubscription } from './entitlements';
 import { collectionValidator } from './validators';
 
 const MAX_COLLECTION_RESULTS = 1000;
@@ -102,7 +101,7 @@ export const listMyCollections = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     return await ctx.db
       .query('collections')
@@ -118,7 +117,7 @@ export const createCollection = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const nameLc = args.name.trim().toLowerCase();
     if (!nameLc) throw new ConvexError('Collection name cannot be empty');
@@ -149,7 +148,7 @@ export const renameCollection = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     requireOwnedCollection(await ctx.db.get(args.collectionId), user._id);
 
@@ -181,7 +180,7 @@ export const deleteCollection = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     requireOwnedCollection(await ctx.db.get(args.collectionId), user._id);
 
@@ -225,7 +224,7 @@ export const addPlanToCollection = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const [collection, plan] = await Promise.all([
       ctx.db.get(args.collectionId),
@@ -264,7 +263,7 @@ export const removePlanFromCollection = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const [collection, plan] = await Promise.all([
       ctx.db.get(args.collectionId),
@@ -292,7 +291,7 @@ export const getCollectionsForPlan = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
     requireOwnedPlan(await ctx.db.get(args.planId), user._id);
 
     const rows = await ctx.db
@@ -320,7 +319,7 @@ export const getPlansInCollection = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
     requireOwnedCollection(await ctx.db.get(args.collectionId), user._id);
 
     const { listed } = await loadCollectionOrder(ctx, user._id, args.collectionId);
@@ -336,7 +335,7 @@ export const moveCollectionPlan = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const [collection, plan] = await Promise.all([
       ctx.db.get(args.collectionId),

@@ -1,4 +1,3 @@
-import { ProFeature } from '@agendex/shared/types';
 import { ConvexError, v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import {
@@ -19,7 +18,7 @@ import {
   takeNewestByContinuityKeys,
   takeNewestOwnerPlansFromBudget,
 } from './ownerPlanScan';
-import { requireFeature } from './entitlements';
+import { requireSubscription } from './entitlements';
 import { plannotatorWritebackValidator } from './validators';
 
 const WRITEBACK_TTL_MS = 24 * 60 * 60 * 1000;
@@ -331,7 +330,7 @@ export const enqueueWriteback = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.PLANNOTATOR_INTEGRATION);
+    await requireSubscription(ctx);
 
     const requestedPlan = await ctx.db.get(args.planId);
     if (!requestedPlan) throw new ConvexError('Plan not found');

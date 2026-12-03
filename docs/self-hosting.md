@@ -1,8 +1,8 @@
 # Self-Hosting Agendex
 
-This guide is for running the Agendex EE stack yourself with your own Convex deployment. If you only want local indexing and search on your own machine, use the free OSS flow from the root [README](../README.md) instead. OSS local usage does not require Convex, GitHub OAuth, or Stripe.
+This guide is for running the Agendex cloud stack (`packages/ee`) yourself with your own Convex deployment. If you only want Agendex on your own machine, use the local flow from the root [README](../README.md) instead; it does not require Convex, GitHub OAuth, or Stripe.
 
-Self-hosting the EE stack is for the cloud features: authentication, CLI sync, sharing, comments, plan history, onboarding, and paid subscription flows.
+Self-hosting is for the cloud features: authentication, CLI sync, sharing, comments, tags, collections, plan history, and workspace members. A self-hosted deployment gets all of them for every signed-in user.
 
 > **Licensing note.** The EE stack in `packages/ee/` is MIT licensed like the rest of the repository. You can self-host it in production without an Agendex subscription.
 
@@ -174,13 +174,13 @@ bun run dev:client:ee
 
 Ports and routing:
 
-- OSS API server: `http://localhost:4890`
+- Local API server: `http://localhost:4890`
 - EE Vite client: `http://localhost:5174`
-- EE client `/api` requests proxy to the OSS API on `:4890`
+- Dashboard client `/api` requests proxy to the local API on `:4890`
 
 ## Maintainer billing notes
 
 - Stripe webhooks are registered at `/stripe/webhook`.
 - Subscription state is synchronized through Convex HTTP handlers in `packages/ee/convex/http.ts` and mutations in `packages/ee/convex/subscriptions.ts`.
 - Plan history is stored in the `planVersions` table and implemented in `packages/ee/convex/planVersions.ts`.
-- Billing is only required for EE paid or cloud flows. It is not needed for free local OSS usage.
+- Billing runs only when `BILLING_ENABLED=1`, which is meant for the hosted Agendex deployment. Self-hosted and local usage never need it.

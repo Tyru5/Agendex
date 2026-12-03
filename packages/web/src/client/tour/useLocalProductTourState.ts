@@ -42,7 +42,7 @@ function subscribe(onChange: () => void) {
   };
 }
 
-/** Browser-local tour state for shells without a user account (OSS, EE local mode). */
+/** Browser-local tour state for shells without a user account (local mode). */
 export function useLocalProductTourState(): ProductTourState & { reset: () => void } {
   const completedVersion = useSyncExternalStore(subscribe, readCompletedVersion, () => null);
   const markCompleted = useCallback((version: number) => writeCompletedVersion(version), []);

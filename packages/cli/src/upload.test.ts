@@ -105,11 +105,11 @@ test('403 surfaces server message and a pricing link', async () => {
   const cap = newCapture();
   const code = await runUpload(
     ['upload', f],
-    makeDeps({ ok: false, status: 403, error: '403: Cloud Pro subscription required' }, cap),
+    makeDeps({ ok: false, status: 403, error: '403: Hosted cloud subscription required' }, cap),
   );
   expect(code).toBe(1);
   const errText = cap.errors.join('\n');
-  expect(errText).toContain('Cloud Pro subscription required');
+  expect(errText).toContain('Hosted cloud subscription required');
   expect(errText).toContain('/#pricing');
 });
 

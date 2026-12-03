@@ -10,12 +10,11 @@ interface PaywallGuardProps {
   onBack?: () => void;
 }
 
-const PRO_HIGHLIGHTS = [
+const HOSTED_HIGHLIGHTS = [
   { icon: 'cloud', label: 'Cloud sync via CLI' },
   { icon: 'share', label: 'Shareable plan links' },
   { icon: 'comment', label: 'Comment threads' },
   { icon: 'devices', label: 'Access from any device' },
-  { icon: 'graph', label: 'Technology dependency charts' },
   { icon: 'history', label: 'Version history & diffs' },
   { icon: 'tag', label: 'Tags & collections' },
 ];
@@ -137,16 +136,16 @@ export function PaywallGuard({ children, fallback, onBack }: PaywallGuardProps) 
             <div className="paywall-guard-glow" />
 
             <div className="paywall-guard-content">
-              <div className="paywall-guard-badge">Pro</div>
+              <div className="paywall-guard-badge">Hosted</div>
 
-              <h3 className="paywall-guard-title">Unlock Cloud Pro</h3>
+              <h3 className="paywall-guard-title">Subscribe to the hosted cloud</h3>
 
               <p className="paywall-guard-desc">
-                Create plans, sync across devices, and collaborate with your team.
+                Your cloud account needs a subscription. Everything stays free on your machine.
               </p>
 
               <div className="paywall-guard-features">
-                {PRO_HIGHLIGHTS.map((f) => (
+                {HOSTED_HIGHLIGHTS.map((f) => (
                   <div key={f.icon} className="paywall-guard-feature">
                     <span className="paywall-guard-feature-icon">
                       <FeatureIcon type={f.icon} />
@@ -161,7 +160,7 @@ export function PaywallGuard({ children, fallback, onBack }: PaywallGuardProps) 
                 className="paywall-guard-cta"
                 type="button"
               >
-                <span>Upgrade to Pro</span>
+                <span>View pricing</span>
                 <svg
                   aria-hidden="true"
                   width="14"

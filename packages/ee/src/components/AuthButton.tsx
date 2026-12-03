@@ -341,8 +341,8 @@ export function AuthButton() {
                       {isTrialing
                         ? `Trial · ${trialDaysLeft}d left`
                         : cancelAtPeriodEnd
-                          ? `Pro until ${endDate}`
-                          : 'Pro'}
+                          ? `Subscribed until ${endDate}`
+                          : 'Subscribed'}
                     </div>
                   )}
                 </div>
@@ -374,7 +374,7 @@ export function AuthButton() {
                       void reactivate();
                     }}
                   >
-                    Reactivate Pro
+                    Reactivate subscription
                   </MenuItem>
                 )}
 
@@ -385,7 +385,7 @@ export function AuthButton() {
                       setShowPricing(true);
                     }}
                   >
-                    {isTrialing ? 'Upgrade to Pro' : 'View plans'}
+                    {isTrialing ? 'Subscribe' : 'View pricing'}
                   </MenuItem>
                 )}
 

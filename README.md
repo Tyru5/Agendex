@@ -7,20 +7,24 @@ Agendex indexes and explores plans and sessions produced by coding agents across
 Agendex is a Bun workspaces monorepo:
 
 - `packages/shared` - shared domain logic, types, config, scanning, watcher, setup helpers, and daemon status helpers
-- `packages/app` - OSS local app (`@agendex/app`) with the Hono API and OSS Vite client
-- `packages/web` - shared React/web UI package consumed by the OSS and EE apps
-- `packages/ee` - cloud/pro package (`@agendex/ee`) with Convex auth, subscriptions, sharing, comments, and EE dashboard flows
+- `packages/app` - local API server (`@agendex/app`, Hono) that also serves the built dashboard
+- `packages/web` - shared React/web UI package used by the dashboard
+- `packages/ee` - the dashboard client (`@agendex/ee`) and the Convex backend for cloud features: auth, sync, sharing, comments, and hosted billing
 - `packages/cli` - CLI (`agendex-cli`) for login, sync, daemon, and status workflows
 - `packages/desktop` - Electron app with an embedded local API and app-owned cloud sync worker
 
-## Feature Split
+## Features
 
-### Free (Local OSS)
+Agendex is free and open source, and every feature is available to everyone. You can run the local app, the desktop app, and the CLI on your own machine, and self-host the cloud stack (`packages/ee`) with your own Convex deployment. The only paid offering is the optional hosted cloud, where Agendex runs that stack for you.
+
+### On your machine (no account)
 
 - Local plan indexing, full-text search, and automatic low-value plan hiding (empty files, code dumps, logs, prompt-only artifacts, and other non-plans)
-- Live file watching with a polling fallback that keeps the local index current; the OSS dashboard refreshes on load and on demand (live dashboard push updates are a Cloud Pro feature)
+- Live file watching with a polling fallback, and live dashboard updates over a WebSocket
 - Offline-aware client that surfaces a backend-unreachable state and recovers automatically
-- Agent and workspace filtering with read-only plan viewing
+- Agent and workspace filtering, folders, pins, unread markers, split view, and a technology dependency chart
+- Plan creation, uploads, and editing: new plans are written as Markdown files, and edits rewrite plans you created or plans from writable adapters
+- Activity brief with recent plan updates, checklist progress, and git landing evidence
 - Session cost: observed USD API-equivalent usage estimates for verified Claude Code, Codex CLI, and Grok sessions, with shared-session and unknown-price disclosures
 - Cross-agent [comparison and handoff](docs/cross-agent-handoff.md): workspace-scoped suggestions with matching evidence, Markdown context export, and reviewable commands for installed Codex and Claude Code CLIs
 - [Changes since last read](docs/changes-since-last-read.md): compare a plan's title and body with the exact revision previously opened, independently of unread badges
@@ -29,24 +33,20 @@ Agendex is a Bun workspaces monorepo:
 - File provenance: search `file:src/auth.ts` in the dashboard or run `agendex why src/auth.ts` to find plans that mentioned or changed a file; cloud lookup uses synced mentions, and source links show related-plan counts
 - Advisory plan checks in the viewer for missing or ambiguous file references, verification steps, and acceptance criteria
 - Read-only [MCP server](packages/cli/README.md#use-agendex-from-your-agents-mcp) for coding agents to search local plans and inspect receipts, without a cloud account or daemon
-- Local API with token-based auth
-- Adapter selection, rescanning, and custom plan source directories
-- Guided product tour on first visit, replayable from the `?` button in the top bar
-- No Convex or Stripe required for local-only usage
+- Local API with token-based auth, adapter selection, rescanning, and custom plan source directories
+- Guided product tour on first visit, replayable from the top bar or Settings → Account
+- No Convex or Stripe required
 
-### Cloud Pro / EE
+### Cloud (signed in; hosted or self-hosted)
 
-- Convex-backed auth and cloud dashboard flows
-- Cloud sync via CLI or daemon, with hash-based skip for unchanged plans, real-time upload queue with retries, and automatic low-value pruning on the cloud side
-- Automatic Git repository, branch, and commit detection during CLI sync/upload, plus Pro-managed branch, commit, and pull-request links in dashboard and shared plan views
+- GitHub/Google sign-in and a cloud dashboard reachable from any device
+- Cloud sync via CLI, daemon, or the desktop app, with hash-based skip for unchanged plans, a real-time upload queue with retries, and automatic low-value pruning on the cloud side
+- Automatic Git repository, branch, and commit detection during sync/upload, plus branch, commit, and pull-request links in dashboard and shared plan views
 - Shareable plan links with optional password and expiry, comment threads, tags, collections with their own reorderable plan order, and plan history (the newest 100 versions per plan, plus your last-read baseline)
-- Activity brief with recent plan updates and checklist progress; git landing evidence is available when a matching local plan and authenticated local API are reachable
-- Workspace members, daemon status/cleanup, and collaboration features
-- [Team review requests](docs/team-review-requests.md) with assigned workspace reviewers, revision-bound decisions, and an in-app inbox
-- Dashboard plan creation, uploads, and editing
-- Pro Plannotator sync and daemon-mediated request-changes write-back
-- Trial and subscription flows
-- Guided product tour on first visit, tracked per account and replayable from Settings → Account
+- Workspace members, daemon status/cleanup, and [team review requests](docs/team-review-requests.md) with assigned workspace reviewers, revision-bound decisions, and an in-app inbox
+- Plannotator sync and daemon-mediated request-changes write-back
+
+Self-hosted deployments leave `BILLING_ENABLED` unset, so every signed-in user gets every cloud feature with no subscription. The hosted Agendex cloud sets it and charges for the account as a whole; there are no per-feature tiers.
 
 The Electron app starts its cloud sync worker automatically after desktop sign-in when no
 CLI daemon is already running. The worker uses the encrypted desktop session, requires no
@@ -85,7 +85,7 @@ explicit Plan-mode session state; Continue is retained as an experimental sessio
 - `windsurf`
 - `continue` (experimental; requires explicit Plan-mode evidence)
 
-`plannotator` is implemented but not default-enabled in the OSS local app. CLI sync and daemon workflows auto-enable it when a cloud login target is configured; set `AGENDEX_PLANNOTATOR_SYNC=0` to opt out or `AGENDEX_PLANNOTATOR_SYNC=1` to force it on.
+`plannotator` is implemented but not default-enabled in the local app. CLI sync and daemon workflows auto-enable it when a cloud login target is configured; set `AGENDEX_PLANNOTATOR_SYNC=0` to opt out or `AGENDEX_PLANNOTATOR_SYNC=1` to force it on.
 
 Unsupported catalog entries are retained for ecosystem tracking but are hidden from adapter selection
 and cannot be enabled. Stock OpenCode session plans and Oh My OpenCode Markdown plans are separate
@@ -143,7 +143,7 @@ agendex start
 
 You can also install directly with `npm install -g agendex-cli`, `pnpm add -g agendex-cli`, `yarn global add agendex-cli`, or `bun install -g agendex-cli`. Installer flags are documented in [`packages/cli/README.md`](./packages/cli/README.md).
 
-## Quick Start (Local OSS)
+## Quick Start (Local)
 
 ### 1. Install dependencies
 
@@ -350,11 +350,11 @@ The published CLI is Node-compatible and can be installed with `curl -fsSL https
 
 For saved read comparisons, see [Changes since last read](docs/changes-since-last-read.md).
 
-## Local API (OSS)
+## Local API
 
 Server routes are under `/api/v1` and require `Authorization: Bearer <token>`.
 
-The OSS server listens on `127.0.0.1` only; set `AGENDEX_HOST` to bind another interface (for example a tailnet IP). Cross-origin browser calls are answered only for the same origin and the dev clients (`http://localhost:5173`, `http://agendex.localhost:5174`, `http://app.agendex.localhost:5174`); add more with `AGENDEX_CORS_ORIGINS` (comma-separated). The served client sends a Content-Security-Policy; add `connect-src` hosts such as a self-hosted Convex URL with `AGENDEX_CSP_CONNECT_SRC`. The token is printed only when first generated; afterwards read `token` from `~/.agendex/config.json`, which is written owner-only (`0600`). A config file that is not valid JSON is moved to `config.json.corrupt-<timestamp>` instead of being overwritten.
+The local API server listens on `127.0.0.1` only; set `AGENDEX_HOST` to bind another interface (for example a tailnet IP). Cross-origin browser calls are answered only for the same origin and the dev clients (`http://agendex.localhost:5174`, `http://app.agendex.localhost:5174`); add more with `AGENDEX_CORS_ORIGINS` (comma-separated). The served client sends a Content-Security-Policy; add `connect-src` hosts such as a self-hosted Convex URL with `AGENDEX_CSP_CONNECT_SRC`. The token is printed only when first generated; afterwards read `token` from `~/.agendex/config.json`, which is written owner-only (`0600`). A config file that is not valid JSON is moved to `config.json.corrupt-<timestamp>` instead of being overwritten.
 
 Key endpoints:
 
@@ -422,13 +422,13 @@ Key endpoints:
 - `POST /api/v1/plans` with `{ "agent", "title", "content" }` writes a new plan file for an indexed agent (into that agent's plan directory when it is writable, otherwise into the config directory's `plans/`) and returns it with `201`. Plans you create are never hidden by the low-value classifier.
 - `PATCH /api/v1/plans/:id` (or `PUT`) with `{ "content" }` rewrites a plan you created or one from a writable adapter; other plans return `403`.
 
-WebSocket updates (used by the desktop and Cloud Pro dashboards; the OSS dashboard does not subscribe):
+WebSocket updates (the dashboard subscribes in local mode):
 
 - `GET /api/v1/ws?token=<token>`
 
 ## Configuration and Environment
 
-Local config (from `@agendex/shared`, used by the OSS API and the CLI):
+Local config (from `@agendex/shared`, used by the local API and the CLI):
 
 - **Prod (default):** `~/.agendex/config.json`
 - **Dev:** `~/.agendex-dev/config.json` when `AGENDEX_DEV=1` is set in the process environment (the CLI also accepts a `--dev` flag; see [`packages/cli/README.md`](./packages/cli/README.md))
@@ -447,7 +447,7 @@ Config fields:
 
 Common environment variables:
 
-- OSS app:
+- Local API server:
   - `PORT` (default `4890`)
   - `AGENDEX_HOST` (bind address, default `127.0.0.1`)
   - `AGENDEX_CORS_ORIGINS` (comma-separated extra allowed browser origins)
@@ -517,7 +517,7 @@ CONVEX_AGENT_MODE=anonymous npx convex env set BETTER_AUTH_ENVIRONMENT developme
 CONVEX_AGENT_MODE=anonymous npx convex env set BETTER_AUTH_TRUSTED_ORIGINS http://agendex.localhost:5174,http://app.agendex.localhost:5174
 ```
 
-Then start the OSS API and EE client in separate terminals from the repo root:
+Then start the local API and the dashboard client in separate terminals from the repo root:
 
 ```bash
 bun run dev
@@ -531,9 +531,9 @@ This gives you:
 
 - Local Convex API on `http://127.0.0.1:3210`
 - Local Convex HTTP/auth routes on `http://127.0.0.1:3211`
-- OSS API on `http://localhost:4890`
+- Local API on `http://localhost:4890`
 - EE Vite client on `http://agendex.localhost:5174`
-- `/api` requests from the EE client proxied to the OSS API on `:4890`
+- `/api` requests from the EE client proxied to the local API on `:4890`
 
 The landing, dashboard, and sign-in pages work without OAuth credentials, but login is GitHub/Google OAuth only. To complete a local login, configure the matching client ID/secret as Convex deployment environment variables and use `http://127.0.0.1:3211/api/auth/callback/github` or `http://127.0.0.1:3211/api/auth/callback/google` as the OAuth callback. Stripe variables are only needed for billing flows.
 

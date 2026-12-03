@@ -1443,13 +1443,13 @@ function useDashboardMain({
     mode === 'cloud' && selectedPlan && !canWriteSelectedAnnotations
       ? isPro
         ? 'Only the plan owner can create inline annotations.'
-        : 'Inline plan annotations are available on Cloud Pro.'
+        : 'Inline plan annotations need a hosted cloud subscription.'
       : undefined;
   const splitAnnotationUnavailableMessage =
     mode === 'cloud' && splitPlan && !canWriteSplitAnnotations
       ? isPro
         ? 'Only the plan owner can create inline annotations.'
-        : 'Inline plan annotations are available on Cloud Pro.'
+        : 'Inline plan annotations need a hosted cloud subscription.'
       : undefined;
   const isCloudReview = canUseCloudPlanMetadata(mode, isPro);
   // The local API saves only plans the user wrote or ones from a writable adapter.

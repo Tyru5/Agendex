@@ -1,29 +1,15 @@
-import type { ProFeature } from '@agendex/shared/types';
 import { ConvexError } from 'convex/values';
 import { type DbCtx, hasActiveSubscription, hasActiveSubscriptionForUserId } from './subscriptions';
 
-/** Write / subscriber-only Pro checks. Use `hasActiveSubscription`, not `hasProEntitlement`: workspace members inherit read access to the owner's cloud data but must not use the owner's subscription for mutations. */
-export async function requirePro(ctx: DbCtx): Promise<void> {
-  const active = await hasActiveSubscription(ctx);
-  if (!active) {
-    throw new ConvexError('Cloud Pro subscription required');
-  }
+export const SUBSCRIPTION_REQUIRED = 'Hosted cloud subscription required';
+
+/** Account-wide subscriber check for writes. Use `hasActiveSubscription`, not `hasProEntitlement`: workspace members inherit read access to the owner's cloud data but must not use the owner's subscription for mutations. Always passes when billing is off. */
+export async function requireSubscription(ctx: DbCtx): Promise<void> {
+  if (!(await hasActiveSubscription(ctx))) throw new ConvexError(SUBSCRIPTION_REQUIRED);
 }
 
-export async function requireFeature(ctx: DbCtx, feature: ProFeature): Promise<void> {
-  const active = await hasActiveSubscription(ctx);
-  if (!active) {
-    throw new ConvexError(`Cloud Pro subscription required for feature: ${feature}`);
-  }
-}
-
-export async function requireFeatureForUserId(
-  ctx: DbCtx,
-  userId: string,
-  feature: ProFeature,
-): Promise<void> {
-  const active = await hasActiveSubscriptionForUserId(ctx, userId);
-  if (!active) {
-    throw new ConvexError(`Cloud Pro subscription required for feature: ${feature}`);
+export async function requireSubscriptionForUserId(ctx: DbCtx, userId: string): Promise<void> {
+  if (!(await hasActiveSubscriptionForUserId(ctx, userId))) {
+    throw new ConvexError(SUBSCRIPTION_REQUIRED);
   }
 }

@@ -1,4 +1,3 @@
-import { ProFeature } from '@agendex/shared/types';
 import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
@@ -11,7 +10,7 @@ import {
 } from './_generated/server';
 import { authComponent } from './auth';
 import { MAX_COMMENT_BODY_LENGTH } from './commentLimits';
-import { requireFeature } from './entitlements';
+import { requireSubscription } from './entitlements';
 import { requireSharedPlanAccess, shareAccessProofValidator } from './shareAccess';
 
 const MAX_COMMENT_IMAGE_COUNT = 4;
@@ -72,7 +71,7 @@ async function validateCommentAccess(
   if (userId === plan.ownerId) {
     // Reading is needed to find comments to delete, so a lapsed owner may
     // still list them; writing (add/edit) stays a Pro feature.
-    if (!ownerMayReadWithoutSubscription) await requireFeature(ctx, ProFeature.COMMENTS);
+    if (!ownerMayReadWithoutSubscription) await requireSubscription(ctx);
     return;
   }
 

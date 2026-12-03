@@ -1,10 +1,9 @@
 import { refreshFilePlanMentions } from './filePlanMentionIndex';
-import { ProFeature } from '@agendex/shared/types';
 import { canonicalPlanAgent, normalizePlanLookupText } from '@agendex/shared/plan-download-lookup';
 import { ConvexError, v } from 'convex/values';
 import { mutation, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireFeature } from './entitlements';
+import { requireSubscription } from './entitlements';
 import { plannotatorIndexFields } from './plannotatorLive';
 import { assessPlanForVisibility, metadataWithPlanValueAssessment } from './planVisibility';
 import {
@@ -46,7 +45,7 @@ export const listForPlan = query({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireFeature(ctx, ProFeature.PLAN_HISTORY);
+    await requireSubscription(ctx);
 
     const plan = await ctx.db.get(args.planId);
     if (!plan) {
@@ -87,7 +86,7 @@ export const getVersion = query({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireFeature(ctx, ProFeature.PLAN_HISTORY);
+    await requireSubscription(ctx);
 
     const plan = await ctx.db.get(args.planId);
     if (!plan) {
@@ -119,7 +118,7 @@ export const restore = mutation({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireFeature(ctx, ProFeature.PLAN_HISTORY);
+    await requireSubscription(ctx);
 
     const plan = await ctx.db.get(args.planId);
     if (!plan) {

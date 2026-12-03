@@ -26,6 +26,7 @@ import {
   type QueryCtx,
 } from './_generated/server';
 import { authComponent, createAuth } from './auth';
+import { SUBSCRIPTION_REQUIRED } from './entitlements';
 import { deletePlanRelatedData } from './planDeletion';
 import {
   filterVisiblePlans,
@@ -1103,7 +1104,7 @@ export const patchPlanSyncIdentity = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     if (!(await hasActiveSubscriptionForUserId(ctx, args.ownerId))) {
-      throw new ConvexError('Cloud Pro subscription required');
+      throw new ConvexError(SUBSCRIPTION_REQUIRED);
     }
     const plan = await ctx.db.get(args.planId);
     if (!plan || plan.ownerId !== args.ownerId) return false;
@@ -1155,7 +1156,7 @@ export const upsertPlan = internalMutation({
   returns: v.id('plans'),
   handler: async (ctx, args) => {
     if (!(await hasActiveSubscriptionForUserId(ctx, args.ownerId))) {
-      throw new ConvexError('Cloud Pro subscription required');
+      throw new ConvexError(SUBSCRIPTION_REQUIRED);
     }
     const now = Date.now();
     const continuityKey = plannotatorContinuityKey(args.metadata, args.filePath);
@@ -1342,7 +1343,7 @@ export const deleteSyncedPlan = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     if (!(await hasActiveSubscriptionForUserId(ctx, args.ownerId))) {
-      throw new ConvexError('Cloud Pro subscription required');
+      throw new ConvexError(SUBSCRIPTION_REQUIRED);
     }
     const plan = await ctx.db.get(args.planId);
     if (!plan || plan.ownerId !== args.ownerId) return false;
@@ -1418,7 +1419,7 @@ export const sync = httpAction(async (ctx, request) => {
       userId: ownerId,
     });
     if (!hasSub) {
-      return jsonResponse({ error: 'Cloud Pro subscription required' }, 403);
+      return jsonResponse({ error: SUBSCRIPTION_REQUIRED }, 403);
     }
 
     const body = await request.json();

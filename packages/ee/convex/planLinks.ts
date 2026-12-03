@@ -3,12 +3,11 @@ import {
   type GitRepoInfo,
   normalizePlanGitLink,
 } from '@agendex/shared/git-forge';
-import { ProFeature } from '@agendex/shared/types';
 import { ConvexError, v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, type QueryCtx, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireFeature, requireFeatureForUserId } from './entitlements';
+import { requireSubscription, requireSubscriptionForUserId } from './entitlements';
 import { requireSharedPlanAccess, shareAccessProofValidator } from './shareAccess';
 
 const MAX_LINKS_PER_PLAN = 20;
@@ -43,7 +42,7 @@ async function validatePlanLinkReadAccess(
 
   const user = await authComponent.safeGetAuthUser(ctx);
   if (user && plan.ownerId === user._id) {
-    await requireFeature(ctx, ProFeature.GIT_LINKS);
+    await requireSubscription(ctx);
     return;
   }
 
@@ -55,7 +54,7 @@ async function validatePlanLinkReadAccess(
       )
       .first();
     if (membership) {
-      await requireFeatureForUserId(ctx, plan.ownerId, ProFeature.GIT_LINKS);
+      await requireSubscriptionForUserId(ctx, plan.ownerId);
       return;
     }
   }
@@ -77,7 +76,7 @@ async function requireOwnedPlan(ctx: QueryCtx, planId: Id<'plans'>): Promise<Doc
   if (!plan) throw new ConvexError('Plan not found');
   if (plan.ownerId !== user._id) throw new ConvexError('Access denied');
 
-  await requireFeature(ctx, ProFeature.GIT_LINKS);
+  await requireSubscription(ctx);
   return plan;
 }
 

@@ -5,7 +5,7 @@ import { useSubscription } from '../hooks/useSubscription';
 import { PricingModal } from './PricingModal';
 
 /**
- * Topbar upgrade signal only. Pro/billing management lives in the account menu.
+ * Topbar upgrade signal only. Billing management lives in the account menu.
  * Renders nothing when the user is on an active paid plan.
  */
 export function SubscriptionBadge() {
@@ -41,7 +41,7 @@ export function SubscriptionBadge() {
     );
   }
 
-  // Paid Pro: no topbar chrome. Billing is in the account menu.
+  // Subscribed: no topbar chrome. Billing is in the account menu.
   if (isActive) return null;
 
   return (

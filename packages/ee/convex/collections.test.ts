@@ -14,7 +14,7 @@ mock.module('./auth', () => ({
 }));
 
 mock.module('./entitlements', () => ({
-  requireFeature: async () => undefined,
+  requireSubscription: async () => undefined,
 }));
 
 // These dependencies must be mocked before collections.ts is evaluated.

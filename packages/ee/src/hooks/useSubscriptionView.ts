@@ -13,7 +13,7 @@ export function useSubscriptionView(
     const statusLabel = isTrialing
       ? 'Trial'
       : isActive
-        ? 'Pro'
+        ? 'Subscribed'
         : isFreePlan
           ? 'Free'
           : subscription?.status === 'canceled'

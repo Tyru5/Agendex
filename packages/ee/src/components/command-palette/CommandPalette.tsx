@@ -977,7 +977,7 @@ export function CommandPalette({
                             </span>
                             {gated && (
                               <span className="text-[11.5px] font-semibold text-tertiary border border-border rounded px-1.5 py-0.5 uppercase tracking-wider">
-                                Pro
+                                Subscribe
                               </span>
                             )}
                           </button>

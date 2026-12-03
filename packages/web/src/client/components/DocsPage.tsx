@@ -49,7 +49,7 @@ const NAV_GROUPS = [
       ['cloud-sync', 'Cloud sync'],
       ['activity-brief', 'Activity brief'],
       ['sharing', 'Sharing & collaboration'],
-      ['free-vs-pro', 'Free vs Pro'],
+      ['pricing', 'Pricing'],
     ],
   },
   {
@@ -131,29 +131,24 @@ const CATALOG_ADAPTERS =
   'Amp, Cline, Goose, Aider, Roo Code, and other agents without a stable plan artifact or explicit plan hook';
 
 const FREE_FEATURES = [
-  'Local plan indexing and search',
-  'Implemented agent adapters',
-  'Plan receipts from git history',
+  'Every feature, MIT licensed',
+  'Local plan indexing, search, and plan receipts from git history',
+  'Plan creation, uploads, and editing',
+  'Activity brief and technology dependency charts',
   'MCP server for your coding agents',
-  'Custom plan source directories',
-  'Full source access',
+  'Agendex Desktop app for macOS and Windows (see /download)',
+  'Self-host the cloud stack: sync, sharing, comments, tags, collections, history, and workspace members',
   'No account required',
 ] as const;
 
-const PRO_FEATURES = [
-  'Everything in Self-hosted',
-  'Agendex Desktop app for macOS and Windows (see /download)',
-  'Cloud sync from the CLI daemon',
+const HOSTED_FEATURES = [
+  'The same software, operated for you',
+  'Cloud sync from the CLI, daemon, or desktop app without running Convex yourself',
   'Shareable plan links with optional password and expiry',
-  'Comment threads',
-  'Tags, ordered collections, and plan history',
-  'Activity brief with plan updates and checklist progress',
-  'Technology dependency charts',
-  'Plannotator integration',
-  'New plan indicators',
-  'Plan creation, uploads, and editing',
-  'Up to five workspace members',
+  'Comment threads, tags, ordered collections, and plan history',
+  'Up to five workspace members and team reviews',
   'Access from any device',
+  'One price for the whole account; no feature tiers',
 ] as const;
 
 const CLI_COMMANDS: ReadonlyArray<
@@ -289,9 +284,9 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
             </Body>
             <Body>
               A lightweight daemon watches your configured plan sources, filters out low-value
-              noise, and keeps a local index you can search and inspect from the browser. Everything
-              runs self-hosted for free; an optional Cloud Pro tier adds sync, shareable links,
-              comments, and plan history when review moves across people and machines.
+              noise, and keeps a local index you can search and inspect from the browser. Agendex is
+              free and open source, including the cloud stack for sync, shareable links, comments,
+              and plan history; run it yourself, or let us host it for you.
             </Body>
             <SubHeading>How it works</SubHeading>
             <NumberedList
@@ -299,7 +294,7 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
                 'Use your agents normally. Claude Code, Cursor, Codex, and the rest keep writing plans where they always have.',
                 'The Agendex daemon watches those locations and indexes new or changed plans within seconds.',
                 'Open the workspace to search, filter, and inspect every plan in one place.',
-                'Optionally sync to Cloud Pro to share links, collect comments, and track history across machines.',
+                'Optionally sync to the cloud, hosted or self-hosted, to share links, collect comments, and track history across machines.',
               ]}
             />
           </SubpageSection>
@@ -598,7 +593,7 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
 
           <SubpageSection id="privacy" title="Privacy model">
             <Body>
-              Agendex is local-first. Self-hosted plan data stays on your machine: no account, no
+              Agendex is local-first. Local plan data stays on your machine: no account, no
               telemetry, full source access. Cloud sync sends selected plan payloads to your Agendex
               account, and nothing becomes publicly visible unless you explicitly create a shared
               link.
@@ -657,16 +652,14 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
 
           <SubpageSection id="sharing" title="Sharing & collaboration">
             <Body>
-              Cloud Pro lets a team review plans. Every plan can generate a scoped share link;
-              recipients see that plan and nothing else.
+              Signed in to the cloud, a team can review plans. Every plan can generate a scoped
+              share link; recipients see that plan and nothing else.
             </Body>
             <FeatureList
               items={[
                 'Scoped share links with optional password and expiry',
                 'Comment threads on plans',
                 'Tags, ordered collections, and plan history',
-                'Technology dependency charts across your plans',
-                'Plan creation, uploads, and editing from the dashboard',
                 'Up to five workspace members, access from any device',
               ]}
             />
@@ -688,16 +681,16 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
             </Body>
           </SubpageSection>
 
-          <SubpageSection id="free-vs-pro" title="Free vs Pro">
+          <SubpageSection id="pricing" title="Pricing">
             <Body>
-              The free path is the local OSS index — it is not a trial, and no account is required.
-              Cloud Pro adds sync, sharing, and collaboration without changing where plans
-              originate.
+              Agendex is free, with one edition: every feature is available whether you run it on
+              your machine or self-host the cloud. It is not a trial, and no account is required.
+              The only paid option is the hosted cloud, where we run the same software for you.
             </Body>
             <div className="grid gap-4 sm:grid-cols-2">
               <article className="rounded-[8px] border border-[var(--landing-border)] bg-[var(--landing-surface)] p-5">
                 <h3 className="m-0 text-[18px] font-bold text-[var(--landing-text)]">
-                  Self-hosted
+                  Free and open source
                 </h3>
                 <div className="mt-2 mb-4 text-[13px] text-[var(--landing-muted)]">
                   <span className="text-[20px] font-[740] text-[var(--landing-text)]">$0</span>
@@ -705,17 +698,19 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
                 <FeatureList items={FREE_FEATURES} />
               </article>
               <article className="rounded-[8px] border border-[var(--landing-border-strong)] bg-[var(--landing-surface)] p-5">
-                <h3 className="m-0 text-[18px] font-bold text-[var(--landing-text)]">Cloud Pro</h3>
+                <h3 className="m-0 text-[18px] font-bold text-[var(--landing-text)]">
+                  Hosted cloud
+                </h3>
                 <div className="mt-2 mb-4 text-[13px] text-[var(--landing-muted)]">
                   <span className="text-[20px] font-[740] text-[var(--landing-text)]">$7</span>
                   /month, or $69/year ($5.75/mo)
                 </div>
-                <FeatureList items={PRO_FEATURES} />
+                <FeatureList items={HOSTED_FEATURES} />
               </article>
             </div>
             <Callout>
-              14-day money-back guarantee: if Cloud Pro is not a fit in your first 14 days, you get
-              a full refund.
+              14-day money-back guarantee: if the hosted cloud is not a fit in your first 14 days,
+              you get a full refund.
             </Callout>
           </SubpageSection>
 
@@ -842,14 +837,14 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
 
           <SubpageSection id="self-hosting" title="Self-hosting">
             <Body>
-              The OSS server and web client run entirely on your machine — clone the repo, run
+              The local server and dashboard run entirely on your machine — clone the repo, run
               locally, and keep full control over your data. The local API server listens on port{' '}
               <InlineCode>4890</InlineCode> by default (override with <InlineCode>PORT</InlineCode>
               ).
             </Body>
             <Body>
-              You can also self-host the full cloud stack — Convex backend, GitHub OAuth, and the EE
-              dashboard — and point the CLI at it with{' '}
+              You can also self-host the full cloud stack — Convex backend, GitHub OAuth, and the
+              dashboard — for free, with every feature, and point the CLI at it with{' '}
               <InlineCode>agendex login --url &lt;url&gt;</InlineCode>. The step-by-step guide lives
               in the repository.
             </Body>

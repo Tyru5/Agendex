@@ -1,8 +1,7 @@
-import { ProFeature } from '@agendex/shared/types';
 import { ConvexError, v } from 'convex/values';
 import { mutation, type QueryCtx, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireFeature } from './entitlements';
+import { requireSubscription } from './entitlements';
 import { hasActiveSubscriptionForUserId } from './subscriptions';
 import { workspaceInviteValidator, workspaceMemberValidator } from './validators';
 
@@ -38,7 +37,7 @@ export const listWorkspaceMembers = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.WORKSPACE_MEMBERS);
+    await requireSubscription(ctx);
 
     const members = await ctx.db
       .query('workspaceMembers')
@@ -66,7 +65,7 @@ export const inviteWorkspaceMember = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.WORKSPACE_MEMBERS);
+    await requireSubscription(ctx);
 
     const emailLc = args.email.trim().toLowerCase();
     if (!emailLc) throw new ConvexError('Email cannot be empty');
@@ -130,7 +129,7 @@ export const revokeWorkspaceInvite = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.WORKSPACE_MEMBERS);
+    await requireSubscription(ctx);
 
     const invite = await ctx.db.get(args.inviteId);
     if (!invite) throw new ConvexError('Invite not found');
@@ -151,7 +150,7 @@ export const removeWorkspaceMember = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.WORKSPACE_MEMBERS);
+    await requireSubscription(ctx);
 
     const membership = await ctx.db.get(args.membershipId);
     if (!membership) throw new ConvexError('Membership not found');

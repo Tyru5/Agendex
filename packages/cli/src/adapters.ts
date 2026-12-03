@@ -17,7 +17,7 @@ export function shouldEnablePlannotatorSync(
   const explicit = envFlag('AGENDEX_PLANNOTATOR_SYNC');
   if (explicit !== undefined) return explicit;
 
-  // Plannotator sync is an EE/Pro daemon concern. The OSS local app only uses
+  // Plannotator sync is a cloud daemon concern. The local app only uses
   // the persisted enabledAdapters list; CLI sync/daemon can auto-enable this
   // adapter once the user has a cloud login target configured.
   return cloudConfigured;

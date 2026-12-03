@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { CommentThread } from './CommentThread.tsx';
 
 /**
- * Shown above the upgrade prompt when an owner whose Cloud Pro has lapsed
- * selects one of their plans: sharing and comments are Pro features, but
+ * Shown above the upgrade prompt when an owner whose subscription has lapsed
+ * selects one of their plans: sharing and comments need a subscription, but
  * revoking links and deleting comments is cleanup and must stay reachable.
  */
 export function LapsedPlanCleanup({
@@ -28,7 +28,7 @@ export function LapsedPlanCleanup({
           {plan.title}
         </h2>
         <p className="mt-1 text-[12.5px] leading-[1.5] text-tertiary">
-          Your Cloud Pro subscription has lapsed, so this plan's share links are paused. You can
+          Your hosted cloud subscription has lapsed, so this plan's share links are paused. You can
           still revoke them, delete comments, or delete the plan from the sidebar.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">

@@ -1,9 +1,8 @@
-import { ProFeature } from '@agendex/shared/types';
 import { ConvexError, v } from 'convex/values';
 import type { Id } from './_generated/dataModel';
 import { type MutationCtx, mutation, type QueryCtx, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireFeature, requireFeatureForUserId } from './entitlements';
+import { requireSubscription, requireSubscriptionForUserId } from './entitlements';
 import { planAnnotationValidator } from './validators';
 
 const annotationType = v.union(
@@ -50,7 +49,7 @@ async function requirePlanReadAccess(
   if (!plan) throw new ConvexError('Plan not found');
 
   if (plan.ownerId === user._id) {
-    await requireFeature(ctx, ProFeature.PLANNOTATOR_INTEGRATION);
+    await requireSubscription(ctx);
     return { user, isOwner: true };
   }
 
@@ -63,7 +62,7 @@ async function requirePlanReadAccess(
 
   if (!membership) throw new ConvexError('Access denied');
 
-  await requireFeatureForUserId(ctx, plan.ownerId, ProFeature.PLANNOTATOR_INTEGRATION);
+  await requireSubscriptionForUserId(ctx, plan.ownerId);
 
   return { user, isOwner: false };
 }
@@ -75,7 +74,7 @@ async function requirePlanOwnerWriteAccess(
   const user = await authComponent.getAuthUser(ctx);
   if (!user) throw new ConvexError('Unauthenticated');
 
-  await requireFeature(ctx, ProFeature.PLANNOTATOR_INTEGRATION);
+  await requireSubscription(ctx);
 
   const plan = await ctx.db.get(planId);
   if (!plan) throw new ConvexError('Plan not found');

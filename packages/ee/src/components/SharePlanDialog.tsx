@@ -74,7 +74,7 @@ type SharePlanDialogProps = {
   plan: Plan;
   mode: 'local' | 'cloud';
   /**
-   * False when the owner's Cloud Pro has lapsed: existing links stay listed so
+   * False when the owner's subscription has lapsed: existing links stay listed so
    * they can be revoked, but no new link can be created (and none serve).
    */
   canCreateLinks?: boolean;
@@ -294,7 +294,7 @@ export function SharePlanDialog({
             <p id={descId} className="text-[13px] text-tertiary mt-2 leading-[1.5]">
               {canCreateLinks
                 ? 'Anyone with the link can view this plan. Links are unlisted and not searchable.'
-                : 'Sharing needs Cloud Pro. Your links are paused and resume if you resubscribe. You can still revoke them.'}
+                : 'Your hosted cloud subscription has lapsed. Your links are paused and resume if you resubscribe. You can still revoke them.'}
             </p>
           </div>
         </div>

@@ -113,9 +113,9 @@ export function CloudUpgrade() {
             </div>
           </div>
 
-          <div className="cloud-upgrade-label">Pro</div>
+          <div className="cloud-upgrade-label">Hosted</div>
 
-          <h2 className="cloud-upgrade-title">Cloud mode requires Pro</h2>
+          <h2 className="cloud-upgrade-title">The hosted cloud needs a subscription</h2>
 
           <p className="cloud-upgrade-desc">
             Sync plans across machines, share with your team, and access everything from any device.
@@ -141,7 +141,7 @@ export function CloudUpgrade() {
               className="cloud-upgrade-cta"
               onClick={() => setShowPricing(true)}
             >
-              <span>Upgrade to Pro</span>
+              <span>View pricing</span>
               <svg
                 aria-hidden="true"
                 width="14"

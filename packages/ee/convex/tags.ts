@@ -1,9 +1,8 @@
-import { ProFeature } from '@agendex/shared/types';
 import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import { internalMutation, mutation, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireFeature } from './entitlements';
+import { requireSubscription } from './entitlements';
 import { tagValidator } from './validators';
 
 export const listMyTags = query({
@@ -13,7 +12,7 @@ export const listMyTags = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     return await ctx.db
       .query('tags')
@@ -29,7 +28,7 @@ export const createTag = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const nameLc = args.name.trim().toLowerCase();
     if (!nameLc) throw new ConvexError('Tag name cannot be empty');
@@ -58,7 +57,7 @@ export const renameTag = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const tag = await ctx.db.get(args.tagId);
     if (!tag || tag.ownerId !== user._id) throw new ConvexError('Tag not found');
@@ -87,7 +86,7 @@ export const deleteTag = mutation({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireFeature(ctx, ProFeature.TAGS_COLLECTIONS);
+    await requireSubscription(ctx);
 
     const tag = await ctx.db.get(args.tagId);
     if (!tag || tag.ownerId !== user._id) throw new ConvexError('Tag not found');

@@ -71,7 +71,7 @@ export function InstallClose({ announce }: { announce: (message: string) => void
       <p className="then">
         Then <code>agendex configure</code> to pick your agents,{' '}
         <code>agendex add-dir ~/plans --live</code> for your own folders, and{' '}
-        <code>agendex open</code> to read. No account. For Cloud Pro, <code>agendex login</code> and{' '}
+        <code>agendex open</code> to read. No account. For the cloud, <code>agendex login</code> and{' '}
         <code>agendex start</code>.
       </p>
     </section>

@@ -109,7 +109,7 @@ test('a lapsed owner can list and delete comments but not write new ones', async
   const comments = await owner.query(api.comments.getComments, { planId });
   expect(comments.map((comment) => comment._id)).toEqual([commentId]);
   await expect(owner.mutation(api.comments.addComment, { planId, body: 'new' })).rejects.toThrow(
-    /Cloud Pro subscription required/,
+    /Hosted cloud subscription required/,
   );
 
   await owner.mutation(api.comments.deleteComment, { commentId });

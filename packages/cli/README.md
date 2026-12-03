@@ -206,7 +206,7 @@ In dev mode the default OAuth site (when you do not pass `--url` and do not set 
 
 ## Plan Value Filtering
 
-Agendex uses a shared plan-value classifier (`@agendex/shared`) to keep non-plans out of your library and cloud account. The same rules apply to local OSS indexing, `agendex sync`, and the background daemon.
+Agendex uses a shared plan-value classifier (`@agendex/shared`) to keep non-plans out of your library and cloud account. The same rules apply to local indexing, `agendex sync`, and the background daemon.
 
 **Locally indexed but hidden** (tagged `lowValue` in plan metadata, excluded from search and list views):
 

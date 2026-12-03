@@ -18,7 +18,7 @@ export interface UseProductTourStateOptions {
 /**
  * Tour completion state for the EE shell. Signed-in users persist it on their
  * account (`accountPreferences`), so it follows them across browsers and the
- * desktop app; a local-only session (OSS token without cloud auth) falls back
+ * desktop app; a local-only session (local API token without cloud auth) falls back
  * to browser storage.
  */
 export function useProductTourState({

@@ -6,7 +6,7 @@ export function FreeTier() {
   return (
     <section className="field free" id="pricing" data-field="orange" aria-labelledby="h-pricing">
       <h2 id="h-pricing" className="sr-only">
-        Pricing: free on your machine, $7 a month to share
+        Pricing: free and open source everywhere, $7 a month if we host your cloud
       </h2>
       <div className="tier">
         <p className="big" aria-hidden="true">
@@ -14,15 +14,17 @@ export function FreeTier() {
         </p>
         <div className="side">
           <div>
-            <h3>Local. $0, free and open source.</h3>
-            <p className="per">on your machine.</p>
+            <h3>Everything. $0, free and open source.</h3>
+            <p className="per">on your machine, or your own server.</p>
           </div>
           <div>
             <p className="runon">
               A live local index of every plan, searchable by title, content, path, agent and
-              workspace, with receipts from your git history, a read-only MCP server for your
-              agents, your own folders, low-value plans hidden while the files stay on disk, the
-              full source and no account.
+              workspace, with receipts from your git history, a brief of plan updates, plans you
+              create and edit, technology dependency charts, a read-only MCP server for your agents,
+              Agendex Desktop for macOS and Windows, and the whole cloud stack to self-host: sync,
+              share links, comments, tags, collections, history and workspace members. MIT licensed,
+              no account.
             </p>
             <p>
               <a className="cta" href="#install" data-install>
@@ -96,22 +98,23 @@ export function ProTier({
         </div>
         <div className="side">
           <div>
-            <h3 id="h-pro">Cloud Pro.</h3>
+            <h3 id="h-pro">Hosted cloud.</h3>
             <p className="per">{plan.period}</p>
           </div>
           <div>
             <p className="runon">
-              Daemon sync from the CLI that skips unchanged files and retries failures, share links
-              with an optional password and expiry, comments, tags, ordered collections and plan
-              history, a brief of plan updates and checklist progress, up to five workspace members,
-              Agendex Desktop for macOS and Windows, plans you create, upload and edit in the
-              dashboard, Plannotator request-changes feedback and technology dependency charts.
+              The same software, run for you. We operate the cloud stack so you can sync from the
+              CLI, desktop or daemon, open your plans from any device, send share links with an
+              optional password and expiry, and collect comments, tags, collections, plan history
+              and team reviews with up to five workspace members, without running Convex yourself.
+              One price for the whole account; no feature is held back.
             </p>
             <p>{cta}</p>
             <p className="fine">
-              14-day money-back guarantee. Billed monthly at $7 or yearly at $69. Get{' '}
+              14-day money-back guarantee. Billed monthly at $7 or yearly at $69. Prefer to run it
+              yourself? Self-hosting is free. Get{' '}
               <a href="/download" onClick={landingNavClickHandler('/download', handlers)}>
-                Agendex Desktop · Cloud Pro
+                Agendex Desktop
               </a>
               .
             </p>

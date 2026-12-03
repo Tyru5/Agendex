@@ -138,10 +138,10 @@ export function TeamTab({ isActive }: TeamTabProps) {
             </svg>
           </div>
           <h3 className="text-[15px] font-semibold text-text mb-1.5">
-            Team members require a Pro plan
+            Team members need a hosted cloud subscription
           </h3>
           <p className="text-[13px] text-secondary max-w-[320px] mx-auto leading-relaxed">
-            Upgrade to invite up to 5 members with read-only access to your synced plans.
+            Subscribe to invite up to 5 members with read-only access to your synced plans.
           </p>
         </div>
       </div>

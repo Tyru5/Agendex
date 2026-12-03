@@ -35,7 +35,7 @@ export function CommentThread({
 }: {
   planId: string;
   isOwner?: boolean;
-  /** List and delete only, e.g. for an owner whose Cloud Pro has lapsed. */
+  /** List and delete only, e.g. for an owner whose subscription has lapsed. */
   readOnly?: boolean;
   shareToken?: string;
   shareAccessProof?: string;

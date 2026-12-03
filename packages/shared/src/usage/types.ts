@@ -1,5 +1,5 @@
 /**
- * Token/cost usage shapes shared between the transcript scanner, the OSS API
+ * Token/cost usage shapes shared between the transcript scanner, the local API
  * route, and the web client.
  *
  * Token categories are disjoint so they can be summed safely:

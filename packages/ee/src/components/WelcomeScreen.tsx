@@ -147,7 +147,7 @@ export function WelcomeScreen() {
         <h1 className="welcome-title">Hey {firstName}</h1>
 
         <p className="welcome-desc">
-          Your account is ready. Try every Pro feature free for 7 days — no card required.
+          Your account is ready. Try the hosted cloud free for 7 days — no card required.
         </p>
 
         <div className="welcome-features">

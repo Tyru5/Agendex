@@ -88,7 +88,7 @@ export function buildDashboardTourSteps({
       }
     : {
         title: 'That’s the tour',
-        description: `<kbd>${sidebarKey}</kbd> toggles the sidebar and <kbd>${paletteKey}</kbd> opens the palette. Sign in to sync plans across machines and unlock sharing, comments, and collections.`,
+        description: `<kbd>${sidebarKey}</kbd> toggles the sidebar and <kbd>${paletteKey}</kbd> opens the palette. Sign in to the cloud to sync plans across machines and share them with your team.`,
       };
 
   const steps: ProductTourStep[] = [

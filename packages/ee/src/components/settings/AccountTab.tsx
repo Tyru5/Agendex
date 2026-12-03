@@ -13,7 +13,7 @@ import {
   MONTHLY_PRICE,
   PRIMARY_CONTRAST_FALLBACK,
   PRIMARY_RGB_FALLBACK,
-  PRO_FEATURES,
+  HOSTED_FEATURES,
 } from './constants';
 import { DataExportSection } from './DataExportSection';
 
@@ -608,7 +608,7 @@ export function AccountTab({
             <SectionHeading>Choose Your Plan</SectionHeading>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <PlanCard
-                badge="Self-Hosted"
+                badge="Open source"
                 name="Free"
                 price="$0"
                 period="/forever"
@@ -618,17 +618,17 @@ export function AccountTab({
                 isCurrentPlan={!isActive}
               />
               <PlanCard
-                badge="Pro"
-                name="Cloud"
+                badge="Hosted"
+                name="Hosted cloud"
                 price={`$${MONTHLY_PRICE}`}
                 period="/mo"
-                features={PRO_FEATURES}
+                features={HOSTED_FEATURES}
                 cta={
                   isActive && !isTrialing
                     ? 'Current Plan'
                     : isTrialing
                       ? `Trial · ${trialDaysLeft}d left`
-                      : 'Upgrade to Pro'
+                      : 'Subscribe'
                 }
                 onCtaClick={isActive && !isTrialing ? undefined : onUpgrade}
                 isCurrentPlan={isActive && !isTrialing}
@@ -671,7 +671,7 @@ export function AccountTab({
                   <div>
                     <div className="text-[14px] font-medium text-text">Billing Preferences</div>
                     <div className="text-[13px] text-secondary mt-0.5">
-                      Available on the Pro plan.
+                      Available with a hosted cloud subscription.
                     </div>
                   </div>
                   <button
@@ -683,7 +683,7 @@ export function AccountTab({
                       color: `var(--accent-contrast, ${PRIMARY_CONTRAST_FALLBACK})`,
                     }}
                   >
-                    Upgrade to Pro
+                    Subscribe
                   </button>
                 </div>
               )}

@@ -558,7 +558,7 @@ export function renderStatus(options: RenderStatusOptions): string {
       styles,
       'Local API token',
       config?.token ? badge(styles, 'success', 'set') : badge(styles, 'warning', 'missing'),
-      config?.token ? 'ready for OSS API auth' : 'generated when the local app starts',
+      config?.token ? 'ready for local API auth' : 'generated when the local app starts',
     ),
   );
   lines.push(row(styles, 'CLI version', styles.value(`v${options.cliVersion}`)));

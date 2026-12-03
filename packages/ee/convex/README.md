@@ -1,12 +1,12 @@
 # Agendex EE Convex Backend
 
-This directory contains the Convex backend for Agendex Cloud / EE. It powers authentication, subscription state, share links, comments, cloud plan storage, plan history, and the CLI sync endpoints used by the daemon and one-shot sync flows.
+This directory contains the Convex backend for Agendex Cloud. It powers authentication, subscription state for the hosted deployment, share links, comments, cloud plan storage, plan history, and the CLI sync endpoints used by the daemon and one-shot sync flows.
 
 ## What Lives Here
 
 - Better Auth integration for dashboard and CLI authentication
 - Convex tables and indexes for plans, comments, share links, subscriptions, daemon heartbeats, tags, collections, and plan history snapshots
-- Stripe-backed subscription and portal flows
+- Stripe-backed subscription and portal flows, active only when `BILLING_ENABLED=1`
 - HTTP endpoints for Stripe webhooks and CLI sync, refresh, and heartbeat requests
 
 ## Key Files
@@ -29,7 +29,7 @@ This directory contains the Convex backend for Agendex Cloud / EE. It powers aut
 - `teamReviews.ts` - revision-bound workspace review requests, decisions, unread markers, and paginated inboxes; see [team review requests](../../../docs/team-review-requests.md)
 - `collections.ts` - collection-level EE feature logic
 - `tags.ts` and `planTags.ts` - tag and plan-tag feature support
-- `entitlements.ts` - subscription gating for Pro features
+- `entitlements.ts` - account checks; they always pass unless `BILLING_ENABLED=1`
 - `schema.ts` - table definitions and indexes
 - `_generated/` - Convex-generated client and server artifacts managed by the Convex CLI
 
@@ -68,7 +68,7 @@ For an orb or tunnel that proxies `/api/auth` to the local Convex site, set
 - `STRIPE_MONTHLY_PRICE_ID`
 - `STRIPE_YEARLY_PRICE_ID`
 
-Stripe variables are needed for checkout, customer portal, and paid subscription lifecycles. They are not required to understand the backend structure or bring up the EE UI locally before you wire billing.
+Stripe variables are needed only with `BILLING_ENABLED=1`, for checkout, the customer portal, and subscription lifecycles. Self-hosted deployments leave billing off and need none of them.
 
 ## Important HTTP Routes
 
@@ -83,7 +83,7 @@ Auth routes are also registered through Better Auth in `http.ts`.
 
 ## Low-Value Plan Handling
 
-Cloud sync reuses the same plan-value classifier as the OSS app and CLI (`packages/shared/src/services/plan-value.ts`, wired through `planVisibility.ts`).
+Cloud sync reuses the same plan-value classifier as the local app and CLI (`packages/shared/src/services/plan-value.ts`, wired through `planVisibility.ts`).
 
 On `POST /api/cli/sync`:
 
@@ -122,7 +122,7 @@ npx convex run planCleanup:cleanupCodexSubagentPlans '{"adminToken":"<token>","t
 
 ## Local Development
 
-Use the EE stack together with the OSS API server:
+Use the cloud stack together with the local API server:
 
 ```bash
 # from packages/ee
@@ -138,9 +138,9 @@ bun run dev:client:ee
 That gives you:
 
 - Convex backend watching `packages/ee/convex`
-- OSS API on `http://localhost:4890`
+- Local API on `http://localhost:4890`
 - EE UI on `http://localhost:5174`
-- `/api` requests from the EE UI proxied to the OSS API
+- `/api` requests from the dashboard proxied to the local API
 
 For self-hosted CLI logins, pass `--url` explicitly. The current in-repo CLI auth source defaults to `http://localhost:5174` unless overridden.
 

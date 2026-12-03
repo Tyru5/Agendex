@@ -43,7 +43,7 @@ export function EEPricingCta() {
       onClick={() => startViewTransition(() => navigate('/signup'))}
       className="cta"
     >
-      Sign up for Cloud Pro
+      Sign up for the hosted cloud
     </button>
   );
 }

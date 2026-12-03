@@ -73,9 +73,9 @@ function TermsContent() {
       <SubpageSection dense id="scope" title="1. Agreement and scope">
         <Body>
           These Terms of Service ("Terms") form a binding agreement between you and Agendex
-          governing your use of the Agendex cloud service — the Cloud Pro dashboard, plan sync,
+          governing your use of the hosted Agendex cloud service — the cloud dashboard, plan sync,
           shareable links, comments, collections, and related collaboration features (the
-          "Service"), and Cloud Pro subscriptions to the Service.
+          "Service"), and subscriptions to the Service.
         </Body>
         <Callout>
           The Agendex software, including the code in <code>packages/ee/</code>, is open source
@@ -102,9 +102,9 @@ function TermsContent() {
 
       <SubpageSection dense id="subscriptions" title="3. Subscriptions and billing">
         <Body>
-          Cloud Pro features are offered as paid subscriptions, billed monthly or annually through
-          Stripe. Paid features may include a free trial period; we will tell you when a trial ends
-          and what it converts into.
+          Access to the Service is offered as one paid subscription for your account, billed monthly
+          or annually through Stripe, with no per-feature tiers. The subscription may start with a
+          free trial period; we will tell you when a trial ends and what it converts into.
         </Body>
         <BulletList
           items={[
@@ -114,7 +114,7 @@ function TermsContent() {
             ],
             [
               'cancel',
-              'You can cancel at any time; cancellation takes effect at the end of the current billing period and your workspace downgrades to the free tier.',
+              'You can cancel at any time; cancellation takes effect at the end of the current billing period. You can still revoke share links and delete your plans.',
             ],
             [
               'stripe',
@@ -257,7 +257,7 @@ function PrivacyContent() {
           the local app alone, no plan data, plan metadata, or telemetry ever leaves your machine.
         </Body>
         <Body>
-          The sections below describe the optional cloud Service — the Cloud Pro dashboard, plan
+          The sections below describe the optional hosted cloud Service — the cloud dashboard, plan
           sync, and sharing.
         </Body>
       </SubpageSection>

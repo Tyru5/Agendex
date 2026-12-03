@@ -1,35 +1,10 @@
 import { useState } from 'react';
 import { useSubscription } from '../hooks/useSubscription';
+import { FREE_FEATURES, HOSTED_FEATURES } from './settings/constants';
 
 interface PricingModalProps {
   onClose?: () => void;
 }
-
-const FREE_FEATURES = [
-  'Local plan indexing & search',
-  'Implemented agent adapters',
-  'Plan receipts from git history',
-  'MCP server for your coding agents',
-  'Custom plan source directories',
-  'Full source access',
-  'No accounts required',
-];
-
-const PRO_FEATURES = [
-  'Everything in Self-Hosted',
-  'Cloud sync via CLI daemon',
-  'Shareable plan links with optional password and expiry',
-  'Comment threads',
-  'Tags, ordered collections, and plan history',
-  'Activity brief with plan updates and checklist progress',
-  'Technology dependency charts',
-  'Plannotator integration',
-  'New plan tracking & indicators',
-  'Plan creation from dashboard',
-  'Up to 5 workspace members',
-  'Access from any device',
-  '...and more!',
-];
 
 function ArrowRight() {
   return (
@@ -94,7 +69,7 @@ export function PricingModal({ onClose }: PricingModalProps) {
         <div className="pricing-modal-header">
           <h2 className="pricing-modal-title">Run it your way.</h2>
           <p className="pricing-modal-subtitle">
-            Self-host for free or upgrade for cloud sync, sharing & collaboration.
+            Every feature is free and open source. Pay only if you want us to host it.
           </p>
         </div>
 
@@ -125,14 +100,14 @@ export function PricingModal({ onClose }: PricingModalProps) {
           {/* Free tier */}
           <div className="pricing-card">
             <span className="pricing-card-badge">Free</span>
-            <h3 className="pricing-card-name">Self-Hosted</h3>
+            <h3 className="pricing-card-name">Open source</h3>
             <div className="pricing-card-price">
               <span className="pricing-card-amount">$0</span>
               <span className="pricing-card-period">/forever</span>
             </div>
             <div className="pricing-card-annual-note" />
             <p className="pricing-card-desc">
-              Clone the repo, run locally. Full control over your data.
+              Run it on your machine or your own server. Full control over your data.
             </p>
             <ul className="pricing-card-features">
               {FREE_FEATURES.map((f) => (
@@ -149,10 +124,10 @@ export function PricingModal({ onClose }: PricingModalProps) {
             </a>
           </div>
 
-          {/* Pro tier */}
+          {/* Hosted tier */}
           <div className="pricing-card pricing-card-pro">
-            <span className="pricing-card-badge pricing-card-badge-accent">Pro</span>
-            <h3 className="pricing-card-name">Cloud</h3>
+            <span className="pricing-card-badge pricing-card-badge-accent">Hosted</span>
+            <h3 className="pricing-card-name">Hosted cloud</h3>
             <div className="pricing-card-price">
               <span className="pricing-card-amount">
                 ${billingPeriod === 'monthly' ? monthlyPrice : yearlyPrice}
@@ -167,10 +142,10 @@ export function PricingModal({ onClose }: PricingModalProps) {
                 : '\u00A0'}
             </div>
             <p className="pricing-card-desc">
-              No setup, no servers. Install the CLI and start syncing.
+              No setup, no servers. We run the cloud; you install the CLI and sync.
             </p>
             <ul className="pricing-card-features">
-              {PRO_FEATURES.map((f) => (
+              {HOSTED_FEATURES.map((f) => (
                 <li key={f}>{f}</li>
               ))}
             </ul>
