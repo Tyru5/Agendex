@@ -1,5 +1,16 @@
 # agendex-cli
 
+## 5.14.0
+
+### Minor Changes
+
+- c4bc3a2: Agendex is free. Agendex Desktop opens the local dashboard without signing in, and every local feature is included: creating and editing plans, pins, folders, split view, unseen tracking, and the tech chart. Signing in from the account menu switches to cloud mode for sync, sharing, and plan history.
+
+### Patch Changes
+
+- db1a10f: Agendex is now MIT licensed. The published CLI package declares `MIT` instead of `AGPL-3.0-only` and ships the MIT license text.
+- 4b96cb8: `agendex -h` and `agendex status` now describe `agendex open` as opening the cloud web app, which shows plans after `agendex login`. Help lists it under Cloud account instead of Quick start. Help also lists `agendex stop`.
+
 ## 5.13.0
 
 ### Minor Changes
