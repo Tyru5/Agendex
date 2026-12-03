@@ -501,7 +501,10 @@ function nextActions(
       description: 'Save a cloud plan to disk as md or html',
     });
   }
-  actions.push({ command: 'agendex open', description: 'Open the Agendex dashboard' });
+  actions.push({
+    command: 'agendex open',
+    description: 'Open the Agendex cloud web app (after login)',
+  });
 
   const seen = new Set<string>();
   return actions.filter((action) => {

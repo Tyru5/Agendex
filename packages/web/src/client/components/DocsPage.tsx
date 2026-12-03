@@ -173,10 +173,6 @@ const CLI_COMMANDS: ReadonlyArray<
     [
       ['agendex start', 'Start the daemon. It backgrounds itself and watches configured sources.'],
       ['agendex stop', 'Stop the running daemon.'],
-      [
-        'agendex open',
-        'Open the Agendex web app in your default browser. Pass --url for a self-hosted deployment.',
-      ],
     ],
   ],
   [
@@ -187,6 +183,10 @@ const CLI_COMMANDS: ReadonlyArray<
         'Authenticate via browser OAuth. Pass --url to log in to a self-hosted instance.',
       ],
       ['agendex logout', 'Clear the stored cloud token.'],
+      [
+        'agendex open',
+        'Open the Agendex cloud web app in your default browser; it shows your plans after agendex login. Pass --url for a self-hosted deployment.',
+      ],
       [
         'agendex sync',
         'One-shot scan and sync to the cloud. Pass --force to re-sync everything, ignoring the local hash cache.',

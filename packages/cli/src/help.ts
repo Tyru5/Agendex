@@ -47,12 +47,8 @@ const HELP_GROUPS: HelpGroup[] = [
         description: 'Start the background sync daemon',
         examples: ['agendex', 'agendex start'],
       },
+      { command: 'stop', description: 'Stop the running daemon' },
       { command: 'status', description: 'Show local/cloud health and recommended next steps' },
-      {
-        command: 'open',
-        description: 'Open the Agendex dashboard in your browser',
-        examples: ['agendex open --url <self-hosted-url>'],
-      },
     ],
   },
   {
@@ -64,6 +60,11 @@ const HELP_GROUPS: HelpGroup[] = [
         examples: ['agendex login --url <self-hosted-url>'],
       },
       { command: 'logout', description: 'Clear the stored cloud token' },
+      {
+        command: 'open',
+        description: 'Open the Agendex cloud web app in your browser (after login)',
+        examples: ['agendex open --url <self-hosted-url>'],
+      },
       { command: 'view <url>', description: 'Open a shared plan URL in your browser' },
     ],
   },

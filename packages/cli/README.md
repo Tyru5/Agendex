@@ -350,4 +350,6 @@ agendex browse "Add auth" --format md --out ./exports
 
 `agendex open` launches your default browser to the same base URL as the default login target (`https://app.agendex.dev` in prod, or the local dashboard dev URL when using `--dev` / `AGENDEX_DEV=1`). Override with `agendex open --url <url>` or `AGENDEX_SITE_URL`.
 
+The web app shows your plans after `agendex login` turns on cloud sync. To browse plans on this machine without an account, use Agendex Desktop; coding agents can search them with `agendex mcp`.
+
 If launching the browser is undesirable (for example in CI), set `AGENDEX_DISABLE_BROWSER=1`; the CLI still prints the URL to visit.
