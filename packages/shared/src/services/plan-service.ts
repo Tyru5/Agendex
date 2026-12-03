@@ -801,6 +801,12 @@ function findAdapterForPlan(plan: Plan) {
 export async function update(id: string, content: string): Promise<boolean> {
   const plan = store.get(id);
   if (!plan) return false;
+  // Writing through a symlinked source would overwrite its target, wherever it lives.
+  try {
+    if ((await lstat(plan.filePath)).isSymbolicLink()) return false;
+  } catch {
+    return false;
+  }
 
   if (isUserPlan(plan)) {
     try {

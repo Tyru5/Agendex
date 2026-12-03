@@ -262,16 +262,44 @@ function PrivacyRoute() {
   return <PrivacyPolicyPage onBack={() => startViewTransition(() => navigate('/'))} />;
 }
 
+let setupLinkToken: string | null | undefined;
+
+/** Reads a setup link's `#token=...` once and strips it so it never lingers in history. */
+function takeSetupLinkToken(): string | null {
+  if (setupLinkToken !== undefined) return setupLinkToken;
+  setupLinkToken = null;
+  if (window.location.hash.startsWith('#token=')) {
+    setupLinkToken = window.location.hash.slice('#token='.length).trim() || null;
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
+  return setupLinkToken;
+}
+
 /**
  * The local API serves this client too, so a connected dashboard opens straight to it
  * instead of the marketing page. A setup link can carry the token as `#token=...`;
- * fragments never reach the server.
+ * fragments never reach the server. The token is stored only once the local API on this
+ * origin accepts it, so a link from elsewhere cannot replace a working token, and the
+ * hosted site, which has no local API, ignores it.
  */
 function RootRoute() {
-  if (window.location.hash.startsWith('#token=')) {
-    const token = window.location.hash.slice('#token='.length).trim();
-    if (token) setToken(token);
-  }
+  const [checking, setChecking] = useState(() => takeSetupLinkToken() !== null);
+  useEffect(() => {
+    const token = takeSetupLinkToken();
+    if (!token) return;
+    fetch('/api/v1/plan-sources', { headers: { Authorization: `Bearer ${token}` } })
+      // The hosted site answers every path with index.html, so require the API's JSON shape.
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { customPlanDirs?: unknown } | null) => {
+        if (Array.isArray(body?.customPlanDirs)) setToken(token);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        setupLinkToken = null;
+        setChecking(false);
+      });
+  }, []);
+  if (checking) return null;
   return hasToken() ? <Redirect to="/dashboard" /> : <LandingRoute />;
 }
 

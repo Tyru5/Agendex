@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import {
@@ -615,6 +615,24 @@ describe('local plan authoring', () => {
     expect(await Bun.file(plan.filePath).text()).toBe(
       '# Archive stale sessions\n\nKeep 30 days hot.',
     );
+  });
+
+  // User story: a symlinked plan file in a watched repo cannot redirect a save outside it.
+  test('refuses to edit a plan whose source file is a symlink', async () => {
+    const created = await postJson('/plans', { agent: 'junie', title: 'Linked', content: 'Body' });
+    const plan = (await created.json()) as { id: string; filePath: string };
+    const outside = join(workspace, 'outside.txt');
+    await writeFile(outside, 'keep me');
+    await rm(plan.filePath);
+    await symlink(outside, plan.filePath);
+
+    const edited = await plans.request(`/plans/${plan.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'overwritten' }),
+    });
+    expect(edited.status).toBe(403);
+    expect(await Bun.file(outside).text()).toBe('keep me');
   });
 
   // User story: a crafted request cannot inject frontmatter or write for an unknown agent.
