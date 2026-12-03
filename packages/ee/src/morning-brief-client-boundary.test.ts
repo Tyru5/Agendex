@@ -3,13 +3,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const eeAppSource = readFileSync(join(import.meta.dir, 'App.tsx'), 'utf8');
-const ossAppSource = readFileSync(join(import.meta.dir, '../../app/src/client/App.tsx'), 'utf8');
 
-test('activity brief is integrated into the EE client only', () => {
+test('activity brief is integrated into the dashboard', () => {
   expect(eeAppSource).toContain('<MorningBrief');
   expect(eeAppSource).toContain('agendex-brief-trigger');
-  expect(ossAppSource).not.toContain('MorningBrief');
-  expect(ossAppSource).not.toContain('agendex_brief_last_read_at');
 });
 
 test('cloud usage is loaded from Convex instead of the OSS API route', () => {

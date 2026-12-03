@@ -1,7 +1,9 @@
 import {
+  hasToken,
   lazyWithPreload,
   preloadComponents,
   preloadPlanViewer,
+  setToken,
   startViewTransition,
   whenIdle,
 } from '@agendex/web';
@@ -260,6 +262,19 @@ function PrivacyRoute() {
   return <PrivacyPolicyPage onBack={() => startViewTransition(() => navigate('/'))} />;
 }
 
+/**
+ * The local API serves this client too, so a connected dashboard opens straight to it
+ * instead of the marketing page. A setup link can carry the token as `#token=...`;
+ * fragments never reach the server.
+ */
+function RootRoute() {
+  if (window.location.hash.startsWith('#token=')) {
+    const token = window.location.hash.slice('#token='.length).trim();
+    if (token) setToken(token);
+  }
+  return hasToken() ? <Redirect to="/dashboard" /> : <LandingRoute />;
+}
+
 /** Once the current page is idle, warms the routes a visitor is likely to open next. */
 function usePrefetchNextRoutes() {
   const [location] = useLocation();
@@ -380,7 +395,7 @@ export default function AppRoutes() {
                 </Authed>
               )}
             </Route>
-            <Route path="/" component={LandingRoute} />
+            <Route path="/" component={RootRoute} />
           </Switch>
         </Suspense>
       </RouteErrorBoundary>

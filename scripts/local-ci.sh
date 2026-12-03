@@ -215,7 +215,7 @@ if [[ "$MODE" == "full" ]]; then
 	step "Check CLI release surfaces"
 	bun run check:cli:release
 
-	step "Build the OSS app"
+	step "Build the dashboard client"
 	bun run build
 
 	step "Build and package the desktop app for this host"

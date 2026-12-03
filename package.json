@@ -7,9 +7,8 @@
   "type": "module",
   "scripts": {
     "dev": "bun run --cwd ./packages/app dev",
-    "dev:client:oss": "bun run --cwd ./packages/app dev:client",
     "dev:client:ee": "bun run --cwd ./packages/ee dev:client",
-    "build": "bun run --cwd ./packages/app build",
+    "build": "bun run --cwd ./packages/ee build",
     "build:cloud": "cd packages/ee && bunx convex deploy --cmd 'bunx --bun vite build'",
     "desktop:dev": "bun run --cwd ./packages/desktop dev",
     "desktop:build": "bun run --cwd ./packages/desktop build",

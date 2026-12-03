@@ -156,16 +156,18 @@ bun install
 Run these in separate terminals:
 
 ```bash
-# OSS API server (http://localhost:4890)
+# Local API server (http://localhost:4890)
 bun run dev
 
-# OSS Vite client (http://localhost:5173)
-bun run dev:client:oss
+# Dashboard client with HMR (http://agendex.localhost:5174)
+bun run dev:client:ee
 ```
 
-### 3. Sign in locally with your token
+Or run `bun run build` once and open `http://localhost:4890`, where the API server serves the built dashboard.
 
-On server startup, Agendex prints a local auth token. Paste that token into the login modal in the web app.
+### 3. Connect with your token
+
+On server startup, Agendex prints a local auth token. Choose **Connect a running dashboard** on the landing page and paste it; a stored token opens the dashboard directly next time. A setup link of the form `http://localhost:4890/#token=<token>` connects without pasting.
 
 ## Adapter Selection
 
@@ -204,11 +206,10 @@ bun run cli -- remove-dir ~/path/to/plans
 From repo root:
 
 ```bash
-bun run dev                 # run OSS API server (@agendex/app) on :4890
-bun run dev:client:oss      # run OSS client on :5173
-bun run dev:client:ee       # run EE client on :5174
-bun run build               # build OSS client bundle
-bun run build:cloud         # build EE client bundle
+bun run dev                 # run the local API server (@agendex/app) on :4890
+bun run dev:client:ee       # run the dashboard client on :5174
+bun run build               # build the dashboard client the API server and desktop serve
+bun run build:cloud         # deploy Convex and build the hosted dashboard
 bun run desktop:dev         # run Electron with renderer HMR
 bun run desktop:build       # build the EE client and Electron bundles
 bun run desktop:dist:mac    # build an unsigned macOS package
@@ -315,7 +316,7 @@ The full validation performs the following checks in order:
 2. Requires a Changeset when CLI/shared changes differ from `origin/main`.
 3. Checks repository formatting/lint and the CLI release surfaces.
 4. Runs the complete Bun test suite.
-5. Builds the OSS application.
+5. Builds the dashboard client.
 6. Builds the desktop application and packages an unsigned native artifact on macOS or Windows.
 7. Builds the Node-compatible CLI release artifact, dry-runs its npm package, and smoke-tests it.
 8. Generates a temporary unsigned desktop UI release bundle and verifies its manifest and archive.

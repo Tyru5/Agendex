@@ -178,8 +178,6 @@ Ports and routing:
 - EE Vite client: `http://localhost:5174`
 - EE client `/api` requests proxy to the OSS API on `:4890`
 
-The OSS Vite client on `:5173` is for the free local app and is not the frontend used for EE development.
-
 ## Maintainer billing notes
 
 - Stripe webhooks are registered at `/stripe/webhook`.

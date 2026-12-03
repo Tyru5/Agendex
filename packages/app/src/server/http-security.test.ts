@@ -26,7 +26,7 @@ describe('http security', () => {
       (await app.request('http://127.0.0.1:4890/', { headers: { Origin: origin } })).headers.get(
         'Access-Control-Allow-Origin',
       );
-    expect(await allow('http://localhost:5173')).toBe('http://localhost:5173');
+    expect(await allow('http://agendex.localhost:5174')).toBe('http://agendex.localhost:5174');
     expect(await allow('http://app.agendex.localhost:5174')).toBe(
       'http://app.agendex.localhost:5174',
     );
