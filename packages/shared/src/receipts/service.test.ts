@@ -324,6 +324,30 @@ describe('getPlanReceipt on a real repository', () => {
     expect(receipt.files.missing).toEqual(['src/later.ts']);
   });
 
+  test('drift reports a file deleted after the window, not one added on another branch', async () => {
+    const start = Date.now() - 40 * DAY;
+    write('src/a.ts');
+    write('src/old.ts');
+    commitAll('initial', start - HOUR);
+    git(repo, ['checkout', '-q', '-b', 'side']);
+    write('src/side.ts');
+    commitAll('Add side file', start + 32 * DAY);
+    git(repo, ['checkout', '-q', 'main']);
+    unlinkSync(join(repo, 'src/old.ts'));
+    write('src/a.ts', 'changed\n');
+    commitAll('Drop old and change a', start + 33 * DAY);
+
+    const receipt = await getPlanReceipt(
+      makePlan('p', 'Change `src/a.ts`, `src/old.ts`, and `src/side.ts`.', start),
+    );
+    expect(receipt.drift?.changedFiles).toEqual(['src/a.ts']);
+    expect(receipt.drift?.removedFiles).toEqual(['src/old.ts']);
+    expect(receipt.drift?.commits.map((c) => c.subject)).toEqual([
+      'Drop old and change a',
+      'Add side file',
+    ]);
+  });
+
   test('uncommitted edits to a mentioned file mean in progress', async () => {
     const start = Date.now() - DAY;
     write('src/a.ts');

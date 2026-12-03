@@ -143,8 +143,12 @@ export const AGENDEX_MCP_TOOL_DESCRIPTIONS = {
   get_plan:
     'Read one plan in full: its markdown, metadata (agent, workspace, file path, times, session, ' +
     'git) and its receipt (attributed commits, which mentioned files changed, were not touched, ' +
-    'or are missing, and changes made outside the plan). Call this when a search result looks ' +
-    'relevant, before building on or verifying that plan. Scoped to the current repository ' +
+    'or are missing, and changes made outside the plan) plus receipt.drift: what later work ' +
+    'changed or deleted among its files after its window closed (its file lists and commits are ' +
+    'always empty while window.end is absent, because commits in an open window count as its own ' +
+    'work), and how many commits from any work reached the default branch since. ' +
+    'Call this when a search result looks relevant, before building on, resuming, or verifying ' +
+    'that plan. Scoped to the current repository ' +
     'unless you pass workspace or all_workspaces.',
   plans_for_file:
     'Find plans that mention a file or whose commits changed it, newest first. Call this before ' +

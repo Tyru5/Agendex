@@ -973,6 +973,8 @@ export function PlanViewer({
                 plan={plan}
                 allPlans={allPlans}
                 options={crossAgent}
+                receipt={receipt}
+                receiptLoading={receiptLoading}
                 onCompare={onComparePlan}
               />
             )}

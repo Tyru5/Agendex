@@ -109,7 +109,9 @@ Tools:
 - `search_plans { query, workspace?, agent?, all_workspaces?, limit? }` — ranked plans with a snippet
   and a receipt summary.
 - `get_plan { id, workspace?, all_workspaces?, max_chars? }` — full markdown (first 60,000 characters by default), metadata, and
-  the full receipt: attributed commits, changed / untouched / missing files, and unplanned changes.
+  the full receipt: attributed commits, changed / untouched / missing files, unplanned changes, and
+  `drift`: files later work changed or deleted after the plan's window closed, those later commits,
+  and how many commits reached the default branch since the plan.
 - `plans_for_file { path, workspace?, limit? }` — plans that mention a file or whose commits changed it.
 - `recent_plans { workspace?, agent?, since?, limit? }` — newest plans first; `since` takes an ISO
   date or `24h`, `7d`, `2w`.

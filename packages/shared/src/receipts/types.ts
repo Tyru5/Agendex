@@ -60,6 +60,35 @@ export interface PlanReceiptWindow {
   supersededByPlanId?: string;
 }
 
+export interface PlanReceiptDriftCommit {
+  sha: string;
+  subject: string;
+  authorName: string;
+  /** Committer timestamp, ISO 8601. */
+  committedAt: string;
+  /** Repo-relative paths this commit changed that the plan mentioned. */
+  files: string[];
+  onDefaultBranch: boolean;
+}
+
+/**
+ * What changed under a plan after it was written, for deciding whether it can still be resumed.
+ * Commits inside the plan's window count as its own work, so later work shows up only once the
+ * window has closed (superseded, or older than the window limit).
+ */
+export interface PlanReceiptDrift {
+  /** Commits from any work, the plan's own included, that reached the default branch since it was written; absent without one. */
+  defaultBranchCommits?: number;
+  /** Mentioned files that commits after the plan's window changed. */
+  changedFiles: string[];
+  /** Mentioned files that no longer exist because a commit after the plan's window deleted them. */
+  removedFiles: string[];
+  /** Commits after the plan's window that changed mentioned files, newest first, capped. */
+  commits: PlanReceiptDriftCommit[];
+  /** Drift commits left out of `commits` by the cap. */
+  omittedCommitCount: number;
+}
+
 export interface PlanReceipt {
   planId: string;
   status: PlanReceiptStatus;
@@ -84,6 +113,8 @@ export interface PlanReceipt {
   landedAt?: string;
   /** Latest attributed commit, ISO 8601. */
   lastActivityAt?: string;
+  /** What changed under the plan since it was written; absent when unavailable or from older servers. */
+  drift?: PlanReceiptDrift;
   computedAt: string;
 }
 

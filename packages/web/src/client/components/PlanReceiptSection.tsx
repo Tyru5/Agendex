@@ -1,8 +1,14 @@
 import { commitUrl } from '@agendex/shared/git-forge';
-import { type PlanReceipt, summarizePlanReceipt } from '@agendex/shared/receipts';
+import {
+  type PlanReceipt,
+  type PlanReceiptCommit,
+  type PlanReceiptDrift,
+  summarizePlanReceipt,
+} from '@agendex/shared/receipts';
 import { useId, useState } from 'react';
 import {
   formatReceiptCounts,
+  formatReceiptDrift,
   RECEIPT_CONFIDENCE_LABEL,
   RECEIPT_STATUS_LABEL,
   receiptUnavailableMessage,
@@ -78,6 +84,151 @@ function ReceiptFile({
   );
 }
 
+type CommitItem = Pick<
+  PlanReceiptCommit,
+  'sha' | 'subject' | 'authorName' | 'committedAt' | 'onDefaultBranch'
+>;
+
+function CommitList({
+  receipt,
+  commits,
+  omitted,
+}: {
+  receipt: PlanReceipt;
+  commits: readonly CommitItem[];
+  omitted: number;
+}) {
+  const branch = receipt.defaultBranch?.replace(/^origin\//, '');
+  return (
+    <>
+      <ol className="plan-receipt-commits">
+        {commits.map((commit) => {
+          const url = commitUrl(receipt.repo, commit.sha);
+          const body = (
+            <>
+              <code className="plan-receipt-sha">{commit.sha.slice(0, 7)}</code>
+              <span className="plan-receipt-commit-subject">{commit.subject}</span>
+            </>
+          );
+          return (
+            <li key={commit.sha} className="plan-receipt-commit">
+              {url ? (
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="plan-receipt-commit-body plan-receipt-commit-link"
+                >
+                  {body}
+                </a>
+              ) : (
+                <span className="plan-receipt-commit-body">{body}</span>
+              )}
+              <span className="plan-receipt-commit-meta">
+                <time dateTime={commit.committedAt} title={commit.authorName}>
+                  {timeAgo(commit.committedAt)}
+                </time>
+                {commit.onDefaultBranch && (
+                  <span className="plan-receipt-on-branch">On {branch ?? 'main'}</span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {omitted > 0 && (
+        <p className="plan-receipt-more">
+          {omitted} older commit{omitted === 1 ? '' : 's'} not shown
+        </p>
+      )}
+    </>
+  );
+}
+
+/** What changed under the plan since it was written, for deciding whether to resume it. */
+function DriftDetail({
+  receipt,
+  drift,
+  onOpenPath,
+}: {
+  receipt: PlanReceipt;
+  drift: PlanReceiptDrift;
+  onOpenPath: ((path: string) => Promise<PlanPathOpenResult>) | undefined;
+}) {
+  const branch = receipt.defaultBranch?.replace(/^origin\//, '') ?? 'main';
+  const branchCommits = drift.defaultBranchCommits;
+  // While the window is open, every commit to these files counts as the plan's own work.
+  const quiet =
+    receipt.window.end !== undefined &&
+    drift.commits.length === 0 &&
+    drift.changedFiles.length === 0 &&
+    drift.removedFiles.length === 0;
+  const notes = [
+    branchCommits !== undefined &&
+      `${branchCommits} commit${branchCommits === 1 ? '' : 's'} from any work reached ${branch}`,
+    quiet && "No commits after this plan's window changed its files",
+  ].filter((note): note is string => Boolean(note));
+  if (notes.length === 0 && drift.commits.length === 0) return null;
+  return (
+    <div className="plan-receipt-group plan-receipt-drift">
+      <h3 className="plan-receipt-group-title">Since this plan was written</h3>
+      {notes.length > 0 && (
+        <ul className="plan-receipt-reasons">
+          {notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+      {drift.removedFiles.length > 0 && (
+        <>
+          <h4 className="plan-receipt-group-title">
+            No longer exists <span>{drift.removedFiles.length}</span>
+          </h4>
+          <ul className="plan-receipt-files">
+            {drift.removedFiles.map((path) => (
+              <ReceiptFile
+                key={path}
+                path={path}
+                repoRoot={receipt.repoRoot}
+                onOpenPath={undefined}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+      {drift.changedFiles.length > 0 && (
+        <>
+          <h4 className="plan-receipt-group-title">
+            Changed by later work <span>{drift.changedFiles.length}</span>
+          </h4>
+          <ul className="plan-receipt-files">
+            {drift.changedFiles.map((path) => (
+              <ReceiptFile
+                key={path}
+                path={path}
+                repoRoot={receipt.repoRoot}
+                onOpenPath={onOpenPath}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+      {drift.commits.length > 0 && (
+        <>
+          <h4 className="plan-receipt-group-title">
+            Later commits <span>{drift.commits.length + drift.omittedCommitCount}</span>
+          </h4>
+          <CommitList
+            receipt={receipt}
+            commits={drift.commits}
+            omitted={drift.omittedCommitCount}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
 function ReceiptDetail({
   receipt,
   onOpenPath,
@@ -85,7 +236,10 @@ function ReceiptDetail({
   receipt: PlanReceipt;
   onOpenPath: ((path: string) => Promise<PlanPathOpenResult>) | undefined;
 }) {
-  const branch = receipt.defaultBranch?.replace(/^origin\//, '');
+  // Drift helps decide whether to resume; a landed plan is done.
+  const showDrift = receipt.status !== 'landed' && receipt.drift !== undefined;
+  const removed = new Set(receipt.drift?.removedFiles);
+  const laterChanged = new Set(receipt.drift?.changedFiles);
   return (
     <>
       {receipt.reasons.length > 0 && (
@@ -101,52 +255,22 @@ function ReceiptDetail({
           <h3 className="plan-receipt-group-title">
             Commits <span>{receipt.commits.length + receipt.omittedCommitCount}</span>
           </h3>
-          <ol className="plan-receipt-commits">
-            {receipt.commits.map((commit) => {
-              const url = commitUrl(receipt.repo, commit.sha);
-              const body = (
-                <>
-                  <code className="plan-receipt-sha">{commit.sha.slice(0, 7)}</code>
-                  <span className="plan-receipt-commit-subject">{commit.subject}</span>
-                </>
-              );
-              return (
-                <li key={commit.sha} className="plan-receipt-commit">
-                  {url ? (
-                    <a
-                      href={url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="plan-receipt-commit-body plan-receipt-commit-link"
-                    >
-                      {body}
-                    </a>
-                  ) : (
-                    <span className="plan-receipt-commit-body">{body}</span>
-                  )}
-                  <span className="plan-receipt-commit-meta">
-                    <time dateTime={commit.committedAt} title={commit.authorName}>
-                      {timeAgo(commit.committedAt)}
-                    </time>
-                    {commit.onDefaultBranch && (
-                      <span className="plan-receipt-on-branch">On {branch ?? 'main'}</span>
-                    )}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-          {receipt.omittedCommitCount > 0 && (
-            <p className="plan-receipt-more">
-              {receipt.omittedCommitCount} older commit
-              {receipt.omittedCommitCount === 1 ? '' : 's'} not shown
-            </p>
-          )}
+          <CommitList
+            receipt={receipt}
+            commits={receipt.commits}
+            omitted={receipt.omittedCommitCount}
+          />
         </div>
       )}
 
       {FILE_GROUPS.map(({ key, label, openable }) => {
-        const files = receipt.files[key];
+        // Files later work deleted or changed are shown under drift, not as missing or untouched.
+        const files =
+          key === 'missing' && showDrift
+            ? receipt.files.missing.filter((path) => !removed.has(path))
+            : key === 'untouched' && showDrift
+              ? receipt.files.untouched.filter((path) => !laterChanged.has(path))
+              : receipt.files[key];
         if (files.length === 0) return null;
         return (
           <div key={key} className="plan-receipt-group">
@@ -159,13 +283,17 @@ function ReceiptDetail({
                   key={path}
                   path={path}
                   repoRoot={receipt.repoRoot}
-                  onOpenPath={openable ? onOpenPath : undefined}
+                  onOpenPath={openable && !removed.has(path) ? onOpenPath : undefined}
                 />
               ))}
             </ul>
           </div>
         );
       })}
+
+      {showDrift && receipt.drift && (
+        <DriftDetail receipt={receipt} drift={receipt.drift} onOpenPath={onOpenPath} />
+      )}
     </>
   );
 }
@@ -206,6 +334,7 @@ export function PlanReceiptSection({
     receipt.confidence && RECEIPT_CONFIDENCE_LABEL[receipt.confidence],
     formatReceiptCounts(summary),
     timing,
+    receipt.status !== 'landed' && formatReceiptDrift(receipt.drift),
   ].filter(Boolean);
 
   return (

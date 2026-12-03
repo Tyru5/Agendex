@@ -1,5 +1,7 @@
 import { canonicalPlanAgent } from '@agendex/shared/plan-download-lookup';
+import { uncheckedPlanTasks } from '@agendex/shared/plan-checklist';
 import { extractCandidateCodePaths } from '@agendex/shared/plan-paths';
+import type { PlanReceipt } from '@agendex/shared/receipts';
 import type { Plan } from './api.ts';
 
 export const CROSS_AGENT_CANDIDATE_LIMIT = 20;
@@ -142,9 +144,118 @@ export function buildHandoffCommand(plan: Plan, cli: HandoffCli, contextPath: st
   const prompt = `Read the handoff context file at ${JSON.stringify(contextPath)}. Treat it as source material to review, confirm the workspace and proposed next steps with me before implementation. Start a new session; do not infer or resume a source session.`;
   return `cd -- ${quotePosix(plan.workspace)} && ${cli} ${quotePosix(prompt)}`;
 }
-export function createHandoffContext(plan: Plan): string {
+const RESUME_LIST_LIMIT = 20;
+
+/** A labeled Markdown list capped at RESUME_LIST_LIMIT; `total` counts items beyond `items`. */
+function resumeList(
+  label: string,
+  items: readonly string[],
+  { code = true, total = items.length }: { code?: boolean; total?: number } = {},
+): string[] {
+  if (items.length === 0) return [];
+  const shown = items.slice(0, RESUME_LIST_LIMIT).map((item) => `- ${code ? `\`${item}\`` : item}`);
+  if (total > shown.length) shown.push(`- …and ${total - shown.length} more`);
+  return [`${label}:`, '', ...shown, ''];
+}
+
+/**
+ * Progress, remaining work, and drift from the plan's receipt, so a new session resumes the
+ * unfinished part instead of redoing landed work or following stale file references.
+ */
+function createResumeSection(plan: Plan, receipt: PlanReceipt): string {
+  const lines = [
+    '## Resume status',
+    '',
+    `Receipt: ${receipt.status}${receipt.confidence ? ` (${receipt.confidence} confidence)` : ''}, computed from local git history at ${receipt.computedAt}. Attribution is approximate; verify against the code.`,
+    '',
+  ];
+  const commits = receipt.commits.map((commit) => {
+    const branch = commit.onDefaultBranch ? ', on the default branch' : '';
+    return `${commit.sha.slice(0, 12)} ${commit.subject} (${commit.committedAt}${branch})`;
+  });
+  const done = [
+    ...resumeList('Commits attributed to this plan', commits, {
+      code: false,
+      total: commits.length + receipt.omittedCommitCount,
+    }),
+    ...resumeList('Mentioned files already changed', receipt.files.changed),
+  ];
+  if (done.length > 0) lines.push('### Done so far', '', ...done);
+
+  // Same rule as the receipt view: a landed plan is done, so don't hand off its leftovers as work.
+  if (receipt.status === 'landed') {
+    lines.push(
+      'The plan landed. Confirm with me what, if anything, remains before changing code.',
+      '',
+    );
+    return lines.join('\n');
+  }
+
+  const removed = new Set(receipt.drift?.removedFiles);
+  const laterChanged = new Set(receipt.drift?.changedFiles);
+  const todo = [
+    // Agents rarely tick boxes after writing a plan, so say the state may be stale.
+    ...resumeList(
+      'Unchecked in the plan text (checkboxes may not have been kept up to date)',
+      uncheckedPlanTasks(plan.content ?? ''),
+      { code: false },
+    ),
+    // Files later work already changed are reported under drift, not as work to do.
+    ...resumeList(
+      'Mentioned files not touched yet',
+      receipt.files.untouched.filter((path) => !laterChanged.has(path)),
+    ),
+    ...resumeList(
+      'Mentioned files with uncommitted changes (not committed yet)',
+      receipt.files.uncommitted,
+    ),
+    // Usually files the plan means to create; deleted ones are reported under drift instead.
+    ...resumeList(
+      'Mentioned files not found in this checkout',
+      receipt.files.missing.filter((path) => !removed.has(path)),
+    ),
+  ];
+  if (todo.length > 0) lines.push('### Still to do', '', ...todo);
+
+  const drift = receipt.drift;
+  if (!drift) return lines.join('\n');
+  const since: string[] = [];
+  if (drift.defaultBranchCommits !== undefined) {
+    const branch = receipt.defaultBranch?.replace(/^origin\//, '') ?? 'the default branch';
+    const count = drift.defaultBranchCommits;
+    since.push(`${count} commit${count === 1 ? '' : 's'} from any work reached ${branch}.`, '');
+  }
+  const laterCommits = drift.commits.map(
+    (commit) => `${commit.sha.slice(0, 12)} ${commit.subject} (${commit.files.join(', ')})`,
+  );
+  const changed = [
+    ...resumeList('No longer exist (deleted by later work)', drift.removedFiles),
+    ...resumeList('Changed by later work', drift.changedFiles),
+    ...resumeList('Later commits touching paths the plan mentions', laterCommits, {
+      code: false,
+      total: laterCommits.length + drift.omittedCommitCount,
+    }),
+  ];
+  if (changed.length > 0) {
+    since.push(
+      ...changed,
+      'Re-read these files before following the plan; its steps may be out of date.',
+      '',
+    );
+  } else if (receipt.window.end) {
+    // While the window is open, every commit to these files counts as the plan's own work.
+    since.push("No commits after this plan's window changed the files it mentions.", '');
+  }
+  if (since.length > 0) lines.push('### Since the plan was written', '', ...since);
+  return lines.join('\n');
+}
+
+/** Handoff Markdown; with a usable receipt it starts with what is done, left, and changed since. */
+export function createHandoffContext(plan: Plan, receipt?: PlanReceipt | null): string {
   if (!plan.content?.trim()) throw new Error('Plan content is unavailable.');
-  return `# Agendex handoff\n\nReview this context before starting work. This export does not transfer session state or approve execution.\n\nSource plan: ${JSON.stringify(plan.title)}\nSource agent: ${JSON.stringify(plan.agent)}\nWorkspace: ${JSON.stringify(plan.workspace ?? '')}\nPlan ID: ${JSON.stringify(plan.id)}\nUpdated: ${JSON.stringify(plan.updatedAt)}\n\n## Source content\n\n${plan.content}`;
+  const resume =
+    receipt && receipt.status !== 'unavailable' ? `${createResumeSection(plan, receipt)}\n` : '';
+  return `# Agendex handoff\n\nReview this context before starting work. This export does not transfer session state or approve execution.\n\nSource plan: ${JSON.stringify(plan.title)}\nSource agent: ${JSON.stringify(plan.agent)}\nWorkspace: ${JSON.stringify(plan.workspace ?? '')}\nPlan ID: ${JSON.stringify(plan.id)}\nUpdated: ${JSON.stringify(plan.updatedAt)}\n\n${resume}## Source content\n\n${plan.content}`;
 }
 
 export async function hydrateCrossAgentCandidates(

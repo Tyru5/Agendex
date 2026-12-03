@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import type { PlanReceipt } from '@agendex/shared/receipts';
 import type { Plan } from './api.ts';
 import {
   buildHandoffCommand,
@@ -205,6 +206,142 @@ describe('reviewable handoff', () => {
     expect(exported).toContain('unsupported');
     expect(exported).not.toContain('malformed');
     expect(() => createHandoffContext({ ...source, content: '' })).toThrow('unavailable');
+  });
+  test('a receipt adds done, remaining, and changed-since sections ahead of the plan', () => {
+    const source = plan('a', {
+      content: '- [x] Add the store\n- [ ] Wire `retry` into the client\n- [ ] Write docs',
+    });
+    const receipt: PlanReceipt = {
+      planId: 'a',
+      status: 'stalled',
+      reasons: [],
+      defaultBranch: 'origin/main',
+      window: { start: '2026-01-01T00:00:00.000Z', end: '2026-01-31T00:00:00.000Z' },
+      files: {
+        changed: ['src/store.ts'],
+        untouched: ['src/client.ts'],
+        missing: [],
+        ambiguous: [],
+        unplanned: [],
+        uncommitted: [],
+      },
+      commits: [
+        {
+          sha: 'abcdef1234567890',
+          subject: 'Add the store',
+          authorName: 'Dev',
+          committedAt: '2026-01-02T00:00:00.000Z',
+          plannedFiles: ['src/store.ts'],
+          unplannedFiles: [],
+          onDefaultBranch: true,
+          sharedWithPlanIds: [],
+        },
+      ],
+      omittedCommitCount: 0,
+      drift: {
+        defaultBranchCommits: 42,
+        changedFiles: ['src/client.ts'],
+        removedFiles: ['src/legacy.ts'],
+        commits: [],
+        omittedCommitCount: 0,
+      },
+      computedAt: '2026-03-01T00:00:00.000Z',
+    };
+    const exported = createHandoffContext(source, receipt);
+    const done = exported.indexOf('### Done so far');
+    const todo = exported.indexOf('### Still to do');
+    const since = exported.indexOf('### Since the plan was written');
+    const content = exported.indexOf('## Source content');
+    expect(done).toBeGreaterThan(0);
+    expect(done).toBeLessThan(todo);
+    expect(todo).toBeLessThan(since);
+    expect(since).toBeLessThan(content);
+    expect(exported).toContain('abcdef123456 Add the store');
+    // Only unchecked items carry over, as written.
+    expect(exported.slice(todo, since)).toContain('- Wire `retry` into the client\n- Write docs');
+    expect(exported.slice(todo, since)).not.toContain('Add the store');
+    // src/client.ts was changed by later work, so it is drift, not work left to do.
+    expect(exported.slice(todo, since)).not.toContain('src/client.ts`\n');
+    expect(exported.slice(since)).toContain('Changed by later work:\n\n- `src/client.ts`');
+    expect(exported).toContain('42 commits from any work reached main.');
+    // A receipt from an older local API has no drift: no section, no claims.
+    expect(createHandoffContext(source, { ...receipt, drift: undefined })).not.toContain(
+      '### Since the plan was written',
+    );
+    expect(exported).toContain('- `src/legacy.ts`');
+    // The commit list is capped once and reports every omitted commit.
+    const many = createHandoffContext(source, {
+      ...receipt,
+      commits: Array.from({ length: 20 }, (_, i) => ({
+        ...(receipt.commits[0] as PlanReceipt['commits'][number]),
+        sha: `sha${i}`,
+      })),
+      omittedCommitCount: 60,
+    });
+    expect(many).toContain('- …and 60 more');
+    // A landed plan reports progress but hands off no leftover work or drift.
+    const landed = createHandoffContext(source, { ...receipt, status: 'landed' });
+    expect(landed).toContain('### Done so far');
+    expect(landed).not.toContain('### Still to do');
+    expect(landed).not.toContain('### Since the plan was written');
+    // Later commits that matched no current file still count: no "nothing changed" claim.
+    const branchOnly = createHandoffContext(source, {
+      ...receipt,
+      files: { ...receipt.files, missing: ['src/new.ts', 'src/legacy.ts'] },
+      drift: {
+        changedFiles: [],
+        removedFiles: ['src/legacy.ts'],
+        commits: [
+          {
+            sha: 'fedcba9876543210',
+            subject: 'Add new on a side branch',
+            authorName: 'Dev',
+            committedAt: '2026-02-10T00:00:00.000Z',
+            files: ['src/new.ts'],
+            onDefaultBranch: false,
+          },
+        ],
+        omittedCommitCount: 0,
+      },
+    });
+    expect(branchOnly).toContain('- fedcba987654 Add new on a side branch (src/new.ts)');
+    expect(branchOnly).not.toContain('No commits after');
+    // Later commits alone, with no changed or removed file, still rule out the quiet claim.
+    const commitsOnly = createHandoffContext(source, {
+      ...receipt,
+      drift: { changedFiles: [], removedFiles: [], commits: [], omittedCommitCount: 0 },
+    });
+    expect(commitsOnly).toContain(
+      "No commits after this plan's window changed the files it mentions.",
+    );
+    const withCommit = createHandoffContext(source, {
+      ...receipt,
+      drift: {
+        changedFiles: [],
+        removedFiles: [],
+        commits: [
+          {
+            sha: 'fedcba9876543210',
+            subject: 'Add new on a side branch',
+            authorName: 'Dev',
+            committedAt: '2026-02-10T00:00:00.000Z',
+            files: ['src/new.ts'],
+            onDefaultBranch: false,
+          },
+        ],
+        omittedCommitCount: 0,
+      },
+    });
+    expect(withCommit).not.toContain('No commits after');
+    expect(withCommit).toContain('Later commits touching paths the plan mentions:');
+    // Not-yet-created files are left to do; deleted ones are reported only as drift.
+    expect(branchOnly).toContain(
+      'Mentioned files not found in this checkout:\n\n- `src/new.ts`\n\n',
+    );
+    // Unavailable receipts add nothing.
+    expect(createHandoffContext(source, { ...receipt, status: 'unavailable' })).not.toContain(
+      'Resume status',
+    );
   });
 });
 

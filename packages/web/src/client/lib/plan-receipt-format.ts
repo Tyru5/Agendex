@@ -1,5 +1,6 @@
 import type {
   PlanReceiptConfidence,
+  PlanReceiptDrift,
   PlanReceiptStatus,
   PlanReceiptSummary,
   PlanReceiptUnavailableReason,
@@ -40,6 +41,22 @@ export function formatReceiptCounts(
   if (summary.mentionedFiles === 0) return commits;
   const fileNoun = summary.mentionedFiles === 1 ? 'file' : 'files';
   return `${summary.changedFiles}/${summary.mentionedFiles} ${fileNoun} · ${commits}`;
+}
+
+/** "2 files changed since · 1 removed"; undefined when later work left the plan's files alone. */
+export function formatReceiptDrift(
+  drift: Pick<PlanReceiptDrift, 'changedFiles' | 'removedFiles'> | undefined,
+): string | undefined {
+  if (!drift) return undefined;
+  const parts: string[] = [];
+  const changed = drift.changedFiles.length;
+  const removed = drift.removedFiles.length;
+  if (changed > 0) parts.push(`${changed} file${changed === 1 ? '' : 's'} changed since`);
+  if (removed > 0)
+    parts.push(
+      changed > 0 ? `${removed} removed` : `${removed} file${removed === 1 ? '' : 's'} removed`,
+    );
+  return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
 /** One quiet line for an unavailable receipt, or nothing when silence reads better. */

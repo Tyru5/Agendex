@@ -3647,6 +3647,16 @@ body {
   font-weight: 600;
 }
 
+.plan-receipt-drift {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.plan-receipt-drift h4.plan-receipt-group-title {
+  margin-top: 6px;
+  font-weight: 500;
+}
+
 .plan-receipt-group-title span {
   margin-left: 4px;
   color: var(--tertiary);

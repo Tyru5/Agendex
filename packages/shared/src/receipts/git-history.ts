@@ -135,7 +135,10 @@ export function detectDefaultBranch(
   return refs.length > 0 ? { label, refs } : undefined;
 }
 
-/** Parse `git log -z --name-only --format=%x1e%H%x1f%an%x1f%ct%x1f%s`. */
+/**
+ * Parse `git log -z --name-status --format=%x1e%H%x1f%an%x1f%ct%x1f%s`: after the header, entries
+ * alternate status (one letter per parent for combined merge diffs) and path.
+ */
 function parseLog(output: string): CommitRecord[] {
   const commits: CommitRecord[] = [];
   for (const record of output.split('\x1e')) {
@@ -144,9 +147,14 @@ function parseLog(output: string): CommitRecord[] {
     const [sha, authorName = '', committedSec, subject = ''] = header.split('\x1f');
     if (!sha || !committedSec) continue;
     const files: string[] = [];
-    for (const raw of rest) {
-      const file = raw.startsWith('\n') ? raw.slice(1) : raw;
-      if (file) files.push(file);
+    const deleted: string[] = [];
+    // Merge commits put an extra empty field after the header; neither statuses nor paths are empty.
+    const fields = rest.map((field) => field.replace(/^\n/, '')).filter(Boolean);
+    for (let i = 0; i + 1 < fields.length; i += 2) {
+      const status = fields[i] as string;
+      const file = fields[i + 1] as string;
+      files.push(file);
+      if (/^D+$/.test(status)) deleted.push(file);
     }
     commits.push({
       sha,
@@ -154,6 +162,7 @@ function parseLog(output: string): CommitRecord[] {
       subject,
       committedAt: Number(committedSec) * 1000,
       files,
+      ...(deleted.length > 0 && { deleted }),
     });
   }
   return commits;
@@ -186,7 +195,7 @@ export async function readRepoHistory(
       // Combined diffs include merge-only edits without counting ordinary merges twice.
       '--diff-merges=combined',
       '--no-renames',
-      '--name-only',
+      '--name-status',
       since,
       '--format=%x1e%H%x1f%an%x1f%ct%x1f%s',
       ...revisions,

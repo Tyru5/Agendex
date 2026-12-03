@@ -10,6 +10,7 @@ import type {
   PlanReceipt,
   PlanReceiptCommit,
   PlanReceiptConfidence,
+  PlanReceiptDriftCommit,
   PlanReceiptStatus,
   PlanReceiptUnavailableReason,
   PlanReceiptWindow,
@@ -25,6 +26,7 @@ export const STALE_AFTER_DAYS = 7;
 const QUICK_START_DAYS = 3;
 export const MAX_RECEIPT_COMMITS = 50;
 export const MAX_UNPLANNED_FILES = 100;
+export const MAX_DRIFT_COMMITS = 20;
 
 /**
  * One file mention from a plan. Found mentions carry only `exact`; missing
@@ -65,6 +67,8 @@ export interface CommitRecord {
   committedAt: number;
   /** Repo-relative POSIX paths the commit changed. */
   files: string[];
+  /** The subset of `files` the commit deleted. */
+  deleted?: string[];
 }
 
 export interface RepoHistory {
@@ -158,6 +162,18 @@ function branchLabel(defaultBranch: string): string {
   return defaultBranch.startsWith('origin/')
     ? defaultBranch.slice('origin/'.length)
     : defaultBranch;
+}
+
+/** Index of the first element of ascending `values` that is >= `target`. */
+function lowerBound(values: readonly number[], target: number): number {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((values[mid] as number) < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 type MentionRef = { plan: number; mention: number };
@@ -254,11 +270,24 @@ export function attributeRepoReceipts(input: RepoReceiptInput): RepoReceiptResul
   const index = new MentionIndex(plans);
   const attributions: Attribution[][] = plans.map(() => []);
   const claimedBy = new Map<string, string[]>();
+  // Changes after the plan was written that its own window doesn't cover. git log lists newest
+  // first, so keeping the first MAX_DRIFT_COMMITS per plan bounds memory; the rest are counted.
+  const driftCommits: { commit: CommitRecord; files: Set<string> }[][] = plans.map(() => []);
+  const driftOmitted = plans.map(() => 0);
+  const driftMentions: Set<number>[] = plans.map(() => new Set());
+  // Mentions whose exact path a drift commit deleted.
+  const deletedMentions: Set<number>[] = plans.map(() => new Set());
+  // Ascending times of default-branch commits, counted per plan by binary search.
+  const landedTimes = history.commits
+    .filter((commit) => history.landed.has(commit.sha))
+    .map((commit) => commit.committedAt)
+    .sort((a, b) => a - b);
 
   const refs: MentionRef[] = [];
   for (const commit of history.commits) {
     // plan index → (file → matched mention indexes)
     const perPlan = new Map<number, Map<string, number[]>>();
+    const drifted = new Map<number, Set<string>>();
     for (const file of commit.files) {
       refs.length = 0;
       index.lookup(file, refs);
@@ -268,11 +297,19 @@ export function attributeRepoReceipts(input: RepoReceiptInput): RepoReceiptResul
         const window = windows[ref.plan] as PlanWindow;
         // Git records whole seconds. Include the creation second, but retain the
         // precise end so work in a partially overlapping final second is not lost.
-        if (
-          commit.committedAt < Math.floor(window.start / 1000) * 1000 ||
-          commit.committedAt >= window.end
-        )
+        if (commit.committedAt < Math.floor(window.start / 1000) * 1000) continue;
+        // Open windows end just after `now`; a future-dated commit there is not later work.
+        if (commit.committedAt >= window.end) {
+          if (window.open) continue;
+          (driftMentions[ref.plan] as Set<number>).add(ref.mention);
+          if (commit.deleted?.includes(file) && file === (mention.exact ?? mention.joined)) {
+            (deletedMentions[ref.plan] as Set<number>).add(ref.mention);
+          }
+          let files = drifted.get(ref.plan);
+          if (!files) drifted.set(ref.plan, (files = new Set()));
+          files.add(file);
           continue;
+        }
         let files = perPlan.get(ref.plan);
         if (!files) perPlan.set(ref.plan, (files = new Map()));
         add(files, file, ref.mention);
@@ -288,6 +325,11 @@ export function attributeRepoReceipts(input: RepoReceiptInput): RepoReceiptResul
         matchedMentions,
       });
       add(claimedBy, commit.sha, (plans[planIdx] as ReceiptPlanInput).id);
+    }
+    for (const [planIdx, files] of drifted) {
+      const kept = driftCommits[planIdx] as { commit: CommitRecord; files: Set<string> }[];
+      if (kept.length < MAX_DRIFT_COMMITS) kept.push({ commit, files });
+      else driftOmitted[planIdx] = (driftOmitted[planIdx] as number) + 1;
     }
   }
 
@@ -435,6 +477,20 @@ export function attributeRepoReceipts(input: RepoReceiptInput): RepoReceiptResul
     }
 
     const shown = commits.slice(0, MAX_RECEIPT_COMMITS);
+    const shownDrift = (driftCommits[planIdx] as { commit: CommitRecord; files: Set<string> }[])
+      .sort((a, b) => b.commit.committedAt - a.commit.committedAt)
+      .map(
+        ({ commit, files }): PlanReceiptDriftCommit => ({
+          sha: commit.sha,
+          subject: commit.subject,
+          authorName: commit.authorName,
+          committedAt: new Date(commit.committedAt).toISOString(),
+          files: commit.files.filter((file) => files.has(file)),
+          onDefaultBranch: history.landed.has(commit.sha),
+        }),
+      );
+    const driftMentionIdxs = driftMentions[planIdx] as Set<number>;
+    const deletedMentionIdxs = deletedMentions[planIdx] as Set<number>;
     receipts.set(plan.id, {
       planId: plan.id,
       status,
@@ -456,6 +512,20 @@ export function attributeRepoReceipts(input: RepoReceiptInput): RepoReceiptResul
       omittedCommitCount: commits.length - shown.length,
       ...(landedCommits[0] && { landedAt: landedCommits[0].committedAt }),
       ...(commits[0] && { lastActivityAt: commits[0].committedAt }),
+      drift: {
+        ...(history.defaultBranch && {
+          defaultBranchCommits: landedTimes.length - lowerBound(landedTimes, window.start),
+        }),
+        changedFiles: mentions
+          .filter((mention, idx) => mention.found && driftMentionIdxs.has(idx))
+          .map((mention) => mention.key),
+        // Gone now and a later commit deleted that exact path: not merely never created here.
+        removedFiles: mentions
+          .filter((mention, idx) => !mention.found && deletedMentionIdxs.has(idx))
+          .map((mention) => mention.key),
+        commits: shownDrift,
+        omittedCommitCount: driftOmitted[planIdx] as number,
+      },
       computedAt: new Date(now).toISOString(),
     });
   });

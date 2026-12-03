@@ -1,3 +1,4 @@
+import type { PlanReceipt } from '@agendex/shared/receipts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Plan } from '../lib/api.ts';
 import { downloadPlan } from '../lib/plan-download.ts';
@@ -20,11 +21,17 @@ export function CrossAgentSection({
   plan,
   allPlans,
   options,
+  receipt,
+  receiptLoading = false,
   onCompare,
 }: {
   plan: Plan;
   allPlans: readonly Plan[];
   options?: CrossAgentOptions;
+  /** Adds done, remaining, and changed-since sections to the exported handoff. */
+  receipt?: PlanReceipt | null;
+  /** Export waits for the receipt so it isn't silently left out. */
+  receiptLoading?: boolean;
   onCompare?: (plan: Plan) => void;
 }) {
   const loadContent = options?.loadContent;
@@ -147,7 +154,7 @@ export function CrossAgentSection({
   function exportContext() {
     try {
       downloadPlan(
-        { ...plan, title: `${plan.title} handoff`, content: createHandoffContext(plan) },
+        { ...plan, title: `${plan.title} handoff`, content: createHandoffContext(plan, receipt) },
         'md',
       );
       setError('');
@@ -210,11 +217,16 @@ export function CrossAgentSection({
       )}
       <h3>Hand off to a new session</h3>
       <p>
-        Export the context, review it, and save it on the machine where the CLI will run. Commands
-        use a POSIX shell and start a new session. Agendex never executes them.
+        Export the context, review it, and save it on the machine where the CLI will run. When git
+        history is available, it starts with what is done, what is left, and what changed since the
+        plan. Commands use a POSIX shell and start a new session. Agendex never executes them.
       </p>
-      <button type="button" onClick={exportContext} disabled={!plan.content?.trim()}>
-        Download handoff Markdown
+      <button
+        type="button"
+        onClick={exportContext}
+        disabled={!plan.content?.trim() || receiptLoading}
+      >
+        {receiptLoading ? 'Checking git history…' : 'Download handoff Markdown'}
       </button>{' '}
       <button type="button" onClick={() => void detectTargets()}>
         Detect installed CLIs

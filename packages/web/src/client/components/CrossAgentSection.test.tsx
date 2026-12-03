@@ -33,3 +33,7 @@ test('search waits for the plan list to finish loading', () => {
   expect(html).toContain('Loading plans…');
   expect(html).toMatch(/<button type="button" disabled="">Loading plans…<\/button>/);
 });
+test('handoff download waits for the receipt so its resume status is not left out', () => {
+  const html = renderToStaticMarkup(<CrossAgentSection plan={plan} allPlans={[]} receiptLoading />);
+  expect(html).toMatch(/<button type="button" disabled="">Checking git history…<\/button>/);
+});

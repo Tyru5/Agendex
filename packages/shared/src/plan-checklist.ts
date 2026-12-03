@@ -18,14 +18,53 @@ function cleanTaskLabel(value: string): string {
     .trim();
 }
 
+const TASK_PATTERN = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])]\s+(.+?)\s*$/gm;
+
+/**
+ * `content` with fenced code blocks blanked out. A fence may be indented or open on a list item, a
+ * closing fence may be longer than its opener, and a backtick fence's info string has no backticks.
+ */
+function withoutFencedCode(content: string): string {
+  let fence: { char: string; length: number } | null = null;
+  return content
+    .split(/\r?\n/)
+    .map((line) => {
+      if (fence) {
+        const marker = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+        if (marker?.[0] === fence.char && marker.length >= fence.length) fence = null;
+        return '';
+      }
+      // A fence may open right after a list marker, as in "- ```md".
+      const open = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})(.*)$/.exec(line);
+      const marker = open?.[1];
+      if (!marker || (marker[0] === '`' && open[2]?.includes('`'))) return line;
+      fence = { char: marker[0] as string, length: marker.length };
+      return '';
+    })
+    .join('\n');
+}
+
+/**
+ * Unchecked Markdown task items in document order, as their original Markdown so code spans and
+ * paths survive. Tasks inside fenced code blocks are examples, not work, and are skipped.
+ */
+export function uncheckedPlanTasks(content: string): string[] {
+  const tasks: string[] = [];
+  for (const match of withoutFencedCode(content).matchAll(TASK_PATTERN)) {
+    if (match[1]?.toLowerCase() === 'x') continue;
+    const label = match[2]?.trim();
+    if (label) tasks.push(label);
+  }
+  return tasks;
+}
+
 /** Counts Markdown task items and returns the first unchecked task as the next step. */
 export function extractPlanChecklist(content: string): PlanChecklist {
-  const taskPattern = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])]\s+(.+?)\s*$/gm;
   let total = 0;
   let completed = 0;
   let nextStep: string | undefined;
 
-  for (const match of content.matchAll(taskPattern)) {
+  for (const match of content.matchAll(TASK_PATTERN)) {
     total++;
     const isCompleted = match[1]?.toLowerCase() === 'x';
     if (isCompleted) {

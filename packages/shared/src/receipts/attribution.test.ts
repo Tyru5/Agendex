@@ -402,3 +402,94 @@ describe('attributeRepoReceipts confidence and caps', () => {
     expect(receipt?.defaultBranch).toBeUndefined();
   });
 });
+
+describe('attributeRepoReceipts drift', () => {
+  test('later work after the window closes is drift, not progress', () => {
+    const start = NOW - 40 * DAY;
+    const receipt = receiptsFor(
+      [
+        plan('p', start, [
+          found('src/a.ts'),
+          found('src/b.ts'),
+          missing('src/old.ts'),
+          missing('src/new.ts'),
+        ]),
+      ],
+      [
+        commit('c0', start - DAY, ['src/a.ts']),
+        commit('c1', start + DAY, ['src/a.ts']),
+        {
+          ...commit('c2', start + 35 * DAY, ['src/b.ts', 'src/old.ts', 'docs/x.md']),
+          deleted: ['src/old.ts'],
+        },
+        commit('c3', start + 36 * DAY, ['other.ts']),
+      ],
+      { landed: ['c0', 'c1', 'c2', 'c3'] },
+    ).get('p');
+
+    expect(receipt?.commits.map((c) => c.sha)).toEqual(['c1']);
+    expect(receipt?.files.changed).toEqual(['src/a.ts']);
+    expect(receipt?.drift).toEqual({
+      defaultBranchCommits: 3,
+      changedFiles: ['src/b.ts'],
+      // src/new.ts was never created, so it is not reported as removed.
+      removedFiles: ['src/old.ts'],
+      commits: [
+        {
+          sha: 'c2',
+          subject: 'change c2',
+          authorName: 'Dev',
+          committedAt: new Date(start + 35 * DAY).toISOString(),
+          files: ['src/b.ts', 'src/old.ts'],
+          onDefaultBranch: true,
+        },
+      ],
+      omittedCommitCount: 0,
+    });
+  });
+
+  test('an open window has no drift, even from a future-dated commit', () => {
+    const start = NOW - 2 * DAY;
+    const receipt = receiptsFor(
+      [plan('p', start, [found('src/a.ts')])],
+      [commit('future', NOW + 5 * DAY, ['src/a.ts'])],
+    ).get('p');
+    expect(receipt?.drift).toMatchObject({ changedFiles: [], removedFiles: [], commits: [] });
+  });
+
+  test("a superseded plan sees the newer plan's work as drift", () => {
+    const start = NOW - 10 * DAY;
+    const receipts = receiptsFor(
+      [
+        plan('old', start, [found('src/a.ts'), missing('src/gone.ts'), missing('src/branch.ts')]),
+        plan('new', start + 2 * DAY, [found('src/a.ts'), missing('src/gone.ts')]),
+      ],
+      [
+        {
+          ...commit('del', start + 3 * DAY, ['src/a.ts', 'src/gone.ts']),
+          deleted: ['src/gone.ts'],
+        },
+        // Added on a branch that isn't checked out: absent here, but nothing deleted it.
+        commit('branch', start + 4 * DAY, ['src/branch.ts']),
+      ],
+    );
+    expect(receipts.get('new')?.commits.map((c) => c.sha)).toEqual(['del']);
+    expect(receipts.get('old')?.commits).toEqual([]);
+    expect(receipts.get('old')?.drift).toMatchObject({
+      changedFiles: ['src/a.ts'],
+      removedFiles: ['src/gone.ts'],
+    });
+    expect(receipts.get('old')?.drift?.commits.map((c) => c.sha)).toEqual(['branch', 'del']);
+  });
+
+  test('drift commits are newest first and capped', () => {
+    const start = NOW - 60 * DAY;
+    const commits = Array.from({ length: 25 }, (_, i) =>
+      commit(`d${i}`, start + 31 * DAY + i * HOUR, ['a.ts']),
+    );
+    const drift = receiptsFor([plan('p', start, [found('a.ts')])], commits).get('p')?.drift;
+    expect(drift?.commits).toHaveLength(20);
+    expect(drift?.commits[0]?.sha).toBe('d24');
+    expect(drift?.omittedCommitCount).toBe(5);
+  });
+});

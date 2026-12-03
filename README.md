@@ -25,7 +25,7 @@ Agendex is a Bun workspaces monorepo:
 - Cross-agent [comparison and handoff](docs/cross-agent-handoff.md): workspace-scoped suggestions with matching evidence, Markdown context export, and reviewable commands for installed Codex and Claude Code CLIs
 - [Changes since last read](docs/changes-since-last-read.md): compare a plan's title and body with the exact revision previously opened, independently of unread badges
 - [Live plan approval](docs/plan-approval-gates.md): review Claude Code ExitPlanMode snapshots or manually submitted files through the local Reviews queue
-- Plan receipts: what happened in git after each plan (attributed commits, planned vs. unplanned file changes, whether it landed on the default branch) with a planned, in progress, landed, stalled, or unavailable status
+- Plan receipts: what happened in git after each plan (attributed commits, planned vs. unplanned file changes, whether it landed on the default branch) with a planned, in progress, landed, stalled, or unavailable status; for unlanded plans, a resume check shows mentioned files later work changed or deleted, and the cross-agent handoff export starts with what is done, what is left, and what changed since the plan
 - File provenance: search `file:src/auth.ts` in the dashboard or run `agendex why src/auth.ts` to find plans that mentioned or changed a file; cloud lookup uses synced mentions, and source links show related-plan counts
 - Advisory plan checks in the viewer for missing or ambiguous file references, verification steps, and acceptance criteria
 - Read-only [MCP server](packages/cli/README.md#use-agendex-from-your-agents-mcp) for coding agents to search local plans and inspect receipts, without a cloud account or daemon

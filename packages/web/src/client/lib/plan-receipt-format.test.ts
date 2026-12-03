@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test';
-import { formatReceiptCounts, receiptTagStatus } from './plan-receipt-format.ts';
+import {
+  formatReceiptCounts,
+  formatReceiptDrift,
+  receiptTagStatus,
+} from './plan-receipt-format.ts';
 
 test('formatReceiptCounts reads as changed/mentioned files and commits', () => {
   expect(formatReceiptCounts({ changedFiles: 7, mentionedFiles: 9, commits: 4 })).toBe(
@@ -21,4 +25,13 @@ test('only landed, in-progress, and stalled receipts earn a list tag', () => {
   expect(receiptTagStatus({ status: 'planned' })).toBeUndefined();
   expect(receiptTagStatus({ status: 'unavailable' })).toBeUndefined();
   expect(receiptTagStatus(undefined)).toBeUndefined();
+});
+
+test('formatReceiptDrift names files later work changed or removed', () => {
+  expect(formatReceiptDrift({ changedFiles: ['a.ts', 'b.ts'], removedFiles: ['c.ts'] })).toBe(
+    '2 files changed since · 1 removed',
+  );
+  expect(formatReceiptDrift({ changedFiles: [], removedFiles: ['c.ts'] })).toBe('1 file removed');
+  expect(formatReceiptDrift({ changedFiles: [], removedFiles: [] })).toBeUndefined();
+  expect(formatReceiptDrift(undefined)).toBeUndefined();
 });
