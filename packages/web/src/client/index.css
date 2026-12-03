@@ -9267,6 +9267,29 @@ body:has(> * > * > .landing-page) {
   background: color-mix(in oklch, var(--text) 90%, transparent);
 }
 
+/* Music playing: ticks swing like a waveform. Hovering pauses it so the
+   proximity widths stay readable. */
+.plan-outline-dock[data-audio]:not([data-hovered]) .plan-outline-tick {
+  transform-origin: left center;
+  animation: plan-outline-wave var(--wave-duration) ease-in-out var(--wave-delay) infinite;
+}
+
+@keyframes plan-outline-wave {
+  0%,
+  100% {
+    scale: 1 1;
+  }
+  30% {
+    scale: var(--wave-peak) 1;
+  }
+  55% {
+    scale: calc(var(--wave-peak) * 0.5) 1;
+  }
+  75% {
+    scale: calc(var(--wave-peak) * 0.85) 1;
+  }
+}
+
 .plan-outline-preview {
   position: absolute;
   left: 40px;
@@ -9314,6 +9337,10 @@ body:has(> * > * > .landing-page) {
   .plan-outline-dock,
   .plan-outline-tick {
     transition: none;
+  }
+
+  .plan-outline-dock[data-audio]:not([data-hovered]) .plan-outline-tick {
+    animation: none;
   }
 }
 

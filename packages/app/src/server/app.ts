@@ -19,6 +19,7 @@ import {
 import { plans, setPlanSourcesWatcherCallback } from './routes/plans.ts';
 import { approvals } from './routes/approvals.ts';
 import { usage } from './routes/usage.ts';
+import { nowPlaying } from './routes/now-playing.ts';
 
 export interface BuildAgendexAppOptions {
   /**
@@ -132,6 +133,7 @@ export function buildAgendexApp(options: BuildAgendexAppOptions): BuiltAgendexAp
   app.route('/api/v1', plans);
   app.route('/api/v1', usage);
   app.route('/api/v1', approvals);
+  app.route('/api/v1', nowPlaying);
 
   if (mountStatic) {
     // Registered after the API routes, so it only wraps the static catch-all.

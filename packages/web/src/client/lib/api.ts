@@ -395,6 +395,11 @@ export const api = {
       { expireSessionOnUnauthorized: false },
     ),
 
+  getNowPlaying: () =>
+    request<{ supported: boolean; playing: boolean }>('/now-playing', undefined, {
+      expireSessionOnUnauthorized: false,
+    }),
+
   getOpenInApps: () => request<{ available: boolean; apps: OpenInAppInfo[] }>('/open-in/apps'),
 
   openPlanPath: (

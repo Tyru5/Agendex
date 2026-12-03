@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
+import { useNowPlaying } from '../hooks/useNowPlaying.ts';
 import { useScrollSpy } from '../hooks/useScrollSpy.ts';
+import { useMediaQuery, useReducedMotion } from './landing/useMediaQuery.ts';
 import type { OutlineEntry } from '../lib/extract-headings.ts';
 import { getVerticalScrollContainer, isViewportScrollContainer } from '../lib/scroll-container.ts';
 
@@ -35,6 +37,19 @@ function getSectionPreview(id: string): string {
   return preview.length > 220 ? `${preview.slice(0, 217).trimEnd()}…` : preview;
 }
 
+/**
+ * Per-tick timing for the now-playing waveform. Fixed offsets keep the bars out
+ * of step, so they read as audio rather than one pulse, and the delay grows down
+ * the rail so the wave travels.
+ */
+function waveStyle(index: number): CSSProperties {
+  return {
+    '--wave-peak': 1.8 + ((index * 37) % 7) * 0.27,
+    '--wave-duration': `${900 + ((index * 53) % 5) * 120}ms`,
+    '--wave-delay': `${-index * 110}ms`,
+  } as CSSProperties;
+}
+
 type PlanOutlineProps = {
   entries: OutlineEntry[];
   hidden?: boolean;
@@ -42,6 +57,10 @@ type PlanOutlineProps = {
 
 export function PlanOutline({ entries, hidden }: PlanOutlineProps) {
   const activeId = useScrollSpy(entries.map((entry) => entry.id));
+  // Matches the CSS: the dock is hidden at 1100px and below, and reduced motion stops the wave.
+  const narrow = useMediaQuery('(max-width: 1100px)');
+  const reducedMotion = useReducedMotion();
+  const musicPlaying = useNowPlaying(!hidden && !narrow && !reducedMotion);
   const dockRef = useRef<HTMLElement | null>(null);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [dockLeft, setDockLeft] = useState(12);
@@ -129,6 +148,7 @@ export function PlanOutline({ entries, hidden }: PlanOutlineProps) {
       className="plan-outline-dock"
       data-hovered={hoveredIndex === null ? undefined : 'true'}
       data-hidden={hidden || undefined}
+      data-audio={musicPlaying || undefined}
       aria-label="Plan outline"
       aria-hidden={hidden || undefined}
       style={style}
@@ -153,7 +173,10 @@ export function PlanOutline({ entries, hidden }: PlanOutlineProps) {
               className="plan-outline-tick"
               data-distance={distance !== null && distance <= 2 ? distance : undefined}
               data-in-view={index === activeIndex || undefined}
-              style={{ top: `${entries.length <= 1 ? 0 : (index / (entries.length - 1)) * 100}%` }}
+              style={{
+                top: `${entries.length <= 1 ? 0 : (index / (entries.length - 1)) * 100}%`,
+                ...(musicPlaying ? waveStyle(index) : undefined),
+              }}
               aria-hidden="true"
             />
           );
