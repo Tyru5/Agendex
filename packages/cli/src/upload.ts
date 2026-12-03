@@ -135,8 +135,8 @@ export async function runUpload(args: string[], deps?: Partial<UploadDeps>): Pro
 
   if (!result.ok) {
     if (result.status === 403) {
-      error(`[agendex] ${result.error ?? 'Cloud Pro subscription required'}`);
-      error(`[agendex] View plans and pricing: ${getSiteUrl().replace(/\/$/, '')}/#pricing`);
+      error(`[agendex] ${result.error ?? 'Hosted cloud subscription required'}`);
+      error(`[agendex] See hosted cloud pricing: ${getSiteUrl().replace(/\/$/, '')}/#pricing`);
       return 1;
     }
     error(`[agendex] upload failed: ${result.error ?? 'unknown error'}`);

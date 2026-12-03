@@ -11,7 +11,7 @@ export interface StartNodeServerOptions {
   /** Port to listen on. Use `0` for an ephemeral free port. Defaults to `0`. */
   port?: number;
   /**
-   * Absolute path to the built client directory (`packages/app/src/client/dist`),
+   * Absolute path to the built client directory (`packages/cloud/dist`),
    * or a resolver invoked per request. The desktop app passes a resolver so a
    * downloaded UI bundle can be swapped in and picked up on the next page load
    * without restarting the server.

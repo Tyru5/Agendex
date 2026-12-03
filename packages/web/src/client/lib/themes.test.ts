@@ -71,13 +71,6 @@ function contrastRatio(fgHex: string, bgHex: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-function extractInlineThemeScript(html: string): string {
-  const match = html.match(/<script>([\s\S]*?)<\/script>/);
-  const body = match?.[1];
-  if (!body) throw new Error('Could not find inline theme-init <script> in index.html');
-  return body;
-}
-
 function extractThemeMapKeys(script: string, mapName: 'LIGHT' | 'DARK'): string[] {
   const match = script.match(new RegExp(`var\\s+${mapName}\\s*=\\s*\\{([\\s\\S]*?)\\};`));
   const body = match?.[1];
@@ -229,51 +222,45 @@ describe('cross-tab storage event resolution', () => {
 });
 
 describe('pre-paint theme-init scripts', () => {
-  const eeInitScript = readFileSync(join(repoRoot, 'packages/ee/public/theme-init.js'), 'utf8');
-  const ossIndexHtml = readFileSync(join(repoRoot, 'packages/app/src/client/index.html'), 'utf8');
-  const ossInitScript = extractInlineThemeScript(ossIndexHtml);
+  const script = readFileSync(join(repoRoot, 'packages/cloud/public/theme-init.js'), 'utf8');
 
   const expectedLightIds = LIGHT_THEMES.map((t) => t.id).sort();
   const expectedDarkIds = DARK_THEMES.map((t) => t.id).sort();
 
   test('LIGHT and DARK maps have exact two-way key parity with THEMES', () => {
-    for (const script of [eeInitScript, ossInitScript]) {
-      expect(extractThemeMapKeys(script, 'LIGHT')).toEqual(expectedLightIds);
-      expect(extractThemeMapKeys(script, 'DARK')).toEqual(expectedDarkIds);
-    }
+    expect(extractThemeMapKeys(script, 'LIGHT')).toEqual(expectedLightIds);
+    expect(extractThemeMapKeys(script, 'DARK')).toEqual(expectedDarkIds);
   });
 
   test('executes pre-paint scripts for explicit themes, system mode, prototype keys, and storage errors', () => {
-    for (const script of [eeInitScript, ossInitScript]) {
-      expect(runPrePaintScript(script, { stored: 'dracula', systemDark: false })).toEqual({
-        classes: ['dark'],
-        theme: 'dracula',
-      });
-      expect(runPrePaintScript(script, { stored: 'solarized-light', systemDark: true })).toEqual({
-        classes: ['light'],
-        theme: 'solarized-light',
-      });
-      expect(runPrePaintScript(script, { stored: 'system', systemDark: true })).toEqual({
-        classes: ['dark'],
-        theme: 'dark',
-      });
-      expect(runPrePaintScript(script, { stored: null, systemDark: false })).toEqual({
-        classes: ['light'],
-        theme: 'light',
-      });
-      expect(runPrePaintScript(script, { stored: 'unknown-theme', systemDark: true })).toEqual({
-        classes: ['dark'],
-        theme: 'dark',
-      });
-      expect(runPrePaintScript(script, { stored: 'toString', systemDark: false })).toEqual({
-        classes: ['light'],
-        theme: 'light',
-      });
-      expect(runPrePaintScript(script, { throwOnStorage: true, systemDark: true })).toEqual({
-        classes: ['dark'],
-        theme: 'dark',
-      });
-    }
+    expect(runPrePaintScript(script, { stored: 'dracula', systemDark: false })).toEqual({
+      classes: ['dark'],
+      theme: 'dracula',
+    });
+    expect(runPrePaintScript(script, { stored: 'solarized-light', systemDark: true })).toEqual({
+      classes: ['light'],
+      theme: 'solarized-light',
+    });
+    expect(runPrePaintScript(script, { stored: 'system', systemDark: true })).toEqual({
+      classes: ['dark'],
+      theme: 'dark',
+    });
+    expect(runPrePaintScript(script, { stored: null, systemDark: false })).toEqual({
+      classes: ['light'],
+      theme: 'light',
+    });
+    expect(runPrePaintScript(script, { stored: 'unknown-theme', systemDark: true })).toEqual({
+      classes: ['dark'],
+      theme: 'dark',
+    });
+    expect(runPrePaintScript(script, { stored: 'toString', systemDark: false })).toEqual({
+      classes: ['light'],
+      theme: 'light',
+    });
+    expect(runPrePaintScript(script, { throwOnStorage: true, systemDark: true })).toEqual({
+      classes: ['dark'],
+      theme: 'dark',
+    });
   });
 });
 

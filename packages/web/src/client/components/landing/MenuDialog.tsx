@@ -96,7 +96,7 @@ export function MenuDialog({
           {authNode && (
             <li style={itemStyle(MENU_ITEMS.length + 1)}>
               {authNode}
-              <span className="desc">For Cloud Pro.</span>
+              <span className="desc">macOS and Windows.</span>
             </li>
           )}
         </ul>

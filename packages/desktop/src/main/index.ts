@@ -110,11 +110,11 @@ function logDesktop(message: string, error?: unknown): void {
  */
 function resolveShippedClientDistDir(): string {
   if (app.isPackaged) {
-    // electron-builder copies the built EE client to resources/client (see electron-builder.yml).
+    // electron-builder copies the built dashboard client to resources/client (see electron-builder.yml).
     return join(process.resourcesPath, 'client');
   }
-  // Dev/unpackaged prod-serve: out/main -> packages/ee/dist
-  return join(__dirname, '../../../ee/dist');
+  // Dev/unpackaged prod-serve: out/main -> packages/cloud/dist
+  return join(__dirname, '../../../cloud/dist');
 }
 
 function resolveBackendClientDistDir(): string {
@@ -161,8 +161,8 @@ async function ensureBackend() {
 
   backendBoot = (async () => {
     if (is.dev) {
-      // Renderer HMR: API on the fixed port the EE client's dev proxy + WS expect,
-      // window points at the EE Vite dev server. Dev never serves a downloaded
+      // Renderer HMR: API on the fixed port the dashboard client's dev proxy + WS expect,
+      // window points at the dashboard Vite dev server. Dev never serves a downloaded
       // bundle — the Vite dev server is the renderer.
       backendConnection = await desktopBackend.start({
         port: DEV_SERVER_PORT,

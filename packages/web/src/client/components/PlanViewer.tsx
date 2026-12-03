@@ -920,7 +920,7 @@ export function PlanViewer({
                 <DocIcon />
                 {plan.format.toUpperCase()}
               </span>
-              <span className="plan-readonly-badge">Read-only</span>
+              {!onEdit && <span className="plan-readonly-badge">Read-only</span>}
               {syncOrigin && (
                 <span
                   className="plan-header-meta-item plan-header-meta-item--sync"

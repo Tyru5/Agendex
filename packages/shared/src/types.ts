@@ -1,17 +1,3 @@
-export enum ProFeature {
-  CLOUD_SYNC = 'cloud_sync',
-  SHARE_LINKS = 'share_links',
-  COMMENTS = 'comments',
-  PLAN_CREATION = 'plan_creation',
-  TECH_CHARTS = 'tech_charts',
-  UNSEEN_TRACKING = 'unseen_tracking',
-  WORKSPACE_MEMBERS = 'workspace_members',
-  PLAN_HISTORY = 'plan_history',
-  TAGS_COLLECTIONS = 'tags_collections',
-  PLANNOTATOR_INTEGRATION = 'plannotator_integration',
-  GIT_LINKS = 'git_links',
-}
-
 export interface PlannotatorPlanAnnotation {
   id?: string;
   source?: string;

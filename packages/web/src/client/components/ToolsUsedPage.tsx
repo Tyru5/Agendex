@@ -48,7 +48,8 @@ const STACK_SECTIONS: StackSection[] = [
   {
     id: 'core',
     title: 'Core platform',
-    blurb: 'Language, runtime, and UI foundation shared across OSS, cloud, CLI, and desktop.',
+    blurb:
+      'Language, runtime, and UI foundation shared across the local app, cloud, CLI, and desktop.',
     items: [
       {
         name: 'TypeScript',
@@ -64,7 +65,7 @@ const STACK_SECTIONS: StackSection[] = [
       },
       {
         name: 'React',
-        role: 'Client UI for OSS, Cloud Pro, and marketing pages',
+        role: 'Client UI for the dashboard and marketing pages',
         href: 'https://react.dev/',
         icon: siReact,
       },
@@ -95,7 +96,7 @@ const STACK_SECTIONS: StackSection[] = [
     items: [
       {
         name: 'Hono',
-        role: 'Local OSS HTTP + WebSocket API',
+        role: 'Local HTTP + WebSocket API',
         href: 'https://hono.dev/',
         icon: siHono,
       },
@@ -113,13 +114,13 @@ const STACK_SECTIONS: StackSection[] = [
       },
       {
         name: 'Better Auth',
-        role: 'GitHub/Google OAuth for Cloud Pro',
+        role: 'GitHub/Google OAuth for cloud sign-in',
         href: 'https://www.better-auth.com/',
         icon: siBetterauth,
       },
       {
         name: 'Stripe',
-        role: 'Subscriptions and checkout for Cloud Pro',
+        role: 'Subscriptions and checkout for the hosted cloud',
         href: 'https://stripe.com/',
         icon: siStripe,
       },
@@ -177,7 +178,7 @@ const STACK_SECTIONS: StackSection[] = [
       },
       {
         name: 'Wouter',
-        role: 'Client routing for the Cloud Pro app',
+        role: 'Client routing for the dashboard',
         href: 'https://github.com/molefrog/wouter',
       },
       {
@@ -226,7 +227,7 @@ const STACK_SECTIONS: StackSection[] = [
       },
       {
         name: 'Vercel',
-        role: 'Cloud Pro web deployment',
+        role: 'Hosted web deployment',
         href: 'https://vercel.com/',
         icon: siVercel,
       },
@@ -330,7 +331,7 @@ export function ToolsUsedPage({ onBack, homeHref = '/' }: ToolsUsedPageProps) {
     <SubpageShell pageClass="tools-page" onBack={onBack} homeHref={homeHref}>
       <SubpageHeader
         title="Stack"
-        lede="What Agendex is built with, across local indexing, Cloud Pro, the CLI, and the desktop app. Direct dependencies only; transitive packages are not listed."
+        lede="What Agendex is built with, across local indexing, the cloud, the CLI, and the desktop app. Direct dependencies only; transitive packages are not listed."
       />
 
       <div className="lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-14">
@@ -374,8 +375,8 @@ export function ToolsUsedPage({ onBack, homeHref = '/' }: ToolsUsedPageProps) {
 
           <SubpageSection id="open-source" title="Open source">
             <Body>
-              Agendex is a Bun workspaces monorepo under the AGPL-3.0 license. Source, issues, and
-              pull requests are on GitHub.
+              Agendex is a Bun workspaces monorepo under the MIT license. Source, issues, and pull
+              requests are on GitHub.
             </Body>
             <div className="flex flex-wrap gap-2.5">
               <a

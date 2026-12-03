@@ -157,7 +157,7 @@ function injectDesktopPrefs() {
 }
 
 // The cloud session bridge: exposes the session token (used as a Bearer
-// credential by the EE client) plus the system-browser login/logout flows.
+// credential by the dashboard client) plus the system-browser login/logout flows.
 const agendexDesktop = {
   isDesktop: true as const,
   cloudToken: bootstrap.cloudToken,

@@ -19,7 +19,7 @@ type AgendexViteConfig = {
 };
 
 const WORKSPACE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
-const WORKSPACE_PACKAGE_DIRS = ['app', 'cli', 'ee', 'shared', 'web'].map((name) =>
+const WORKSPACE_PACKAGE_DIRS = ['app', 'cli', 'cloud', 'shared', 'web'].map((name) =>
   path.join(WORKSPACE_ROOT, 'packages', name, 'src'),
 );
 

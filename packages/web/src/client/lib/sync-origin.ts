@@ -13,7 +13,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Reads `metadata.agendexSync` from a plan and returns the device/machine
  * provenance recorded by the CLI/daemon at sync time. Returns `null` when no
- * sync metadata is present (e.g. local-only OSS plans).
+ * sync metadata is present (e.g. local-only plans).
  */
 export function extractSyncOrigin(plan: Pick<Plan, 'metadata'>): PlanSyncOrigin | null {
   if (!isRecord(plan.metadata)) return null;

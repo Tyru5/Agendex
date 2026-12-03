@@ -753,10 +753,18 @@ export async function setPlanValueOverride(
 ): Promise<Plan | undefined> {
   const plan = store.get(id);
   if (!plan) return undefined;
+  writeValueOverride(id, plan.filePath, restore);
+  // Queuing a fresh scan also prevents an already-running traversal from overwriting recovery.
+  await scan();
+  return store.get(id);
+}
+
+/** Persists a manual keep/hide decision; the next scan reads it back from config. */
+function writeValueOverride(id: string, filePath: string, restore: boolean): void {
   overrideSourceMissingSince.delete(id);
   updateConfig((config) => {
     const planValueOverrides = { ...config?.planValueOverrides };
-    if (restore) planValueOverrides[id] = resolve(plan.filePath);
+    if (restore) planValueOverrides[id] = resolve(filePath);
     else delete planValueOverrides[id];
     return {
       ...(config ?? {
@@ -767,9 +775,9 @@ export async function setPlanValueOverride(
       planValueOverrides,
     };
   });
-  // Queuing a fresh scan also prevents an already-running traversal from overwriting recovery.
-  await scan();
-  return store.get(id);
+  localValueOverrides = { ...localValueOverrides };
+  if (restore) localValueOverrides[id] = resolve(filePath);
+  else delete localValueOverrides[id];
 }
 
 function isUserPlan(plan: Plan): boolean {
@@ -793,6 +801,12 @@ function findAdapterForPlan(plan: Plan) {
 export async function update(id: string, content: string): Promise<boolean> {
   const plan = store.get(id);
   if (!plan) return false;
+  // Writing through a symlinked source would overwrite its target, wherever it lives.
+  try {
+    if ((await lstat(plan.filePath)).isSymbolicLink()) return false;
+  } catch {
+    return false;
+  }
 
   if (isUserPlan(plan)) {
     try {
@@ -898,6 +912,8 @@ export async function create(agentName: string, title: string, content: string):
     metadata: adapter?.writable ? {} : { userCreated: true },
   };
 
+  // The user wrote this plan, so the low-value classifier must not hide it, however short.
+  writeValueOverride(plan.id, filePath, true);
   const annotated = preparePlanForIndex(plan);
   store.set(annotated.id, annotated);
   notifyPlansChanged();

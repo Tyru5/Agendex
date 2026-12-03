@@ -5,7 +5,7 @@ on:
     paths:
       - 'packages/desktop/**'
       - 'packages/cli/**'
-      - 'packages/ee/**'
+      - 'packages/cloud/**'
       - 'packages/shared/**'
       - 'packages/app/**'
       - 'scripts/prepare-desktop-release.mjs'
@@ -18,7 +18,7 @@ on:
     paths:
       - 'packages/desktop/**'
       - 'packages/cli/**'
-      - 'packages/ee/**'
+      - 'packages/cloud/**'
       - 'packages/shared/**'
       - 'packages/app/**'
       - 'scripts/prepare-desktop-release.mjs'
@@ -56,7 +56,7 @@ jobs:
         run: bun run check
 
       - name: Run desktop-related tests
-        run: bun test packages/cli packages/desktop packages/shared/src/config.test.ts packages/shared/src/convex-url.test.ts packages/shared/src/desktop-auth-callback.test.ts packages/ee/src/lib/desktop.test.ts packages/ee/src/lib/desktop-auth-flow.test.ts packages/ee/src/lib/cli-auth-callback.test.ts packages/ee/src/lib/cloud-query-mode.test.ts
+        run: bun test packages/cli packages/desktop packages/shared/src/config.test.ts packages/shared/src/convex-url.test.ts packages/shared/src/desktop-auth-callback.test.ts packages/cloud/src/lib/desktop.test.ts packages/cloud/src/lib/desktop-auth-flow.test.ts packages/cloud/src/lib/cli-auth-callback.test.ts packages/cloud/src/lib/cloud-query-mode.test.ts
 
   build-macos:
     name: Package macOS (unsigned)

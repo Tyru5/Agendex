@@ -6,7 +6,7 @@ out
 dist
 packages/cli/.release
 packages/desktop/release
-packages/ee/ui-release
+packages/cloud/ui-release
 *.tgz
 
 # code coverage

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Packages packages/ee/dist as a signed UI bundle for the desktop app.
+// Packages packages/cloud/dist as a signed UI bundle for the desktop app.
 //
 // Two modes:
 //   --stamp-only   Write dist/ui-bundle.json and stop. Run as part of the
@@ -19,15 +19,15 @@ import { fileURLToPath } from 'node:url';
 import { create as createTarball } from 'tar';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const eeDir = join(repoRoot, 'packages', 'ee');
-const distDir = join(eeDir, 'dist');
-const configPath = join(eeDir, 'ui-bundle.config.json');
+const cloudDir = join(repoRoot, 'packages', 'cloud');
+const distDir = join(cloudDir, 'dist');
+const configPath = join(cloudDir, 'ui-bundle.config.json');
 
 const DEFAULT_ASSET_BASE_URL =
   'https://github.com/Tyru5/Agendex/releases/download/desktop-ui-channel';
 
 function parseArgs(argv) {
-  const args = { stampOnly: false, outDir: join(eeDir, 'ui-release'), signKey: null };
+  const args = { stampOnly: false, outDir: join(cloudDir, 'ui-release'), signKey: null };
   args.assetBaseUrl = process.env.UI_ASSET_BASE_URL || DEFAULT_ASSET_BASE_URL;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -79,7 +79,7 @@ function readMinShellVersion() {
 
 function writeStamp(revision, minShellVersion) {
   if (!existsSync(distDir)) {
-    throw new Error(`${distDir} does not exist — build packages/ee first`);
+    throw new Error(`${distDir} does not exist — build packages/cloud first`);
   }
   const sha = git(['rev-parse', '--short', 'HEAD']) || 'nogit';
   const date = revision > 0 ? new Date(revision * 1000).toISOString().slice(0, 10) : 'local';

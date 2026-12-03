@@ -1,6 +1,6 @@
 {
-  "buildCommand": "cd packages/ee && bunx convex deploy --cmd 'cd ../.. && bun run build:cloud'",
-  "outputDirectory": "packages/ee/dist",
+  "buildCommand": "cd packages/cloud && bunx convex deploy --cmd 'cd ../.. && bun run build:cloud'",
+  "outputDirectory": "packages/cloud/dist",
   "installCommand": "bun install",
   "git": {
     "deploymentEnabled": {

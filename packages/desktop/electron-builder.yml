@@ -19,7 +19,7 @@ files:
 # The built EE web client is served by the backend utility process at runtime
 # via process.resourcesPath/client (see src/main/index.ts resolveClientDistDir).
 extraResources:
-  - from: ../ee/dist
+  - from: ../cloud/dist
     to: client
     filter:
       - '**/*'

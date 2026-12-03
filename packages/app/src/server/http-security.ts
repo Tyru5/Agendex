@@ -23,10 +23,7 @@ export function resolveListenHost(env: Env = process.env): string {
  * `:4890` directly. Non-browser callers (CLI, hooks) send no Origin.
  */
 export const DEV_CLIENT_ORIGINS = [
-  // OSS client (`bun run dev:client:oss`)
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  // EE client and the desktop dev renderer (`bun run dev:client:ee`)
+  // Dashboard client and the desktop dev renderer (`bun run dev:client`)
   'http://agendex.localhost:5174',
   'http://app.agendex.localhost:5174',
 ];
@@ -91,7 +88,7 @@ export function buildContentSecurityPolicy(scriptHashes: string[], env: Env = pr
     "'self'",
     'ws:',
     'wss:',
-    // EE dashboard bundle (desktop) talks to Convex and Vercel insights.
+    // dashboard bundle (desktop) talks to Convex and Vercel insights.
     'https://*.convex.cloud',
     'https://*.convex.site',
     'https://vitals.vercel-insights.com',

@@ -87,7 +87,7 @@ export function DownloadPage({ onBack, homeHref = '/' }: DownloadPageProps) {
     <SubpageShell pageClass="download-page" onBack={onBack} homeHref={homeHref}>
       <SubpageHeader
         title="Download Agendex Desktop"
-        lede="A native desktop shell for Cloud Pro: local plan index, system-browser sign-in, and encrypted session storage on your machine. Available for macOS as a universal build (Apple Silicon + Intel) and for Windows on x64."
+        lede="A native desktop app for Agendex: your local plan index with every feature, plus optional cloud sign-in through the system browser with encrypted session storage on your machine. Available for macOS as a universal build (Apple Silicon + Intel) and for Windows on x64."
         meta={
           <>
             Latest release{' '}
@@ -195,7 +195,7 @@ export function DownloadPage({ onBack, homeHref = '/' }: DownloadPageProps) {
         <NumberedList
           items={[
             'Open Agendex from Applications on macOS, or the Start menu on Windows.',
-            'Sign in with GitHub or Google — the flow opens in your system browser, not inside the app.',
+            'Your local plans open right away, with no account. To use the cloud, choose Sign in and continue with GitHub or Google — the flow opens in your system browser, not inside the app.',
             'If macOS asks for your login keychain password, or Windows warns about an unknown publisher, that is expected — see below.',
           ]}
         />
@@ -290,8 +290,8 @@ export function DownloadPage({ onBack, homeHref = '/' }: DownloadPageProps) {
             </h3>
             <Body>
               After you sign in, Agendex keeps a session token so you stay signed in between
-              launches. That token is a long-lived credential for your Cloud Pro account — not your
-              GitHub or Google password, and not other passwords in your keychain.
+              launches. That token is a long-lived credential for your Agendex cloud account — not
+              your GitHub or Google password, and not other passwords in your keychain.
             </Body>
           </div>
 
@@ -324,7 +324,7 @@ export function DownloadPage({ onBack, homeHref = '/' }: DownloadPageProps) {
               </li>
               <li>
                 <strong className="text-[var(--landing-text)]">Deny</strong> — Agendex cannot read a
-                saved session and will show the sign-in screen again.
+                saved session, so you are signed out of the cloud. Your local plans still work.
               </li>
             </ul>
           </div>

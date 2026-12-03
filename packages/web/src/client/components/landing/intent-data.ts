@@ -154,7 +154,7 @@ export function billingPlan(yearly: boolean) {
 export const FAQ_ITEMS = [
   {
     q: 'What is Agendex?',
-    a: 'An index of the plans and sessions your coding agents write. Search them, read them, trace them to commits, and optionally sync them to Cloud Pro.',
+    a: 'An index of the plans and sessions your coding agents write. Search them, read them, trace them to commits, and optionally sync them to the cloud.',
   },
   {
     q: 'Which agents work?',
@@ -162,7 +162,7 @@ export const FAQ_ITEMS = [
   },
   {
     q: 'Does my data leave my machine?',
-    a: 'Not unless you turn on sync. Synced plans go to your Cloud Pro account and stay private until you share one.',
+    a: 'Not unless you turn on sync. Synced plans go to your cloud account, hosted by us or by you, and stay private until you share one.',
   },
   {
     q: 'Can I start local and move to Cloud later?',
@@ -170,7 +170,7 @@ export const FAQ_ITEMS = [
   },
   {
     q: 'Do I have to pay?',
-    a: 'No. The local app is free and open source. Cloud Pro is $7 a month or $69 a year.',
+    a: 'No. Agendex is free and MIT licensed, including the cloud stack if you self-host it. Only our hosted cloud costs money: $7 a month or $69 a year.',
   },
   {
     q: 'How does sync work?',
@@ -178,7 +178,7 @@ export const FAQ_ITEMS = [
   },
   {
     q: 'Is there a desktop app?',
-    a: 'Yes, for Cloud Pro on macOS and Windows. It bundles the local server and the cloud dashboard. The Windows build is not code-signed yet, so SmartScreen warns on first run.',
+    a: 'Yes, free on macOS and Windows, no account needed. It bundles the local server and the dashboard; sign in to add the cloud. The Windows build is not code-signed yet, so SmartScreen warns on first run.',
   },
 ] as const;
 

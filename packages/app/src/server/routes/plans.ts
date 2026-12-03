@@ -10,6 +10,7 @@ import {
   setPlanValueOverride,
   openPlanRead,
   clearPlanRead,
+  create,
   getAgentStats,
   getFilePlanHistory,
   getFilePlanCounts,
@@ -36,6 +37,7 @@ import {
   scan,
   searchPlans,
   startWatching,
+  update,
   updateConfig,
   updatePlanAnnotationStatus,
   validatePlanAnnotationInput,
@@ -579,12 +581,41 @@ plans.delete('/plans/:id/annotations/:annotationId', async (c) => {
   return c.json({ ok: true });
 });
 
-plans.put('/plans/:id', (c) => {
-  return c.json({ error: 'Plan editing requires Cloud Pro' }, 403);
+const MAX_PLAN_TITLE_LENGTH = 200;
+
+// The dashboard edits with PATCH; PUT stays for API clients that used it before.
+plans.on(['PATCH', 'PUT'], '/plans/:id', async (c) => {
+  const plan = getIndexableById(c.req.param('id'));
+  if (!plan) return c.json({ error: 'not found' }, 404);
+  const body = await readObjectBody<{ content: unknown }>(c);
+  if (body instanceof Response) return body;
+  if (typeof body.content !== 'string' || !body.content.trim()) {
+    return c.json({ error: 'content required' }, 400);
+  }
+  if (!(await update(plan.id, body.content))) {
+    return c.json({ error: 'This plan is read-only' }, 403);
+  }
+  return c.json(getById(plan.id));
 });
 
-plans.post('/plans', (c) => {
-  return c.json({ error: 'Plan creation requires Cloud Pro' }, 403);
+plans.post('/plans', async (c) => {
+  const body = await readObjectBody<{ agent: unknown; title: unknown; content: unknown }>(c);
+  if (body instanceof Response) return body;
+  const { agent, title, content } = body;
+  if (typeof agent !== 'string' || typeof title !== 'string' || typeof content !== 'string') {
+    return c.json({ error: 'agent, title, and content are required' }, 400);
+  }
+  if (!title.trim() || !content.trim()) {
+    return c.json({ error: 'agent, title, and content are required' }, 400);
+  }
+  if (title.length > MAX_PLAN_TITLE_LENGTH || /[\r\n]/.test(title)) {
+    return c.json({ error: 'title must be a single line' }, 400);
+  }
+  // Only agents the index knows: an unknown name would land in YAML frontmatter verbatim.
+  if (!getAgentStats().some((stat) => stat.agent === agent)) {
+    return c.json({ error: 'unknown agent' }, 400);
+  }
+  return c.json(await create(agent, title.trim(), content.trim()), 201);
 });
 
 plans.get('/agents', (c) => {

@@ -19,7 +19,7 @@ export interface ApprovalSession {
   status: ApprovalStatus;
   feedback?: string;
   reviewedAt?: number;
-  /** OSS authenticates one local account token, not named cloud users. */
+  /** The local API authenticates one local account token, not named cloud users. */
   reviewedBy?: 'local-token';
   acknowledgedAt?: number;
 }
