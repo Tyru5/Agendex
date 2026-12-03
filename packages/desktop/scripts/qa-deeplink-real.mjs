@@ -185,7 +185,7 @@ async function main() {
     if (build.exitCode !== 0)
       throw new Error(`desktop build failed: ${build.stderr || build.stdout}`);
 
-    const vite = startManagedProcess('bun', ['run', '--cwd', 'packages/ee', 'dev:client'], {
+    const vite = startManagedProcess('bun', ['run', '--cwd', 'packages/cloud', 'dev:client'], {
       env: electronEnv(tempHome, qaBootstrapPath, qaStartupPath),
     });
     processes.push({ name: 'vite', process: vite });

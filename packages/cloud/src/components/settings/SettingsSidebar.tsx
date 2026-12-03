@@ -36,7 +36,7 @@ function Kbd({ children }: { children: React.ReactNode }) {
   );
 }
 
-const shortcuts = getAppShortcuts({ ee: true });
+const shortcuts = getAppShortcuts();
 
 export function SettingsSidebar({
   user,

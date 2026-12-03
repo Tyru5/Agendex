@@ -222,7 +222,7 @@ describe('cross-tab storage event resolution', () => {
 });
 
 describe('pre-paint theme-init scripts', () => {
-  const script = readFileSync(join(repoRoot, 'packages/ee/public/theme-init.js'), 'utf8');
+  const script = readFileSync(join(repoRoot, 'packages/cloud/public/theme-init.js'), 'utf8');
 
   const expectedLightIds = LIGHT_THEMES.map((t) => t.id).sort();
   const expectedDarkIds = DARK_THEMES.map((t) => t.id).sort();

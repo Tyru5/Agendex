@@ -14,7 +14,7 @@ export interface DashboardTourOptions {
 }
 
 /**
- * Guided tour of the EE dashboard. Steps for controls the current shell does
+ * Guided tour of the dashboard. Steps for controls the current shell does
  * not render are omitted up front so the progress count is accurate; the tour
  * engine still skips any target that is missing at runtime.
  */

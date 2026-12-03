@@ -230,13 +230,13 @@ same download-page update on disk (commit it with your next web deploy).
 
 ## Root commands
 
-| Command                                    | Purpose                           |
-| ------------------------------------------ | --------------------------------- |
-| `bun run desktop:dev`                      | Dev shell with renderer HMR       |
-| `bun run desktop:build`                    | Build EE client + Electron bundle |
-| `bun run desktop:dist:mac`                 | Build + unsigned macOS package    |
-| `bun run desktop:dist:win`                 | Build + unsigned Windows package  |
-| `bun run release:desktop:prepare -- 1.0.0` | Print release metadata            |
-| `bun run release:desktop:mac -- 1.0.0`     | Full local macOS release          |
-| `bun run release:desktop:win -- 1.0.0`     | Full local Windows release        |
-| `bash scripts/build-test-desktop.sh`       | Unsigned macOS smoke package      |
+| Command                                    | Purpose                                  |
+| ------------------------------------------ | ---------------------------------------- |
+| `bun run desktop:dev`                      | Dev shell with renderer HMR              |
+| `bun run desktop:build`                    | Build dashboard client + Electron bundle |
+| `bun run desktop:dist:mac`                 | Build + unsigned macOS package           |
+| `bun run desktop:dist:win`                 | Build + unsigned Windows package         |
+| `bun run release:desktop:prepare -- 1.0.0` | Print release metadata                   |
+| `bun run release:desktop:mac -- 1.0.0`     | Full local macOS release                 |
+| `bun run release:desktop:win -- 1.0.0`     | Full local Windows release               |
+| `bash scripts/build-test-desktop.sh`       | Unsigned macOS smoke package             |

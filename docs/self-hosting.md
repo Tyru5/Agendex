@@ -1,17 +1,17 @@
 # Self-Hosting Agendex
 
-This guide is for running the Agendex cloud stack (`packages/ee`) yourself with your own Convex deployment. If you only want Agendex on your own machine, use the local flow from the root [README](../README.md) instead; it does not require Convex, GitHub OAuth, or Stripe.
+This guide is for running the Agendex cloud stack (`packages/cloud`) yourself with your own Convex deployment. If you only want Agendex on your own machine, use the local flow from the root [README](../README.md) instead; it does not require Convex, GitHub OAuth, or Stripe.
 
 Self-hosting is for the cloud features: authentication, CLI sync, sharing, comments, tags, collections, plan history, and workspace members. A self-hosted deployment gets all of them for every signed-in user.
 
-> **Licensing note.** The EE stack in `packages/ee/` is MIT licensed like the rest of the repository. You can self-host it in production without an Agendex subscription.
+> **Licensing note.** The cloud stack in `packages/cloud/` is MIT licensed like the rest of the repository. You can self-host it in production without an Agendex subscription.
 
 ## Prerequisites
 
 - [Bun](https://bun.sh)
 - A [Convex](https://convex.dev) account
 - A GitHub OAuth app
-- A place to host the EE web dashboard
+- A place to host the web dashboard
 
 ## 1. Clone and install
 
@@ -23,13 +23,13 @@ bun install
 
 ## 2. Create a Convex project
 
-From `packages/ee`:
+From `packages/cloud`:
 
 ```bash
 npx convex dev
 ```
 
-This provisions a Convex deployment and writes `packages/ee/.env.local` with values like:
+This provisions a Convex deployment and writes `packages/cloud/.env.local` with values like:
 
 ```bash
 CONVEX_DEPLOYMENT=dev:your-deployment-name
@@ -46,13 +46,13 @@ VITE_CONVEX_SITE_URL=https://your-deployment.convex.site
 
 ## 4. Configure Convex environment variables
 
-In the [Convex dashboard](https://dashboard.convex.dev), configure these variables for the deployment used by `packages/ee/convex`.
+In the [Convex dashboard](https://dashboard.convex.dev), configure these variables for the deployment used by `packages/cloud/convex`.
 
 ### Backend and auth
 
 | Variable                      | Value                                                                                       |
 | ----------------------------- | ------------------------------------------------------------------------------------------- |
-| `SITE_URL`                    | Public EE dashboard URL, for example `https://agendex.yourdomain.com`                       |
+| `SITE_URL`                    | Public dashboard URL, for example `https://agendex.yourdomain.com`                          |
 | `APP_URL`                     | Canonical application URL, normally the same public dashboard URL                           |
 | `BETTER_AUTH_ENVIRONMENT`     | `production` for a hosted deployment; use `development` only for the documented local stack |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | Comma-separated exact owned origins; required in production                                 |
@@ -67,18 +67,18 @@ For a production deployment whose only public application is `https://agendex.yo
 
 Self-hosted deployments don't need billing. Leave `BILLING_ENABLED` unset and every signed-in user gets every feature, with no trial, plan selection, or Stripe setup. The hosted Agendex deployment sets `BILLING_ENABLED=1` to charge for accounts; only then are the Stripe variables below used.
 
-| Variable                  | Value                                   |
-| ------------------------- | --------------------------------------- |
-| `STRIPE_SECRET_KEY`       | Stripe secret key for the EE deployment |
-| `STRIPE_WEBHOOK_SECRET`   | Webhook secret for `/stripe/webhook`    |
-| `STRIPE_MONTHLY_PRICE_ID` | Stripe price ID for monthly plans       |
-| `STRIPE_YEARLY_PRICE_ID`  | Stripe price ID for yearly plans        |
+| Variable                  | Value                                      |
+| ------------------------- | ------------------------------------------ |
+| `STRIPE_SECRET_KEY`       | Stripe secret key for the cloud deployment |
+| `STRIPE_WEBHOOK_SECRET`   | Webhook secret for `/stripe/webhook`       |
+| `STRIPE_MONTHLY_PRICE_ID` | Stripe price ID for monthly plans          |
+| `STRIPE_YEARLY_PRICE_ID`  | Stripe price ID for yearly plans           |
 
 With `BILLING_ENABLED=1`, a user needs an active trial or subscription to use the cloud, and the Stripe variables above power checkout, the customer portal, and renewals.
 
-## 5. Configure EE client environment variables
+## 5. Configure dashboard client environment variables
 
-`npx convex dev` already writes `VITE_CONVEX_URL` and `VITE_CONVEX_SITE_URL` into `packages/ee/.env.local` for local development. For deployed EE builds, copy those same values into your hosting provider's environment settings and add `VITE_APP_URL` for the public site URL.
+`npx convex dev` already writes `VITE_CONVEX_URL` and `VITE_CONVEX_SITE_URL` into `packages/cloud/.env.local` for local development. For deployed dashboard builds, copy those same values into your hosting provider's environment settings and add `VITE_APP_URL` for the public site URL.
 
 Example local or hosted client env:
 
@@ -90,12 +90,12 @@ VITE_APP_URL=https://agendex.yourdomain.com
 
 `VITE_APP_URL` is optional but recommended so share links point at the correct public site.
 
-## 6. Deploy the EE web dashboard
+## 6. Deploy the web dashboard
 
 ### Vercel
 
 1. Import the repo into Vercel.
-2. Set **Root Directory** to `packages/ee`.
+2. Set **Root Directory** to `packages/cloud`.
 3. Set **Build Command** to `bun run build`.
 4. Set **Output Directory** to `dist`.
 5. Add the `VITE_*` variables above.
@@ -104,7 +104,7 @@ VITE_APP_URL=https://agendex.yourdomain.com
 ### Other platforms
 
 ```bash
-cd packages/ee
+cd packages/cloud
 bun run build
 ```
 
@@ -112,7 +112,7 @@ Serve `dist/` as a static site.
 
 ## 7. Deploy Convex to production
 
-From `packages/ee`:
+From `packages/cloud`:
 
 ```bash
 npx convex deploy
@@ -155,32 +155,32 @@ See [`packages/cli/README.md`](../packages/cli/README.md) for daemon polling int
 
 ## Cleaning up existing low-value cloud plans
 
-If your deployment already has low-value rows indexed before filtering improved, use the internal Convex cleanup functions in `packages/ee/convex/planCleanup.ts`. Set `PLAN_CLEANUP_ADMIN_TOKEN` on the deployment, run `auditLowValuePlans` (dry-run) via `npx convex run`, review the summary, then run `cleanupLowValuePlans` in batches. Details and examples are in [`packages/ee/convex/README.md`](../packages/ee/convex/README.md#maintainer-cleanup-existing-rows).
+If your deployment already has low-value rows indexed before filtering improved, use the internal Convex cleanup functions in `packages/cloud/convex/planCleanup.ts`. Set `PLAN_CLEANUP_ADMIN_TOKEN` on the deployment, run `auditLowValuePlans` (dry-run) via `npx convex run`, review the summary, then run `cleanupLowValuePlans` in batches. Details and examples are in [`packages/cloud/convex/README.md`](../packages/cloud/convex/README.md#maintainer-cleanup-existing-rows).
 
-## Local EE development
+## Local cloud development
 
-To develop the EE stack locally from this repo, run all three processes:
+To develop the cloud stack locally from this repo, run all three processes:
 
 ```bash
-# from packages/ee
+# from packages/cloud
 npx convex dev
 
 # from repo root
 bun run dev
 
 # from repo root
-bun run dev:client:ee
+bun run dev:client
 ```
 
 Ports and routing:
 
 - Local API server: `http://localhost:4890`
-- EE Vite client: `http://localhost:5174`
+- Dashboard Vite client: `http://localhost:5174`
 - Dashboard client `/api` requests proxy to the local API on `:4890`
 
 ## Maintainer billing notes
 
 - Stripe webhooks are registered at `/stripe/webhook`.
-- Subscription state is synchronized through Convex HTTP handlers in `packages/ee/convex/http.ts` and mutations in `packages/ee/convex/subscriptions.ts`.
-- Plan history is stored in the `planVersions` table and implemented in `packages/ee/convex/planVersions.ts`.
+- Subscription state is synchronized through Convex HTTP handlers in `packages/cloud/convex/http.ts` and mutations in `packages/cloud/convex/subscriptions.ts`.
+- Plan history is stored in the `planVersions` table and implemented in `packages/cloud/convex/planVersions.ts`.
 - Billing runs only when `BILLING_ENABLED=1`, which is meant for the hosted Agendex deployment. Self-hosted and local usage never need it.

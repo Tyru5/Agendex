@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$repo_root/packages/ee"
+cd "$repo_root/packages/cloud"
 
 : "${AGENDEX_EE_PUBLIC_URL:?Configure AGENDEX_EE_PUBLIC_URL in Amp project environment variables}"
 

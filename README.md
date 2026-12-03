@@ -9,13 +9,13 @@ Agendex is a Bun workspaces monorepo:
 - `packages/shared` - shared domain logic, types, config, scanning, watcher, setup helpers, and daemon status helpers
 - `packages/app` - local API server (`@agendex/app`, Hono) that also serves the built dashboard
 - `packages/web` - shared React/web UI package used by the dashboard
-- `packages/ee` - the dashboard client (`@agendex/ee`) and the Convex backend for cloud features: auth, sync, sharing, comments, and hosted billing
+- `packages/cloud` - the dashboard client (`@agendex/cloud`) and the Convex backend for cloud features: auth, sync, sharing, comments, and hosted billing
 - `packages/cli` - CLI (`agendex-cli`) for login, sync, daemon, and status workflows
 - `packages/desktop` - Electron app with an embedded local API and app-owned cloud sync worker
 
 ## Features
 
-Agendex is free and open source, and every feature is available to everyone. You can run the local app, the desktop app, and the CLI on your own machine, and self-host the cloud stack (`packages/ee`) with your own Convex deployment. The only paid offering is the optional hosted cloud, where Agendex runs that stack for you.
+Agendex is free and open source, and every feature is available to everyone. You can run the local app, the desktop app, and the CLI on your own machine, and self-host the cloud stack (`packages/cloud`) with your own Convex deployment. The only paid offering is the optional hosted cloud, where Agendex runs that stack for you.
 
 ### On your machine (no account)
 
@@ -160,7 +160,7 @@ Run these in separate terminals:
 bun run dev
 
 # Dashboard client with HMR (http://agendex.localhost:5174)
-bun run dev:client:ee
+bun run dev:client
 ```
 
 Or run `bun run build` once and open `http://localhost:4890`, where the API server serves the built dashboard.
@@ -207,11 +207,11 @@ From repo root:
 
 ```bash
 bun run dev                 # run the local API server (@agendex/app) on :4890
-bun run dev:client:ee       # run the dashboard client on :5174
+bun run dev:client       # run the dashboard client on :5174
 bun run build               # build the dashboard client the API server and desktop serve
 bun run build:cloud         # deploy Convex and build the hosted dashboard
 bun run desktop:dev         # run Electron with renderer HMR
-bun run desktop:build       # build the EE client and Electron bundles
+bun run desktop:build       # build the dashboard client and Electron bundles
 bun run desktop:dist:mac    # build an unsigned macOS package
 bun run desktop:dist:win    # build an unsigned Windows package
 
@@ -469,11 +469,11 @@ Common environment variables:
   - `AGENDEX_WATCHER_REFRESH_INTERVAL_MS` - watch-path rediscovery interval (daemon; `0` disables)
   - `AGENDEX_DISABLE_LOCAL_IP=1` - omit local IP from sync provenance metadata
   - `AGENDEX_DISABLE_GIT_CONTEXT=1` - omit Git repository, branch, and commit context from sync/upload metadata
-- EE client:
+- Dashboard client:
   - `VITE_CONVEX_URL`
   - `VITE_CONVEX_SITE_URL`
   - optional `VITE_APP_URL`
-- EE backend/auth:
+- Cloud backend/auth:
   - `SITE_URL`
   - `APP_URL`
   - `BETTER_AUTH_BASE_URL` - optional public auth origin override for proxied/tunneled deployments
@@ -490,26 +490,26 @@ When the local Convex site is exposed through a stable same-origin proxy, set
 `BETTER_AUTH_BASE_URL` to that public application origin so OAuth callbacks do
 not point at Convex's private loopback URL.
 
-- EE billing (only when `BILLING_ENABLED=1`, which the hosted deployment sets; unset, every signed-in user gets every feature):
+- Cloud billing (only when `BILLING_ENABLED=1`, which the hosted deployment sets; unset, every signed-in user gets every feature):
   - `BILLING_ENABLED`
   - `STRIPE_SECRET_KEY`
   - `STRIPE_WEBHOOK_SECRET`
   - `STRIPE_MONTHLY_PRICE_ID`
   - `STRIPE_YEARLY_PRICE_ID`
 
-## EE / Cloud Development
+## Cloud Development
 
-The EE stack can run locally without a Convex account. Start an isolated local backend in anonymous agent mode and leave it running:
+The cloud stack can run locally without a Convex account. Start an isolated local backend in anonymous agent mode and leave it running:
 
 ```bash
-cd packages/ee
+cd packages/cloud
 CONVEX_AGENT_MODE=anonymous npx convex dev
 ```
 
-On first startup, Convex writes `packages/ee/.env.local` with local client and site URLs. In another shell, configure the local deployment:
+On first startup, Convex writes `packages/cloud/.env.local` with local client and site URLs. In another shell, configure the local deployment:
 
 ```bash
-cd packages/ee
+cd packages/cloud
 CONVEX_AGENT_MODE=anonymous npx convex env set BETTER_AUTH_SECRET "$(openssl rand -base64 32)"
 CONVEX_AGENT_MODE=anonymous npx convex env set SITE_URL http://agendex.localhost:5174
 CONVEX_AGENT_MODE=anonymous npx convex env set APP_URL http://agendex.localhost:5174
@@ -524,7 +524,7 @@ bun run dev
 ```
 
 ```bash
-bun run dev:client:ee
+bun run dev:client
 ```
 
 This gives you:
@@ -532,16 +532,16 @@ This gives you:
 - Local Convex API on `http://127.0.0.1:3210`
 - Local Convex HTTP/auth routes on `http://127.0.0.1:3211`
 - Local API on `http://localhost:4890`
-- EE Vite client on `http://agendex.localhost:5174`
-- `/api` requests from the EE client proxied to the local API on `:4890`
+- Dashboard Vite client on `http://agendex.localhost:5174`
+- `/api` requests from the dashboard client proxied to the local API on `:4890`
 
 The landing, dashboard, and sign-in pages work without OAuth credentials, but login is GitHub/Google OAuth only. To complete a local login, configure the matching client ID/secret as Convex deployment environment variables and use `http://127.0.0.1:3211/api/auth/callback/github` or `http://127.0.0.1:3211/api/auth/callback/google` as the OAuth callback. Stripe variables are only needed for billing flows.
 
-For self-hosting, production auth setup, and maintainer-level EE billing notes, see [docs/self-hosting.md](./docs/self-hosting.md).
+For self-hosting, production auth setup, and maintainer-level billing notes, see [docs/self-hosting.md](./docs/self-hosting.md).
 
 ## License
 
-Agendex is available under the [MIT](./LICENSE) license. That covers the whole repository, including `packages/ee`.
+Agendex is available under the [MIT](./LICENSE) license. That covers the whole repository, including `packages/cloud`.
 
 ### Recover classifier-filtered plans
 

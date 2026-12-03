@@ -78,7 +78,7 @@ function TermsContent() {
           "Service"), and subscriptions to the Service.
         </Body>
         <Callout>
-          The Agendex software, including the code in <code>packages/ee/</code>, is open source
+          The Agendex software, including the code in <code>packages/cloud/</code>, is open source
           under the MIT license (see <TextLink href={GITHUB_URL}>GitHub</TextLink>). Running it
           yourself, locally or self-hosted, does not require a subscription or acceptance of these
           Terms. These Terms apply only to the Service operated by Agendex, not to infrastructure or

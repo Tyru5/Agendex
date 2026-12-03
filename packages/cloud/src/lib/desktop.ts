@@ -84,7 +84,7 @@ export type DesktopDaemonState =
  * Desktop (Electron) integration bridge.
  *
  * The Electron preload exposes `window.agendexDesktop` via `contextBridge`. When
- * present, the EE client runs inside the desktop app and authenticates against
+ * present, the dashboard client runs inside the desktop app and authenticates against
  * the cloud using a session token obtained through the system-browser loopback
  * login flow (mirrors `agendex login` in the CLI). The token is used as a Bearer
  * credential, and the Convex deployment URLs are derived from the Convex site

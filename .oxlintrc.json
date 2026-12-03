@@ -18,8 +18,8 @@
     "coverage/**",
     "packages/cli/.release/**",
     "**/convex/_generated/**",
-    "packages/ee/**/skills/convex*",
-    "packages/ee/**/skills/convex*/**",
+    "packages/cloud/**/skills/convex*",
+    "packages/cloud/**/skills/convex*/**",
     "packages/web/src/client/dist/**"
   ],
   "rules": {

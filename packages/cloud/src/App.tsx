@@ -1858,7 +1858,7 @@ function useDashboardMain({
           agents={agents}
           plans={allPlans}
           onSelectPlan={onSelectRelatedPlan}
-          shortcuts={getAppShortcuts({ ee: true }).filter(
+          shortcuts={getAppShortcuts().filter(
             (shortcut) => onToggleChart || shortcut.id !== 'chart',
           )}
           planViewMode={planViewMode}

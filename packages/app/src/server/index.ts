@@ -21,8 +21,8 @@ const { app, ready } = buildAgendexApp({
     app.use(
       '/*',
       serveStatic({
-        // The dashboard client is built by packages/ee (`bun run build`).
-        root: '../ee/dist',
+        // The dashboard client is built by packages/cloud (`bun run build`).
+        root: '../cloud/dist',
         onFound: (path, c) => {
           // `/` resolves to index.html, which must never be cached.
           c.header(
@@ -35,7 +35,7 @@ const { app, ready } = buildAgendexApp({
     app.get(
       '/*',
       serveStatic({
-        path: '../ee/dist/index.html',
+        path: '../cloud/dist/index.html',
         onFound: (_path, c) => {
           c.header('Cache-Control', 'no-store');
         },

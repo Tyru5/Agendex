@@ -7,7 +7,7 @@ name: Release Desktop UI
 #
 # Shell-level changes (main process, preload, IPC) still require a full
 # desktop-release run. When the UI starts depending on new shell capabilities,
-# bump minShellVersion in packages/ee/ui-bundle.config.json in the same PR.
+# bump minShellVersion in packages/cloud/ui-bundle.config.json in the same PR.
 
 on:
   workflow_dispatch:
@@ -100,7 +100,7 @@ jobs:
       # signing key; only the packaging step that signs the manifest sees it.
       - name: Build the UI
         if: ${{ inputs.pin_to_shipped != true }}
-        run: bun run --cwd ./packages/ee build
+        run: bun run --cwd ./packages/cloud build
 
       - name: Package and sign the UI bundle
         if: ${{ inputs.pin_to_shipped != true }}
@@ -114,9 +114,9 @@ jobs:
           UI_BUNDLE_SIGNING_KEY: ${{ secrets.UI_BUNDLE_SIGNING_KEY }}
         run: |
           set -euo pipefail
-          mkdir -p packages/ee/ui-release
+          mkdir -p packages/cloud/ui-release
           revision="$(git log -1 --format=%ct)"
-          min_shell="$(node -p "require('./packages/ee/ui-bundle.config.json').minShellVersion")"
+          min_shell="$(node -p "require('./packages/cloud/ui-bundle.config.json').minShellVersion")"
           node -e "
             const fs = require('node:fs');
             const manifest = {
@@ -125,16 +125,16 @@ jobs:
               minShellVersion: process.argv[2],
               pinToShipped: true,
             };
-            fs.writeFileSync('packages/ee/ui-release/ui-manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+            fs.writeFileSync('packages/cloud/ui-release/ui-manifest.json', JSON.stringify(manifest, null, 2) + '\n');
           " "$revision" "$min_shell"
           node -e "
             const { createPrivateKey, sign } = require('node:crypto');
             const fs = require('node:fs');
             const key = createPrivateKey(process.env.UI_BUNDLE_SIGNING_KEY);
-            const path = 'packages/ee/ui-release/ui-manifest.json';
+            const path = 'packages/cloud/ui-release/ui-manifest.json';
             fs.writeFileSync(path + '.sig', sign(null, fs.readFileSync(path), key));
           "
-          cat packages/ee/ui-release/ui-manifest.json
+          cat packages/cloud/ui-release/ui-manifest.json
 
       # Catches a mangled secret (stray whitespace, wrong key type) before the
       # assets go live, rather than leaving every client silently rejecting them.
@@ -147,8 +147,8 @@ jobs:
             const { createPrivateKey, createPublicKey, verify } = require('node:crypto');
             const fs = require('node:fs');
             const pub = createPublicKey(createPrivateKey(process.env.UI_BUNDLE_SIGNING_KEY));
-            const manifest = fs.readFileSync('packages/ee/ui-release/ui-manifest.json');
-            const signature = fs.readFileSync('packages/ee/ui-release/ui-manifest.json.sig');
+            const manifest = fs.readFileSync('packages/cloud/ui-release/ui-manifest.json');
+            const signature = fs.readFileSync('packages/cloud/ui-release/ui-manifest.json.sig');
             if (!verify(null, manifest, pub, signature)) {
               console.error('::error::manifest signature did not verify against the signing key');
               process.exit(1);
@@ -159,10 +159,10 @@ jobs:
           "
 
       - name: List assets
-        run: ls -lah packages/ee/ui-release
+        run: ls -lah packages/cloud/ui-release
 
       - name: Upload to the UI channel
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "$UI_CHANNEL_TAG" packages/ee/ui-release/* --clobber
+        run: gh release upload "$UI_CHANNEL_TAG" packages/cloud/ui-release/* --clobber

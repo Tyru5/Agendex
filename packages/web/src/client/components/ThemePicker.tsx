@@ -76,7 +76,7 @@ type ThemeFilter = 'all' | 'dark' | 'light';
 
 /**
  * Compact, grouped theme picker (System, Light, Dark) with color swatches.
- * Shared by the OSS topbar ThemeToggle and the EE account/sign-in popovers.
+ * Shared by the topbar ThemeToggle and the account and sign-in popovers.
  */
 export function ThemePickerList({
   onSelect,

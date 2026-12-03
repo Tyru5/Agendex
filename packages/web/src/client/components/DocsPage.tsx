@@ -636,7 +636,7 @@ export function DocsPage({ onBack, homeHref = '/' }: DocsPageProps) {
 
           <SubpageSection id="activity-brief" title="Activity brief">
             <Body>
-              In the EE dashboard, open the activity brief from the top bar or press{' '}
+              In the dashboard, open the activity brief from the top bar or press{' '}
               <InlineCode>Cmd/Ctrl+Shift+B</InlineCode>. It groups recent plan activity and
               checklist progress since your last read, up to 7 days back; your first brief covers
               the past 24 hours. Open a listed plan for details, then mark the brief read when you

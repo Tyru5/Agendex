@@ -1,4 +1,4 @@
-# Agendex EE Convex Backend
+# Agendex Cloud Convex Backend
 
 This directory contains the Convex backend for Agendex Cloud. It powers authentication, subscription state for the hosted deployment, share links, comments, cloud plan storage, plan history, and the CLI sync endpoints used by the daemon and one-shot sync flows.
 
@@ -15,7 +15,7 @@ This directory contains the Convex backend for Agendex Cloud. It powers authenti
 - `http.ts` - registers auth routes, Stripe webhook handling, and CLI HTTP endpoints
 - `subscriptions.ts` - trial start and skip flows, checkout and portal sessions, and webhook-driven subscription sync
 - `cli.ts` - cloud plan upsert flow, token refresh, daemon heartbeat writes, and daemon status queries (clients authenticate with a session token from `agendex login`; open the dashboard in a browser with `agendex open`; the CLI keeps `cloudToken` and `convexUrl` under `~/.agendex`, or `~/.agendex-dev` when using `agendex --dev` / `AGENDEX_DEV=1` — see `packages/cli/README.md`)
-- `plans.ts` - EE plan retrieval helpers and shared plan access
+- `plans.ts` - Cloud plan retrieval helpers and shared plan access
 - `planSessionCost.ts` - observed session usage from complete, deduplicated 90-day daemon snapshots for the plan owner; unavailable when session identity or snapshots cannot support attribution
 - `filePlanMentionIndex.ts` - refreshes visible synced file mentions on plan changes, with a 512-reference limit per plan
 - `filePlanMentions.ts` - paginated file lookup, capped related-plan counts, indexing status, and batched backfill for existing plans
@@ -27,7 +27,7 @@ This directory contains the Convex backend for Agendex Cloud. It powers authenti
 - `sharing.ts` - create and revoke share links
 - `comments.ts` - read, create, and delete plan comments
 - `teamReviews.ts` - revision-bound workspace review requests, decisions, unread markers, and paginated inboxes; see [team review requests](../../../docs/team-review-requests.md)
-- `collections.ts` - collection-level EE feature logic
+- `collections.ts` - collection-level feature logic
 - `tags.ts` and `planTags.ts` - tag and plan-tag feature support
 - `entitlements.ts` - account checks; they always pass unless `BILLING_ENABLED=1`
 - `schema.ts` - table definitions and indexes
@@ -55,7 +55,7 @@ For an orb or tunnel that proxies `/api/auth` to the local Convex site, set
 `BETTER_AUTH_BASE_URL` to the public application origin. Register
 `<BETTER_AUTH_BASE_URL>/api/auth/callback/google` as the Google OAuth redirect URI.
 
-### EE client configuration
+### dashboard client configuration
 
 - `VITE_CONVEX_URL`
 - `VITE_CONVEX_SITE_URL`
@@ -102,7 +102,7 @@ For deployments that already accumulated low-value plans before filtering tighte
 
 Both require `PLAN_CLEANUP_ADMIN_TOKEN` to be set on the Convex deployment and passed as `adminToken` in the function args. Paginate with `cursor` / `continueCursor` until `isDone` is true. Review dry-run output before running apply.
 
-Example (from `packages/ee`, after setting the env var on the deployment):
+Example (from `packages/cloud`, after setting the env var on the deployment):
 
 ```bash
 npx convex env set PLAN_CLEANUP_ADMIN_TOKEN "$(openssl rand -base64 32)"
@@ -125,27 +125,27 @@ npx convex run planCleanup:cleanupCodexSubagentPlans '{"adminToken":"<token>","t
 Use the cloud stack together with the local API server:
 
 ```bash
-# from packages/ee
+# from packages/cloud
 npx convex dev
 
 # from repo root
 bun run dev
 
 # from repo root
-bun run dev:client:ee
+bun run dev:client
 ```
 
 That gives you:
 
-- Convex backend watching `packages/ee/convex`
+- Convex backend watching `packages/cloud/convex`
 - Local API on `http://localhost:4890`
-- EE UI on `http://localhost:5174`
+- Dashboard UI on `http://localhost:5174`
 - `/api` requests from the dashboard proxied to the local API
 
 For self-hosted CLI logins, pass `--url` explicitly. The current in-repo CLI auth source defaults to `http://localhost:5174` unless overridden.
 
 ## Deployment Notes
 
-- Run `npx convex deploy` from `packages/ee` to deploy the backend.
+- Run `npx convex deploy` from `packages/cloud` to deploy the backend.
 - Treat `_generated/` as Convex-managed output.
 - Keep this README focused on Agendex-specific behavior and operational details rather than generic Convex examples.
