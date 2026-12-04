@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 import { is } from '@electron-toolkit/utils';
-import { BrowserWindow, shell } from 'electron';
+import { BrowserWindow, desktopCapturer, shell } from 'electron';
 import { createNavigationGuard, shouldOpenWindowExternally } from './desktop-navigation.ts';
 import { installDesktopForceReloadShortcut } from './desktop-reload.ts';
+import { installSystemAudioCapture } from './desktop-system-audio.ts';
 import { installDesktopPageZoomShortcuts } from './desktop-zoom.ts';
 import { loadWithRetry } from './window-loader.ts';
 
@@ -56,6 +57,10 @@ export function createDesktopWindow(getAppUrl: () => string, onClosed: () => voi
   // layouts. Handle the actual key input at the window boundary as a fallback.
   installDesktopForceReloadShortcut(window.webContents);
   installDesktopPageZoomShortcuts(window.webContents);
+  // Keep in step with `systemAudioLoopback` in the preload.
+  if (process.platform === 'win32') {
+    installSystemAudioCapture(window.webContents.session, desktopCapturer, getAppUrl);
+  }
 
   // View-menu / shortcut zoom does not reliably fire DOM `resize`; forward the
   // factor so the renderer can keep the page-zoom indicator in sync.

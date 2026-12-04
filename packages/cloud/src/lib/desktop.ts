@@ -93,6 +93,12 @@ export type DesktopDaemonState =
 
 export interface AgendexDesktopBridge {
   readonly isDesktop: true;
+  /**
+   * `getDisplayMedia({ audio: true })` returns the system audio output, which
+   * the plan outline waveform follows. Read in packages/web; absent before this
+   * shell feature and off outside Windows.
+   */
+  readonly systemAudioLoopback?: boolean;
   readonly cloudToken: string | null;
   readonly convexSiteUrl: string | null;
   login: (provider?: DesktopAuthProvider) => Promise<boolean>;

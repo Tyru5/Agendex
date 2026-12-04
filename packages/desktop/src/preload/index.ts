@@ -160,6 +160,8 @@ function injectDesktopPrefs() {
 // credential by the dashboard client) plus the system-browser login/logout flows.
 const agendexDesktop = {
   isDesktop: true as const,
+  /** `getDisplayMedia({ audio: true })` returns the system audio output (Windows only; see desktop-system-audio.ts). */
+  systemAudioLoopback: process.platform === 'win32',
   cloudToken: bootstrap.cloudToken,
   convexSiteUrl: bootstrap.convexSiteUrl,
   login: async (provider?: DesktopAuthProvider): Promise<boolean> => {

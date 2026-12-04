@@ -9290,6 +9290,13 @@ body:has(> * > * > .landing-page) {
   }
 }
 
+/* The desktop app hears the music: each tick follows its frequency band
+   (`--wave-level`, 0 to 1, set every frame by useAudioLevels). */
+.plan-outline-dock[data-audio="live"]:not([data-hovered]) .plan-outline-tick {
+  animation: none;
+  scale: calc(1 + var(--wave-level, 0) * 2.4) 1;
+}
+
 .plan-outline-preview {
   position: absolute;
   left: 40px;
@@ -9341,6 +9348,7 @@ body:has(> * > * > .landing-page) {
 
   .plan-outline-dock[data-audio]:not([data-hovered]) .plan-outline-tick {
     animation: none;
+    scale: none;
   }
 }
 

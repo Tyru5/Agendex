@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
+import { useAudioLevels } from '../hooks/useAudioLevels.ts';
 import { useNowPlaying } from '../hooks/useNowPlaying.ts';
 import { useScrollSpy } from '../hooks/useScrollSpy.ts';
 import { useMediaQuery, useReducedMotion } from './landing/useMediaQuery.ts';
@@ -62,6 +63,9 @@ export function PlanOutline({ entries, hidden }: PlanOutlineProps) {
   const reducedMotion = useReducedMotion();
   const musicPlaying = useNowPlaying(!hidden && !narrow && !reducedMotion);
   const dockRef = useRef<HTMLElement | null>(null);
+  const railRef = useRef<HTMLButtonElement | null>(null);
+  // Where the desktop app can hear the music, each tick follows a frequency band instead of the canned wave.
+  const audioLive = useAudioLevels(railRef, musicPlaying);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [dockLeft, setDockLeft] = useState(12);
   const activeIndex = Math.max(
@@ -148,13 +152,14 @@ export function PlanOutline({ entries, hidden }: PlanOutlineProps) {
       className="plan-outline-dock"
       data-hovered={hoveredIndex === null ? undefined : 'true'}
       data-hidden={hidden || undefined}
-      data-audio={musicPlaying || undefined}
+      data-audio={musicPlaying ? (audioLive ? 'live' : 'wave') : undefined}
       aria-label="Plan outline"
       aria-hidden={hidden || undefined}
       style={style}
       onMouseLeave={() => setHoveredIndex(null)}
     >
       <button
+        ref={railRef}
         type="button"
         className="plan-outline-rail"
         aria-label="Plan outline. Use arrow keys to choose a section and Enter to navigate."
