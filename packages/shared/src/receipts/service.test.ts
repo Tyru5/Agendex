@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import * as gitHistory from './git-history.ts';
 import { clearPathResolveCache } from '../services/path-resolve.ts';
 import { getFilePlanCounts, getFilePlanHistory } from '../services/file-plan-history.ts';
 import * as planService from '../services/plan-service.ts';
@@ -534,6 +535,104 @@ describe('getPlanReceipt on a real repository', () => {
       expect(second.status).toBe('in-progress');
     } finally {
       setSystemTime();
+    }
+  });
+});
+
+describe('receipt history reuse', () => {
+  afterEach(() => setSystemTime());
+
+  function refresh(plan: Plan) {
+    setSystemTime(new Date(Date.now() + 6_000));
+    return getPlanReceipt(plan);
+  }
+
+  test('refreshes mentions and attribution but only rereads history for a new window or state', async () => {
+    const start = Date.now() - DAY;
+    write('src/a.ts');
+    commitAll('initial', start - HOUR);
+    write('src/a.ts', 'implemented\n');
+    commitAll('change a', start + HOUR);
+    const plan = makePlan('p', 'Add `Button.tsx`.', start);
+    const reads = spyOn(gitHistory, 'readRepoHistory');
+    try {
+      expect((await getPlanReceipt(plan)).files.missing).toEqual(['Button.tsx']);
+      write('src/Button.tsx');
+      expect((await refresh(plan)).files.uncommitted).toEqual(['src/Button.tsx']);
+      unlinkSync(join(repo, 'src/Button.tsx'));
+      expect((await refresh(plan)).status).toBe('planned');
+      plan.content = 'Change `src/a.ts`.';
+      expect((await getPlanReceipt(plan)).status).toBe('landed');
+      expect(reads).toHaveBeenCalledTimes(1);
+
+      plan.createdAt = new Date(start + 1);
+      await getPlanReceipt(plan);
+      expect(reads).toHaveBeenCalledTimes(2);
+      plan.createdAt = new Date(start + 2 * HOUR);
+      expect((await getPlanReceipt(plan)).status).toBe('planned');
+      write('src/a.ts', 'revised\n');
+      commitAll('change again', start + 3 * HOUR);
+      expect((await refresh(plan)).status).toBe('landed');
+      expect(reads).toHaveBeenCalledTimes(4);
+      clearPlanReceiptCache();
+      await Promise.all([getPlanReceipt(plan), getPlanReceipt(plan)]);
+      expect(reads).toHaveBeenCalledTimes(5);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  test('deepening and replacing commits change attribution without moving HEAD or branches', async () => {
+    const start = Date.now() - DAY;
+    write('src/a.ts');
+    commitAll('initial', start - HOUR);
+    write('src/b.ts');
+    const middle = commitAll('add b', start + HOUR);
+    write('src/c.ts');
+    commitAll('add c', start + 2 * HOUR);
+    const clone = join(baseDir, 'shallow');
+    git(baseDir, ['clone', '-q', '--no-local', '--depth=1', repo, clone]);
+    const plan = makePlan('p', 'Change `src/a.ts`.', start, clone);
+    // Git treats the shallow boundary commit as introducing every file in its tree.
+    expect((await getPlanReceipt(plan)).commits[0]?.subject).toBe('add c');
+    git(clone, ['fetch', '-q', '--deepen=1']);
+    expect((await refresh(plan)).commits[0]?.subject).toBe('add b');
+    git(clone, ['fetch', '-q', '--unshallow']);
+    expect((await refresh(plan)).status).toBe('planned');
+    git(clone, ['replace', '--graft', middle]);
+    expect((await refresh(plan)).commits[0]?.subject).toBe('add b');
+    git(clone, ['replace', '-d', middle]);
+    expect((await refresh(plan)).status).toBe('planned');
+  });
+
+  test('does not retain failed reads or history read across a ref change', async () => {
+    const start = Date.now() - DAY;
+    write('src/a.ts');
+    commitAll('initial', start - HOUR);
+    const plan = makePlan('p', 'Change `src/a.ts`.', start);
+    const read = gitHistory.readRepoHistory;
+    const reads = spyOn(gitHistory, 'readRepoHistory');
+    try {
+      reads.mockRejectedValueOnce(new Error('Git unavailable'));
+      expect((await getPlanReceipt(plan)).unavailableReason).toBe('git-unavailable');
+      setSystemTime(new Date(Date.now() + 31_000));
+      reads.mockImplementationOnce((...args) => {
+        git(repo, ['branch', 'temporary']);
+        return read(...args);
+      });
+      expect((await getPlanReceipt(plan)).status).toBe('planned');
+      git(repo, ['branch', '-D', 'temporary']);
+      reads.mockImplementationOnce((...args) => {
+        const pending = read(...args);
+        clearPlanReceiptCache();
+        return pending;
+      });
+      await getPlanReceipt(plan);
+      expect(reads).toHaveBeenCalledTimes(3);
+      await getPlanReceipt(plan);
+      expect(reads).toHaveBeenCalledTimes(4);
+    } finally {
+      reads.mockRestore();
     }
   });
 });
