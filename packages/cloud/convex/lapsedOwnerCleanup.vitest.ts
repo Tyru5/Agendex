@@ -51,7 +51,7 @@ async function insertSubscription(t: TestConvex, userId: string, status: 'active
 async function insertPlan(
   t: TestConvex,
   ownerId: string,
-  metadata?: Record<string, unknown>,
+  metadata?: unknown,
 ): Promise<Id<'plans'>> {
   return t.run(async (ctx) => {
     const now = Date.now();
@@ -64,7 +64,7 @@ async function insertPlan(
       version: 1,
       createdAt: now,
       updatedAt: now,
-      ...(metadata ? { metadata } : {}),
+      ...(metadata !== undefined ? { metadata } : {}),
     });
   });
 }
@@ -207,6 +207,50 @@ test('deleteMyPlansBySource works without a subscription and resumes from its cu
   expect(deleted).toBe(matching.length);
   const remaining = await t.run((ctx) => ctx.db.query('plans').collect());
   expect(remaining.map((plan) => plan._id).sort()).toEqual([...others].sort());
+});
+
+test('deleteMyPlansBySource skips unrelated metadata without reading it', async () => {
+  const t = convexTest({ schema, modules, transactionLimits: { bytesRead: 64 * 1024 } });
+  const owner = t.withIdentity({ subject: 'owner' });
+  const customDir = 'C:/notes';
+  // Even one unrelated row can exceed the test's read limit.
+  await insertPlan(t, 'owner', { source: 'x'.repeat(900_000), customDir });
+  for (const metadata of [
+    undefined,
+    null,
+    'custom-dir',
+    { source: ['custom-dir'], customDir },
+    { source: { name: 'custom-dir' }, customDir },
+    { source: 'adapter', customDir },
+    { source: 'custom-dir', customDir: 42 },
+  ]) {
+    await insertPlan(t, 'owner', metadata);
+  }
+  const target = { source: 'custom-dir', customDir: 'C:\\notes\\' };
+  const foreign = await insertPlan(t, 'other', target);
+  const match = await insertPlan(t, 'owner', target);
+
+  await expect(
+    owner.mutation(api.plans.deleteMyPlansBySource, { customDir, cursor: 0 }),
+  ).resolves.toEqual({ deleted: 1, done: true });
+  expect(await t.run((ctx) => ctx.db.get(match))).toBeNull();
+  expect(await t.run((ctx) => ctx.db.get(foreign))).not.toBeNull();
+  await expect(owner.mutation(api.plans.deleteMyPlansBySource, { customDir })).resolves.toEqual({
+    deleted: 0,
+    done: true,
+  });
+});
+
+test('retrying an interrupted source removal from zero only deletes the remaining plans', async () => {
+  const t = make();
+  const owner = t.withIdentity({ subject: 'owner' });
+  const customDir = '/plans/a';
+  for (let i = 0; i < 4; i++) await insertPlan(t, 'owner', { source: 'custom-dir', customDir });
+
+  const remove = () => owner.mutation(api.plans.deleteMyPlansBySource, { customDir, cursor: 0 });
+  await expect(remove()).resolves.toMatchObject({ deleted: 3, done: false });
+  await expect(remove()).resolves.toEqual({ deleted: 1, done: true });
+  await expect(remove()).resolves.toEqual({ deleted: 0, done: true });
 });
 
 async function drainDeleteBySource(
