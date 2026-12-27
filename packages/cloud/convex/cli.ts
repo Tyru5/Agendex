@@ -50,6 +50,7 @@ import {
 import { stripLocalIpFromMetadata } from './privacy';
 import { resolvePublishedPlansOwnerId } from './plans';
 import { hasActiveSubscriptionForUserId } from './subscriptions';
+import schema from './schema';
 
 const DAEMON_HEARTBEAT_RETENTION_MS = 7 * 86_400_000;
 const DAEMON_HEARTBEAT_CLEANUP_INTERVAL_MS = 6 * 3_600_000;
@@ -1038,51 +1039,74 @@ function collectDevices(
     }));
 }
 
-export const findPlanByOwnerAndLocalId = internalQuery({
-  args: { ownerId: v.string(), localPlanId: v.string() },
+export const lookupPlanForSync = internalQuery({
+  args: {
+    ownerId: v.string(),
+    localPlanId: v.string(),
+    syncIdentityKey: v.optional(v.string()),
+    plannotatorContinuityKey: v.optional(v.string()),
+    agent: v.string(),
+    title: v.string(),
+    contentHash: v.string(),
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      ...schema.tables.plans.validator.fields,
+      _id: v.id('plans'),
+      _creationTime: v.number(),
+    }),
+  ),
   handler: async (ctx, args) => {
-    return await ctx.db
+    const localMatch = await ctx.db
       .query('plans')
       .withIndex('by_owner_localPlanId', (q) =>
         q.eq('ownerId', args.ownerId).eq('localPlanId', args.localPlanId),
       )
       .first();
-  },
-});
+    if (localMatch) return localMatch;
 
-export const findPlanByOwnerAndSyncIdentityKey = internalQuery({
-  args: { ownerId: v.string(), syncIdentityKey: v.string() },
-  handler: async (ctx, args) => {
-    return await ctx.db
-      .query('plans')
-      .withIndex('by_owner_syncIdentityKey', (q) =>
-        q.eq('ownerId', args.ownerId).eq('syncIdentityKey', args.syncIdentityKey),
-      )
-      .first();
-  },
-});
+    if (args.syncIdentityKey) {
+      const identityMatch = await ctx.db
+        .query('plans')
+        .withIndex('by_owner_syncIdentityKey', (q) =>
+          q.eq('ownerId', args.ownerId).eq('syncIdentityKey', args.syncIdentityKey),
+        )
+        .first();
+      if (identityMatch) return identityMatch;
+    }
 
-export const findPlanByOwnerAndPlannotatorContinuityKey = internalQuery({
-  args: { ownerId: v.string(), plannotatorContinuityKey: v.string() },
-  handler: async (ctx, args) => {
-    return await ctx.db
-      .query('plans')
-      .withIndex('by_owner_plannotatorContinuityKey', (q) =>
-        q.eq('ownerId', args.ownerId).eq('plannotatorContinuityKey', args.plannotatorContinuityKey),
-      )
-      .first();
-  },
-});
+    if (args.plannotatorContinuityKey) {
+      const continuityMatch = await ctx.db
+        .query('plans')
+        .withIndex('by_owner_plannotatorContinuityKey', (q) =>
+          q
+            .eq('ownerId', args.ownerId)
+            .eq('plannotatorContinuityKey', args.plannotatorContinuityKey),
+        )
+        .first();
+      if (continuityMatch) return continuityMatch;
+    }
 
-export const findPlansByOwnerAndContentHash = internalQuery({
-  args: { ownerId: v.string(), contentHash: v.string() },
-  handler: async (ctx, args) => {
-    return await ctx.db
+    const exactKey = exactDuplicateKey(args);
+    const candidates = await ctx.db
       .query('plans')
       .withIndex('by_owner_contentHash', (q) =>
         q.eq('ownerId', args.ownerId).eq('contentHash', args.contentHash),
       )
+      .order('asc')
       .take(25);
+    return (
+      candidates.find(
+        (candidate) =>
+          candidate.contentHash &&
+          exactDuplicateKey({
+            agent: candidate.agent,
+            title: candidate.title,
+            contentHash: candidate.contentHash,
+          }) === exactKey,
+      ) ?? null
+    );
   },
 });
 
@@ -1476,50 +1500,17 @@ export const sync = httpAction(async (ctx, request) => {
     const incomingContinuityKey = plannotatorContinuityKey(incomingMetadata, body.filePath);
     const incomingUpdatedAt = body.updatedAt ?? Date.now();
 
-    let existing = await ctx.runQuery(internal.cli.findPlanByOwnerAndLocalId, {
+    const existing: Doc<'plans'> | null = await ctx.runQuery(internal.cli.lookupPlanForSync, {
       ownerId,
       localPlanId: body.localPlanId,
+      syncIdentityKey: isIndexedIdentityStrength(incomingIdentity.identityStrength)
+        ? incomingIdentity.syncIdentityKey
+        : undefined,
+      plannotatorContinuityKey: incomingContinuityKey,
+      agent: body.agent,
+      title: body.title,
+      contentHash: incomingIdentity.contentHash,
     });
-
-    if (
-      !existing &&
-      incomingIdentity.syncIdentityKey &&
-      isIndexedIdentityStrength(incomingIdentity.identityStrength)
-    ) {
-      existing = await ctx.runQuery(internal.cli.findPlanByOwnerAndSyncIdentityKey, {
-        ownerId,
-        syncIdentityKey: incomingIdentity.syncIdentityKey,
-      });
-    }
-
-    if (!existing && incomingContinuityKey) {
-      existing = await ctx.runQuery(internal.cli.findPlanByOwnerAndPlannotatorContinuityKey, {
-        ownerId,
-        plannotatorContinuityKey: incomingContinuityKey,
-      });
-    }
-
-    if (!existing) {
-      const exactKey = exactDuplicateKey({
-        agent: body.agent,
-        title: body.title,
-        contentHash: incomingIdentity.contentHash,
-      });
-      const candidates = await ctx.runQuery(internal.cli.findPlansByOwnerAndContentHash, {
-        ownerId,
-        contentHash: incomingIdentity.contentHash,
-      });
-      existing =
-        candidates.find(
-          (candidate) =>
-            candidate.contentHash &&
-            exactDuplicateKey({
-              agent: candidate.agent,
-              title: candidate.title,
-              contentHash: candidate.contentHash,
-            }) === exactKey,
-        ) ?? null;
-    }
 
     const metadata = mergePlanMetadata(existing?.metadata, incomingMetadata);
     const classifiedMetadata = metadataWithPlanValueAssessment(metadata, {
