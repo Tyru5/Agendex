@@ -1009,20 +1009,12 @@ interface HeartbeatDevice {
   platform: string | null;
 }
 
-function collectDevices(
-  heartbeats: Array<{
-    _id: Id<'daemonHeartbeats'>;
-    lastSeenAt: number;
-    deviceId?: string;
-    hostname?: string;
-    ipAddress?: string;
-    startedAtMs?: number;
-    pid?: number;
-    launcher?: 'cli' | 'desktop';
-    platform?: string;
-  }>,
-): HeartbeatDevice[] {
+async function collectDevices(
+  ctx: Pick<QueryCtx, 'db'>,
+  ownerId: string,
+): Promise<HeartbeatDevice[]> {
   const cutoff = Date.now() - DAEMON_HEARTBEAT_RETENTION_MS;
+  const heartbeats = await readRecentHeartbeats(ctx, ownerId, cutoff);
   return heartbeats
     .filter((hb) => hb.lastSeenAt >= cutoff)
     .map((hb) => ({
@@ -1824,10 +1816,14 @@ const DAEMON_HEARTBEAT_READ_LIMIT = 24;
 async function readRecentHeartbeats(
   ctx: Pick<QueryCtx, 'db'>,
   ownerId: string,
+  cutoff?: number,
 ): Promise<Doc<'daemonHeartbeats'>[]> {
   return ctx.db
     .query('daemonHeartbeats')
-    .withIndex('by_owner_lastSeenAt', (q) => q.eq('ownerId', ownerId))
+    .withIndex('by_owner_lastSeenAt', (q) => {
+      const owner = q.eq('ownerId', ownerId);
+      return cutoff === undefined ? owner : owner.gte('lastSeenAt', cutoff);
+    })
     .order('desc')
     .take(DAEMON_HEARTBEAT_READ_LIMIT);
 }
@@ -1838,9 +1834,7 @@ export const getDaemonStatus = query({
   handler: async (ctx) => {
     const user = await authComponent.safeGetAuthUser(ctx);
     if (!user) return { devices: [] as HeartbeatDevice[] };
-    const ownerId: string = String(user._id);
-    const heartbeats = await readRecentHeartbeats(ctx, ownerId);
-    return { devices: collectDevices(heartbeats) };
+    return { devices: await collectDevices(ctx, String(user._id)) };
   },
 });
 
@@ -1853,6 +1847,7 @@ export const getUsage = query({
     const user = await authComponent.safeGetAuthUser(ctx);
     if (!user) return null;
 
+    // A device outside the status window can still have historical usage until cleanup.
     const heartbeats = await readRecentHeartbeats(ctx, String(user._id));
 
     const windowSummaries: Array<Record<string, unknown>> = [];
@@ -1967,8 +1962,7 @@ export const devices = httpAction(async (ctx, request) => {
 export const getDaemonHeartbeats = internalQuery({
   args: { ownerId: v.string() },
   handler: async (ctx, args) => {
-    const heartbeats = await readRecentHeartbeats(ctx, args.ownerId);
-    return collectDevices(heartbeats);
+    return collectDevices(ctx, args.ownerId);
   },
 });
 
