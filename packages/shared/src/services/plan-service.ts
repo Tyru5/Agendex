@@ -641,12 +641,13 @@ async function scanAdapterSource(
   adapter: AgentAdapter,
   sourcePath: string,
   scanRoot: string,
+  scanParser?: AgentAdapter['parse'],
 ): Promise<void> {
   const plans = await parseSourceForScan(
     sourcePath,
     `adapter\0${adapter.agent}\0${scanRoot}`,
     getParseCacheDependencies(adapter, sourcePath),
-    () => adapter.parse(sourcePath, scanRoot),
+    () => scanParser?.(sourcePath, scanRoot) ?? adapter.parse(sourcePath, scanRoot),
     context.nextCache,
   );
   indexSourcePlans(context, sourcePath, plans, (plan) => planBelongsToAdapter(plan, adapter));
@@ -755,12 +756,13 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
           (file) => adapter.matches(file, searchPath),
           rootOnly ? 0 : MAX_DEPTH,
         );
+        const scanParser = adapter.createScanParser?.(searchPath);
         for (const file of files) {
           const sourcePath = adapter.getSourcePath?.(file) ?? file;
           const sourceKey = resolve(sourcePath);
           if (seenSources.has(sourceKey)) continue;
           seenSources.add(sourceKey);
-          await scanAdapterSource(context, adapter, sourcePath, searchPath);
+          await scanAdapterSource(context, adapter, sourcePath, searchPath, scanParser);
         }
       }
     }
