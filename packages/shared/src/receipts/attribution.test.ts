@@ -165,6 +165,38 @@ describe('attributeRepoReceipts status', () => {
 });
 
 describe('attributeRepoReceipts windows', () => {
+  test('the earliest strictly newer match wins, with ties in input order across files', () => {
+    const start = NOW - 3 * DAY;
+    const receipts = receiptsFor(
+      [
+        plan('latest', NOW, ['a.ts', 'b.ts', 'common.ts'].map(found)),
+        plan('first', start + DAY, ['b.ts', 'common.ts'].map(found)),
+        plan('second', start + DAY, ['a.ts', 'common.ts'].map(found)),
+        plan('old', start, ['a.ts', 'b.ts', 'common.ts', 'common.ts', 'common.ts'].map(found)),
+        plan('peer', start, ['b.ts', 'common.ts'].map(found)),
+        plan('partial', start + HOUR, ['common.ts', 'common.ts'].map(found)),
+      ],
+      [],
+    );
+    expect(receipts.get('old')?.window.supersededByPlanId).toBe('first');
+    expect(receipts.get('first')?.window.supersededByPlanId).toBe('latest');
+    expect(receipts.get('peer')?.window.supersededByPlanId).toBe('partial');
+  });
+
+  test('a follow-up must start strictly before the 30-day cutoff', () => {
+    const start = NOW - 30 * DAY;
+    const receipts = receiptsFor(
+      [
+        plan('new', NOW, [found('a.ts'), found('b.ts')]),
+        plan('expired', start, [found('a.ts')]),
+        plan('just-in-time', start + 1, [found('b.ts')]),
+      ],
+      [],
+    );
+    expect(receipts.get('expired')?.window.supersededByPlanId).toBeUndefined();
+    expect(receipts.get('just-in-time')?.window.supersededByPlanId).toBe('new');
+  });
+
   test('a one-file follow-up does not close a larger plan', () => {
     const receipts = receiptsFor(
       [
