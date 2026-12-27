@@ -41,7 +41,7 @@ import {
   createPlanReadBudget,
   takeLiveByContinuityKeys,
   takeNewestByContinuityKeys,
-  takeNewestOwnerPlansFromBudget,
+  takeOwnerPlansForLiveFallback,
 } from './ownerPlanScan';
 import {
   plannotatorContinuityKey,
@@ -909,10 +909,7 @@ async function markSupersededPlannotatorSessions(
   // legacy rows synced before that column existed are indexed under
   // `undefined`, and rows whose local identity changed may be indexed under a
   // different fallback key (e.g. `path:` before a stable `source:` existed).
-  // A newest-first owner scan covers those; live sessions being superseded are
-  // recent, so its cap only excludes old plans. Both reads share one byte
-  // budget (every plan doc carries its full content) and run newest first, so
-  // ended sessions piling up under a key cannot hide the live one.
+  // A newest-first owner scan covers those, sharing the keyed reads' budget.
   const budget = createPlanReadBudget();
   const candidates = new Map<Id<'plans'>, Doc<'plans'>>();
   // Rows flagged live come first, so ended rows can never crowd them out.
@@ -922,22 +919,27 @@ async function markSupersededPlannotatorSessions(
   for (const plan of await takeNewestByContinuityKeys(ctx, ownerId, candidateKeys, budget)) {
     candidates.set(plan._id, plan);
   }
-  // If the indexed rows used up the budget, the fallback is skipped: rows under
-  // a legacy or empty key are then left for a later sync to supersede.
-  for (const plan of await takeNewestOwnerPlansFromBudget(ctx, ownerId, budget)) {
-    candidates.set(plan._id, plan);
-  }
-
-  for (const plan of candidates.values()) {
-    if (plan._id === canonicalPlanId || plan.localPlanId === canonicalLocalPlanId) continue;
-    if (!isLivePlannotatorMetadata(plan.metadata)) continue;
+  const shouldSupersede = (plan: Doc<'plans'>): boolean => {
+    if (plan._id === canonicalPlanId || plan.localPlanId === canonicalLocalPlanId) return false;
+    if (!isLivePlannotatorMetadata(plan.metadata)) return false;
     // Supersede when the two rows share ANY continuity identifier, not just when
     // the scanned row's canonical key is in the new candidate set. This catches
     // a session whose local identity changed across an upgrade (e.g. the old row
     // is `source:`/`path:`-keyed and the new row only shares a `path:`/`source:`
     // fallback) without requiring both rows to agree on the top-priority key.
     const planKeys = plannotatorContinuityKeys(plan.metadata, plan.filePath);
-    if (!planKeys.some((planKey) => candidateKeys.has(planKey))) continue;
+    return planKeys.some((planKey) => candidateKeys.has(planKey));
+  };
+  const fallback = await takeOwnerPlansForLiveFallback(
+    ctx,
+    ownerId,
+    budget,
+    (plan) => !candidates.has(plan._id) && shouldSupersede(plan),
+  );
+  for (const plan of fallback) candidates.set(plan._id, plan);
+
+  for (const plan of candidates.values()) {
+    if (!shouldSupersede(plan)) continue;
 
     const planMetadata = isRecord(plan.metadata) ? plan.metadata : {};
     const plannotator = getPlannotatorMetadata(plan.metadata) ?? {};
