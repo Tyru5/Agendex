@@ -27,10 +27,17 @@ export function ApprovalQueue() {
     const currentDialog = dialog.current;
     currentDialog?.showModal();
     void refresh();
-    const timer = setInterval(() => void refresh(), 2000);
+    function refreshWhenVisible() {
+      if (document.visibilityState === 'visible') {
+        void refresh();
+      }
+    }
+    const timer = setInterval(refreshWhenVisible, 2000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
       invalidate();
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
       currentDialog?.close();
     };
   }, [open, refresh, invalidate]);
