@@ -1,7 +1,8 @@
-import { afterEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
+import { cursorAdapter } from '../adapters/cursor.ts';
 import { commandCodeAdapter, droidAdapter } from '../adapters/file-artifact-adapters.ts';
 import { openCodeAdapter } from '../adapters/opencode.ts';
 import { getActiveAdapters, setActiveAdapters } from '../adapters/registry.ts';
@@ -440,6 +441,42 @@ test('concurrent getAll during scan sees previous snapshot until scan completes'
   }
   await second;
   expect(getAll().map((plan) => plan.title)).toEqual(['Updated']);
+});
+
+test('rescanFile skips Cursor workspace discovery for unrelated Droid updates', async () => {
+  const home = await useTempHome('agendex-rescan-droid-');
+  const docs = join(home, '.factory', 'docs');
+  const planPath = join(docs, 'cache.md');
+  await mkdir(docs, { recursive: true });
+  await writeFile(planPath, '# Cache');
+  const getSearchPaths = mock(cursorAdapter.getSearchPaths);
+  setActiveAdapters([{ ...cursorAdapter, getSearchPaths }, droidAdapter]);
+
+  expect((await rescanFile(planPath))[0]?.agent).toBe('droid');
+  expect(getSearchPaths).not.toHaveBeenCalled();
+});
+
+test('rescanFile checks current Cursor workspace trust for plan updates and deletions', async () => {
+  const home = await useTempHome('agendex-rescan-cursor-');
+  const workspacePath = join(home, 'repo');
+  const plans = join(workspacePath, '.cursor', 'plans');
+  const planPath = join(plans, 'cache.plan.md');
+  const project = join(home, '.cursor', 'projects', 'repo');
+  const trust = join(project, '.workspace-trusted');
+  await mkdir(plans, { recursive: true });
+  await mkdir(project, { recursive: true });
+  await writeFile(planPath, '# Cache');
+  setActiveAdapters([cursorAdapter]);
+
+  expect(await rescanFile(planPath)).toEqual([]);
+  await writeFile(trust, JSON.stringify({ workspacePath }));
+  expect((await rescanFile(planPath))[0]?.agent).toBe('cursor');
+  await rm(planPath);
+  expect((await rescanFile(planPath))[0]?.filePath).toBe(planPath);
+  expect(getAll().some((plan) => plan.filePath === planPath)).toBe(false);
+  await rm(trust);
+  await writeFile(planPath, '# Untrusted');
+  expect(await rescanFile(planPath)).toEqual([]);
 });
 
 test('rescanFile continues to later matching adapters when an empty adapter does not own the stored plan', async () => {

@@ -1135,6 +1135,9 @@ async function rescanSource(filePath: string) {
   const discoveredPlanDirs = discoverProjectPlanDirs({ useCache: true });
 
   for (const adapter of adapters) {
+    // Cursor can reject by filename before reading every workspace's trust file.
+    if (adapter.agent === 'cursor' && !adapter.matches(filePath)) continue;
+
     const discoveredDirs = discoveredPlanDirs
       .filter((d) => d.agent === adapter.agent)
       .map((d) => resolve(d.dir));
