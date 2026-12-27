@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 import schema from './schema';
 import { emptyTokenTotals } from '../../shared/src/usage/types.ts';
 const user = vi.hoisted(() => ({ id: 'owner' as string | null }));
@@ -161,6 +161,30 @@ test('offline device events outside the current90-day window are excluded', asyn
     status: 'available',
     records: 1,
     costUsd: 0.5,
+  });
+});
+
+test('session attribution joins split and inline usage and fails closed for missing owner data', async () => {
+  const { t, planId } = await setup();
+  const fresh = snapshot();
+  fresh.events[0].key = 'record-2';
+  await t.mutation(internal.cli.upsertHeartbeat, {
+    ownerId: 'owner',
+    deviceId: 'mirror',
+    usageSnapshots: { '90': fresh },
+  });
+  expect(await t.query(api.planSessionCost.get, { planId })).toMatchObject({
+    records: 2,
+    costUsd: 1,
+  });
+  await t.run(async (ctx) => {
+    const usage = await ctx.db.query('daemonUsage').unique();
+    if (!usage) throw new Error('missing uploaded usage');
+    await ctx.db.patch(usage._id, { ownerId: 'other' });
+  });
+  expect(await t.query(api.planSessionCost.get, { planId })).toMatchObject({
+    reason: 'incomplete-snapshot',
+    costUsd: null,
   });
 });
 

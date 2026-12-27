@@ -9,7 +9,7 @@ import { v } from 'convex/values';
 import type { Id } from './_generated/dataModel';
 import { query, type QueryCtx } from './_generated/server';
 import { authComponent } from './auth';
-import { normalizeUsageSnapshots } from './cli';
+import { normalizeUsageSnapshots, withDaemonUsage } from './cli';
 import { isVisiblePlan } from './planVisibility';
 
 const reasonValidator = v.union(
@@ -64,7 +64,7 @@ export async function readOwnedPlanSessionCost(
   if (devices.length > 8) return unavailableSessionCost('incomplete-snapshot', identity);
   const snapshots: SessionUsageSnapshot[] = [];
   let missingDevices = 0;
-  for (const device of devices) {
+  for (const device of await withDaemonUsage(ctx, devices)) {
     const snapshot = normalizeUsageSnapshots(device.usageSnapshots)?.['90'];
     if (snapshot) snapshots.push(snapshot as SessionUsageSnapshot);
     else missingDevices++;

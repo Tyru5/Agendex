@@ -277,7 +277,8 @@ export const scrubLocalIpAddressBatch = internalMutation({
     const result = await ctx.db
       .query('daemonHeartbeats')
       .withIndex('by_owner', (q) => q.eq('ownerId', args.ownerId))
-      .paginate({ cursor: args.cursor, numItems: LOCAL_IP_SCRUB_BATCH_SIZE });
+      // Patching a legacy heartbeat also reads and rewrites the inline snapshot.
+      .paginate({ cursor: args.cursor, numItems: 6 });
 
     for (const heartbeat of result.page) {
       if (heartbeat.ipAddress !== undefined)
@@ -770,12 +771,22 @@ export const runAccountDeletionBatch = internalMutation({
       for (const row of rows) await ctx.db.delete(row._id);
       deleted = rows.length;
     } else if (job.phase === 'daemonHeartbeats') {
-      const rows = await ctx.db
-        .query('daemonHeartbeats')
+      // Drain private payloads first, including detached ones. This phase
+      // repeats until both tables are empty. Deletes re-read each document.
+      const usage = await ctx.db
+        .query('daemonUsage')
         .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
-        .take(ACCOUNT_DELETION_BATCH_SIZE);
-      for (const row of rows) await ctx.db.delete(row._id);
-      deleted = rows.length;
+        .take(6);
+      for (const row of usage) await ctx.db.delete(row._id);
+      deleted = usage.length;
+      if (!deleted) {
+        const rows = await ctx.db
+          .query('daemonHeartbeats')
+          .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
+          .take(6);
+        for (const row of rows) await ctx.db.delete(row._id);
+        deleted = rows.length;
+      }
     } else if (job.phase === 'subscriptions') {
       const subscription = await ctx.db
         .query('subscriptions')

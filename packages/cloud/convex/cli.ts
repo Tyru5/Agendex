@@ -53,7 +53,6 @@ import { hasActiveSubscriptionForUserId } from './subscriptions';
 
 const DAEMON_HEARTBEAT_RETENTION_MS = 7 * 86_400_000;
 const DAEMON_HEARTBEAT_CLEANUP_INTERVAL_MS = 6 * 3_600_000;
-/** Expired rows deleted per cleanup run; 20 x 512 KB snapshots stays under the read limit. */
 const DAEMON_HEARTBEAT_CLEANUP_BATCH = 20;
 const MAX_USAGE_SNAPSHOT_BYTES = 512_000;
 const USAGE_WINDOW_KEYS = new Set(['1', '7', '30', '90']);
@@ -1644,9 +1643,31 @@ export const preferences = httpAction(async (ctx, request) => {
   });
 });
 
+// Reconstruct the original rows (including export shape), preserving device
+// order and missing windows. Inline data wins if an older writer refreshed it.
+export function withDaemonUsage(ctx: Pick<QueryCtx, 'db'>, rows: Doc<'daemonHeartbeats'>[]) {
+  return Promise.all(
+    rows.map(async ({ usageId, ...row }) => {
+      if (!usageId || row.usageSnapshots !== undefined) return row;
+      const usage = await ctx.db.get(usageId);
+      return usage?.ownerId === row.ownerId
+        ? { ...row, usageSnapshots: usage.usageSnapshots }
+        : row;
+    }),
+  );
+}
+
+async function deleteHeartbeat(ctx: MutationCtx, row: Doc<'daemonHeartbeats'>) {
+  // Only follow the server-created, exclusive reference on an owner-checked
+  // heartbeat. A second payload read would break atomic 24-device removal.
+  if (row.usageId) await ctx.db.delete('daemonUsage', row.usageId);
+  await ctx.db.delete(row._id);
+}
+
 export const upsertHeartbeat = internalMutation({
   args: {
     ownerId: v.string(),
+    verifyNewOwner: v.optional(v.boolean()),
     deviceId: v.optional(v.string()),
     hostname: v.optional(v.string()),
     ipAddress: v.optional(v.union(v.string(), v.null())),
@@ -1656,7 +1677,14 @@ export const upsertHeartbeat = internalMutation({
     platform: v.optional(v.string()),
     usageSnapshots: v.optional(v.any()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
+    const { ownerId, verifyNewOwner, usageSnapshots, ipAddress, ...fields } = args;
+    const deleting = await ctx.db
+      .query('accountDeletionJobs')
+      .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
+      .first();
+    if (deleting) return null;
     const now = Date.now();
 
     let existing: Doc<'daemonHeartbeats'> | null = null;
@@ -1681,6 +1709,8 @@ export const upsertHeartbeat = internalMutation({
 
     let lastCleanedAt = existing?.lastCleanedAt ?? 0;
     if (!existing) {
+      // The HTTP session check may predate a completed account deletion.
+      if (verifyNewOwner && !(await authComponent.getAnyUserById(ctx, ownerId))) return null;
       const sibling = await ctx.db
         .query('daemonHeartbeats')
         .withIndex('by_owner', (q) => q.eq('ownerId', args.ownerId))
@@ -1693,58 +1723,52 @@ export const upsertHeartbeat = internalMutation({
     // means the next heartbeat continues the cleanup instead of waiting 6h.
     let cleanupFinished = false;
     if (shouldCleanup) {
-      // Read only expired rows, a bounded batch per run: each row may carry up
-      // to MAX_USAGE_SNAPSHOT_BYTES of usage data, so collecting every row of an
-      // owner with many devices could exceed the transaction read limit and
-      // fail the heartbeat (and with it, the cleanup) forever. Later runs pick
-      // up any remainder.
       const cutoff = now - DAEMON_HEARTBEAT_RETENTION_MS;
-      const expired = await ctx.db
+      const expired = ctx.db
         .query('daemonHeartbeats')
         .withIndex('by_owner_lastSeenAt', (q) =>
           q.eq('ownerId', args.ownerId).lt('lastSeenAt', cutoff),
-        )
-        .take(DAEMON_HEARTBEAT_CLEANUP_BATCH);
-      for (const row of expired) {
-        if (row._id !== existing?._id) await ctx.db.delete(row._id);
+        );
+      cleanupFinished = true;
+      let scanned = 0;
+      for await (const row of expired) {
+        if (row._id !== existing?._id) await deleteHeartbeat(ctx, row);
+        // Reserve three document reads for the next deletion (including the
+        // implicit re-read) and two for this device's patch and replacement.
+        if (
+          ++scanned >= DAEMON_HEARTBEAT_CLEANUP_BATCH ||
+          (await ctx.meta.getTransactionMetrics()).bytesRead.remaining < 5 * 1024 * 1024
+        ) {
+          cleanupFinished = false;
+          break;
+        }
       }
-      cleanupFinished = expired.length < DAEMON_HEARTBEAT_CLEANUP_BATCH;
     }
 
-    const patch: Record<string, unknown> = { lastSeenAt: now };
-    if (cleanupFinished) patch.lastCleanedAt = now;
-    if (args.deviceId !== undefined) patch.deviceId = args.deviceId;
-    if (args.hostname !== undefined) patch.hostname = args.hostname;
-    if (args.ipAddress !== undefined) patch.ipAddress = args.ipAddress ?? undefined;
-    if (args.startedAtMs !== undefined) patch.startedAtMs = args.startedAtMs;
-    if (args.pid !== undefined) patch.pid = args.pid;
-    if (args.launcher !== undefined) patch.launcher = args.launcher;
-    if (args.platform !== undefined) patch.platform = args.platform;
-    if (args.usageSnapshots !== undefined) {
-      patch.usageSnapshots = args.usageSnapshots;
-      patch.usageUpdatedAt = now;
+    let usageId = existing?.usageId;
+    if (usageSnapshots !== undefined) {
+      const usage = { ownerId, usageSnapshots };
+      if (usageId) await ctx.db.replace('daemonUsage', usageId, usage);
+      else usageId = await ctx.db.insert('daemonUsage', usage);
     }
-
+    const patch = {
+      ...fields,
+      lastSeenAt: now,
+      ...(cleanupFinished && { lastCleanedAt: now }),
+      ...(ipAddress !== undefined &&
+        (existing || ipAddress) && { ipAddress: ipAddress ?? undefined }),
+      ...(usageSnapshots !== undefined && {
+        usageId,
+        usageUpdatedAt: now,
+        usageSnapshots: undefined,
+      }),
+    };
     if (existing) {
       await ctx.db.patch(existing._id, patch);
     } else {
-      await ctx.db.insert('daemonHeartbeats', {
-        ownerId: args.ownerId,
-        lastSeenAt: now,
-        lastCleanedAt: cleanupFinished ? now : lastCleanedAt,
-        ...(args.deviceId !== undefined && { deviceId: args.deviceId }),
-        ...(args.hostname !== undefined && { hostname: args.hostname }),
-        ...(args.ipAddress ? { ipAddress: args.ipAddress } : {}),
-        ...(args.startedAtMs !== undefined && { startedAtMs: args.startedAtMs }),
-        ...(args.pid !== undefined && { pid: args.pid }),
-        ...(args.launcher !== undefined && { launcher: args.launcher }),
-        ...(args.platform !== undefined && { platform: args.platform }),
-        ...(args.usageSnapshots !== undefined && {
-          usageSnapshots: args.usageSnapshots,
-          usageUpdatedAt: now,
-        }),
-      });
+      await ctx.db.insert('daemonHeartbeats', { ownerId, lastCleanedAt, ...patch });
     }
+    return null;
   },
 });
 
@@ -1754,13 +1778,14 @@ export const deleteDaemons = internalMutation({
     deviceIds: v.array(v.string()),
     recordIds: v.optional(v.array(v.string())),
   },
+  returns: v.object({ deleted: v.number() }),
   handler: async (ctx, args) => {
     let deleted = 0;
     for (const recordId of args.recordIds ?? []) {
       const id = ctx.db.normalizeId('daemonHeartbeats', recordId);
       const row = id ? await ctx.db.get(id) : null;
       if (row?.ownerId === args.ownerId) {
-        await ctx.db.delete(row._id);
+        await deleteHeartbeat(ctx, row);
         deleted++;
       }
     }
@@ -1770,7 +1795,7 @@ export const deleteDaemons = internalMutation({
         .withIndex('by_owner_device', (q) => q.eq('ownerId', args.ownerId).eq('deviceId', deviceId))
         .first();
       if (row) {
-        await ctx.db.delete(row._id);
+        await deleteHeartbeat(ctx, row);
         deleted++;
       }
     }
@@ -1856,7 +1881,7 @@ export const getUsage = query({
     const heartbeats = await readRecentHeartbeats(ctx, String(user._id));
 
     const windowSummaries: Array<Record<string, unknown>> = [];
-    for (const heartbeat of heartbeats) {
+    for (const heartbeat of await withDaemonUsage(ctx, heartbeats)) {
       if (!isRecord(heartbeat.usageSnapshots)) continue;
       const summary = heartbeat.usageSnapshots[String(args.days)];
       if (isRecord(summary) && summary.days === args.days) {
@@ -1880,7 +1905,7 @@ export const removeDaemon = mutation({
       .withIndex('by_owner_device', (q) => q.eq('ownerId', ownerId).eq('deviceId', args.deviceId))
       .first();
     if (row) {
-      await ctx.db.delete(row._id);
+      await deleteHeartbeat(ctx, row);
     }
     return null;
   },
@@ -1937,6 +1962,7 @@ export const heartbeat = httpAction(async (ctx, request) => {
 
   await ctx.runMutation(internal.cli.upsertHeartbeat, {
     ownerId,
+    verifyNewOwner: true,
     deviceId,
     hostname,
     ipAddress,

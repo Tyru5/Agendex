@@ -557,12 +557,19 @@ export default defineSchema({
     pid: v.optional(v.number()),
     launcher: v.optional(v.union(v.literal('cli'), v.literal('desktop'))),
     platform: v.optional(v.string()),
+    // Legacy inline payload. The next usage upload replaces it in daemonUsage.
     usageSnapshots: v.optional(v.any()),
+    usageId: v.optional(v.id('daemonUsage')),
     usageUpdatedAt: v.optional(v.number()),
   })
     .index('by_owner', ['ownerId'])
     .index('by_owner_device', ['ownerId', 'deviceId'])
     .index('by_owner_lastSeenAt', ['ownerId', 'lastSeenAt']),
+
+  daemonUsage: defineTable({
+    ownerId: v.string(),
+    usageSnapshots: v.any(),
+  }).index('by_owner', ['ownerId']),
 
   plannotatorWritebacks: defineTable({
     ownerId: v.string(),
