@@ -18,13 +18,17 @@ function cleanTaskLabel(value: string): string {
     .trim();
 }
 
-const TASK_PATTERN = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])]\s+(.+?)\s*$/gm;
+// Match the line break, then only indentation, so blank lines aren't rescanned from every start.
+// Separators may still span lines. Both callers already trim the label.
+const TASK_PATTERN =
+  /(?:^|[\r\n\u2028\u2029])[^\S\r\n\u2028\u2029]*(?:[-*+]|\d+[.)])\s+\[([ xX])]\s+(.+)/g;
 
 /**
  * `content` with fenced code blocks blanked out. A fence may be indented or open on a list item, a
  * closing fence may be longer than its opener, and a backtick fence's info string has no backticks.
  */
 function withoutFencedCode(content: string): string {
+  if (!/```|~~~/.test(content)) return content;
   let fence: { char: string; length: number } | null = null;
   return content
     .split(/\r?\n/)
@@ -49,6 +53,7 @@ function withoutFencedCode(content: string): string {
  * paths survive. Tasks inside fenced code blocks are examples, not work, and are skipped.
  */
 export function uncheckedPlanTasks(content: string): string[] {
+  if (!content.includes('[ ]')) return [];
   const tasks: string[] = [];
   for (const match of withoutFencedCode(content).matchAll(TASK_PATTERN)) {
     if (match[1]?.toLowerCase() === 'x') continue;
@@ -60,6 +65,10 @@ export function uncheckedPlanTasks(content: string): string[] {
 
 /** Counts Markdown task items and returns the first unchecked task as the next step. */
 export function extractPlanChecklist(content: string): PlanChecklist {
+  // A single-character search skips even the marker regex for plain prose.
+  if (!content.includes('[') || !/\[[ xX]]/.test(content)) {
+    return { total: 0, completed: 0, remaining: 0, nextStep: undefined };
+  }
   let total = 0;
   let completed = 0;
   let nextStep: string | undefined;
