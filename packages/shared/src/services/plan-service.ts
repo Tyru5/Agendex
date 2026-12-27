@@ -198,7 +198,16 @@ function notifyPlansChanged() {
   onPlansChangedCallback?.(Array.from(store.values()));
 }
 
-async function walkDir(dir: string, depth = 0, seen = new Set<string>()): Promise<string[]> {
+function isMarkdown(file: string): boolean {
+  return file.endsWith('.md');
+}
+
+async function walkDir(
+  dir: string,
+  matches: (file: string) => boolean,
+  depth = 0,
+  seen = new Set<string>(),
+): Promise<string[]> {
   if (depth > MAX_DEPTH) return [];
   if (!existsSync(dir)) return [];
 
@@ -207,24 +216,20 @@ async function walkDir(dir: string, depth = 0, seen = new Set<string>()): Promis
   seen.add(real);
 
   const files: string[] = [];
-  try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const full = join(dir, entry.name);
-      try {
-        const stats = await lstat(full);
-        if (stats.isSymbolicLink()) continue;
-        if (stats.isDirectory()) {
-          files.push(...(await walkDir(full, depth + 1, seen)));
-        } else {
-          files.push(full);
-        }
-      } catch {
-        // Ignore inaccessible entries and keep scanning siblings.
-      }
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    // Only reject known regular files early. Unknown types may be directories.
+    const knownFile = entry.isFile();
+    if (knownFile && !matches(full)) continue;
+
+    const stats = await lstat(full).catch(() => null);
+    if (!stats || stats.isSymbolicLink()) continue;
+    if (stats.isDirectory()) {
+      files.push(...(await walkDir(full, matches, depth + 1, seen)));
+    } else if (knownFile || matches(full)) {
+      files.push(full);
     }
-  } catch {
-    // permission denied or similar
   }
   return files;
 }
@@ -496,9 +501,8 @@ async function scanGenericMarkdownFile(
 async function scanUserPlans(context: ScanContext) {
   const userPlansDir = getUserPlansDir();
   if (!existsSync(userPlansDir)) return;
-  const files = await walkDir(userPlansDir);
+  const files = await walkDir(userPlansDir, isMarkdown);
   for (const file of files) {
-    if (!file.endsWith('.md')) continue;
     await scanGenericMarkdownFile(context, file, userPlanMetadata(), isUserPlanEntry);
   }
 }
@@ -560,11 +564,10 @@ async function scanCustomPlanDirs(coveredPaths: Set<string>, context: ScanContex
       console.log(`[agendex] skipping custom dir (inaccessible): ${dir}`);
       continue;
     }
-    const files = await walkDir(dir);
+    const files = await walkDir(dir, isMarkdown);
     const metadata = customDirPlanMetadata(dir);
     let count = 0;
     for (const file of files) {
-      if (!file.endsWith('.md')) continue;
       count += await scanGenericMarkdownFile(context, file, metadata, isCustomDirPlanEntry);
     }
     console.log(`[agendex] custom dir: ${dir} (${count} plans)`);
@@ -639,9 +642,8 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
       const seenSources = new Set<string>();
       for (const searchPath of adapter.getSearchPaths()) {
         coveredPaths.add(canonicalPath(searchPath));
-        const files = await walkDir(searchPath);
+        const files = await walkDir(searchPath, (file) => adapter.matches(file, searchPath));
         for (const file of files) {
-          if (!adapter.matches(file, searchPath)) continue;
           const sourcePath = adapter.getSourcePath?.(file) ?? file;
           const sourceKey = resolve(sourcePath);
           if (seenSources.has(sourceKey)) continue;
@@ -659,9 +661,8 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
       if (coveredPaths.has(resolvedDir)) continue;
       const adapter = adapters.find((a) => a.agent === agent);
       if (!adapter) continue;
-      const files = await walkDir(dir);
+      const files = await walkDir(dir, (file) => adapter.matches(file, dir));
       for (const file of files) {
-        if (!adapter.matches(file, dir)) continue;
         const sourcePath = adapter.getSourcePath?.(file) ?? file;
         await scanAdapterSource(context, adapter, sourcePath, dir);
       }

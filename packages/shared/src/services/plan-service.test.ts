@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import * as fs from 'node:fs/promises';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
@@ -803,6 +804,29 @@ test('scan keeps valuable user-created and custom markdown plans indexable', asy
   expect(getIndexablePlans()).toHaveLength(2);
   // Dashboard totals sum these counts, so plans with no adapter must still be counted.
   expect(getAgentStats().reduce((sum, stat) => sum + stat.planCount, 0)).toBe(2);
+});
+
+test('scan skips lstat for unrelated files but checks directories and candidate plans', async () => {
+  const home = await useTempHome('agendex-plan-walk-');
+  const root = join(home, 'custom');
+  const nested = join(root, 'src');
+  const plan = join(nested, 'plan.md');
+  const unrelated = join(nested, 'app.ts');
+  await mkdir(nested, { recursive: true });
+  await writeFile(plan, '# Plan\n\n- [ ] Fix login bug\n');
+  await writeFile(unrelated, 'export default true;');
+  await fs.symlink(plan, join(root, 'alias.md'));
+  await fs.symlink(nested, join(root, 'alias'), 'dir');
+  saveConfig({ configVersion: 3, enabledAdapters: [], customPlanDirs: [root] });
+  setActiveAdapters([]);
+
+  using lstat = spyOn(fs, 'lstat');
+  await scan();
+
+  expect(lstat).not.toHaveBeenCalledWith(unrelated);
+  expect(lstat).toHaveBeenCalledWith(nested);
+  expect(lstat).toHaveBeenCalledWith(plan);
+  expect(getAll().map((p) => p.filePath)).toEqual([plan]);
 });
 
 test('rescanFile annotates user-created and custom markdown plans', async () => {
