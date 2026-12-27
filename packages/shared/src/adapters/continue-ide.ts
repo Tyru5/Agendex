@@ -87,8 +87,6 @@ async function sessionMetadata(sessionId: string): Promise<{
 async function decodeContinueSession(filePath: string): Promise<StructuredPlanCandidate[]> {
   const raw = await readFile(filePath, 'utf-8');
   const session: SessionFile = JSON.parse(raw);
-  const sessionId = basename(filePath, '.json');
-  const metadata = await sessionMetadata(sessionId);
 
   const directPlan =
     messageContent(session.plan) ??
@@ -101,6 +99,8 @@ async function decodeContinueSession(filePath: string): Promise<StructuredPlanCa
   const content = directPlan ?? planMessages.at(-1);
   if (!content) return [];
 
+  const sessionId = basename(filePath, '.json');
+  const metadata = await sessionMetadata(sessionId);
   return [
     {
       key: sessionId,

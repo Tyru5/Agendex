@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import * as fs from 'node:fs/promises';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,7 +59,7 @@ test('Continue indexes only explicit Plan-mode assistant output', async () => {
   expect(plans[0]?.metadata.planRevisionCount).toBe(2);
 });
 
-test('Continue rejects ordinary transcripts without plan evidence', async () => {
+test('Continue skips the session index for ordinary transcripts', async () => {
   tempRoot = await mkdtemp(join(tmpdir(), 'agendex-continue-non-plan-'));
   process.env.HOME = tempRoot;
   const sessionsDir = join(tempRoot, '.continue', 'sessions');
@@ -69,7 +70,33 @@ test('Continue rejects ordinary transcripts without plan evidence', async () => 
     JSON.stringify({ history: [{ role: 'assistant', content: '# Looks plan-like' }] }),
   );
 
-  expect(await continueIdeAdapter.parse(sessionPath)).toEqual([]);
+  const reads = spyOn(fs, 'readFile');
+  try {
+    expect(await continueIdeAdapter.parse(sessionPath)).toEqual([]);
+    expect(reads.mock.calls.map(([path]) => path)).toEqual([sessionPath]);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+test('Continue refreshes metadata for an unchanged direct plan', async () => {
+  tempRoot = await mkdtemp(join(tmpdir(), 'agendex-continue-metadata-'));
+  process.env.HOME = tempRoot;
+  const sessionsDir = join(tempRoot, '.continue', 'sessions');
+  await mkdir(sessionsDir, { recursive: true });
+  const sessionPath = join(sessionsDir, 'session-1.json');
+  await writeFile(sessionPath, JSON.stringify({ plan: '# Ship' }));
+
+  for (const title of ['Draft', 'Ready']) {
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify([{ sessionId: 'session-1', title, workspaceDirectory: `/work/${title}` }]),
+    );
+    const [plan] = await continueIdeAdapter.parse(sessionPath);
+    expect(plan?.content).toBe('# Ship');
+    expect(plan?.title).toBe(title);
+    expect(plan?.workspace).toBe(`/work/${title}`);
+  }
 });
 
 test('OpenCode indexes the latest assistant text emitted by the Plan agent', async () => {
