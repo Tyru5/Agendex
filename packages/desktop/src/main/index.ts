@@ -70,6 +70,7 @@ const DEV_SERVER_PORT = 4890;
 const DEV_RENDERER_URL = 'http://app.agendex.localhost:5174/dashboard';
 
 let mainWindow: BrowserWindow | null = null;
+let bootstrapReady = false;
 let backendConnection: DesktopBackendConnection | null = null;
 let localApiToken = '';
 let rendererTargetUrl = '';
@@ -95,7 +96,7 @@ function invalidateAuthSession(): void {
 }
 
 function isAuthSessionGenerationCurrent(generation: number): boolean {
-  return generation === authSessionGeneration;
+  return !shutdownPromise && generation === authSessionGeneration;
 }
 
 function logDesktop(message: string, error?: unknown): void {
@@ -151,6 +152,7 @@ function createWindow(): void {
 
 async function ensureBackend() {
   await deferredUiSettled;
+  if (shutdownPromise) return;
   const clientDistDir = resolveBackendClientDistDir();
   desktopBackend.setClientDistDir(clientDistDir);
   if (backendConnection) return;
@@ -215,8 +217,11 @@ function showMainWindow() {
 }
 
 async function startBackendAndWindow() {
-  await ensureBackend();
-  showMainWindow();
+  // Boot owns the first window and drains any URLs queued during startup.
+  if (!bootstrapReady) return;
+  // The worker may have exited while the cloud refresh was in flight.
+  if (!backendConnection) await ensureBackend();
+  if (!shutdownPromise) showMainWindow();
 }
 
 function reloadMainWindow() {
@@ -485,6 +490,7 @@ async function syncDaemonSession(creds: CloudCreds): Promise<void> {
 
 async function shutdownDesktopServices(): Promise<void> {
   if (shutdownPromise) return shutdownPromise;
+  bootstrapReady = false;
   const window = mainWindow;
   mainWindow = null;
   backendConnection = null;
@@ -548,7 +554,7 @@ const desktopProtocol = createDesktopProtocolController({
 
 async function startBackendWindowAndDrainProtocolCallbacks() {
   await startBackendAndWindow();
-  await desktopProtocol.drainQueuedCallbacks();
+  if (mainWindow) await desktopProtocol.drainQueuedCallbacks();
 }
 
 async function reopenFromSecondInstance() {
@@ -600,8 +606,8 @@ if (!gotLock) {
 
     registerDesktopIpc({
       ipcMain,
-      getLocalApiToken: () => localApiToken,
-      loadCloudCreds,
+      getLocalApiToken: () => (bootstrapReady ? localApiToken : ''),
+      loadCloudCreds: () => (bootstrapReady ? loadCloudCreds() : null),
       loadModePref,
       saveModePref,
       ...(process.platform === 'win32'
@@ -646,26 +652,30 @@ if (!gotLock) {
 
     const bootstrapAuthGeneration = authSessionGeneration;
     void ensureWindowsEnvApplied()
-      .then(() => refreshCloudSession())
-      .then(async (creds) => {
-        if (creds && isAuthSessionGenerationCurrent(bootstrapAuthGeneration)) {
-          void syncDaemonSession(creds);
-        }
+      .then(async () => {
+        if (shutdownPromise) return;
+        const session = refreshCloudSession().then((creds) => {
+          if (creds && isAuthSessionGenerationCurrent(bootstrapAuthGeneration)) {
+            void syncDaemonSession(creds);
+          }
+        });
+        await Promise.all([ensureBackend(), session]);
+        if (shutdownPromise) return;
+        bootstrapReady = true;
         await startBackendWindowAndDrainProtocolCallbacks();
       })
       .catch((err) => {
+        if (shutdownPromise) return;
         console.error('[agendex-desktop] failed to start backend', err);
         app.quit();
       });
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        void ensureWindowsEnvApplied()
-          .then(() => startBackendWindowAndDrainProtocolCallbacks())
-          .catch((err) => {
-            console.error('[agendex-desktop] failed to reopen window', err);
-            app.quit();
-          });
+        void startBackendWindowAndDrainProtocolCallbacks().catch((err) => {
+          console.error('[agendex-desktop] failed to reopen window', err);
+          app.quit();
+        });
       }
     });
   });
