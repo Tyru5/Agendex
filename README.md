@@ -284,9 +284,9 @@ GitHub Actions continues to run the hosted pipelines:
 - [`.github/workflows/desktop-release.yml`](./.github/workflows/desktop-release.yml) — signed desktop release
 - [`.github/workflows/ui-release.yml`](./.github/workflows/ui-release.yml) — signed remote UI channel publish
 
-Install `act` and start a Docker-compatible container daemon before running local CI. On macOS, for
-example, install `act` with `brew install act` and start Docker Desktop. The first act run downloads
-its runner image and is slower than subsequent runs.
+The isolated run needs `act`, GNU or BSD `tar` for the worktree snapshot, and a running
+Docker-compatible container daemon. On macOS, `tar` is built in. Install `act` with `brew install act`
+and start Docker Desktop. The first act run downloads its runner image and is slower than subsequent runs.
 
 ### Running local validation
 
