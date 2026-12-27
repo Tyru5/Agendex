@@ -240,6 +240,31 @@ test('keeps the cloud cache scope stable across token rotation', () => {
   expect(getDaemonCloudScope()).not.toBe(scope);
 });
 
+test('an owner-bound sync cannot switch accounts before upload or during token refresh', async () => {
+  const cloud = await startCloudApi([], { syncStatus: 401 });
+  let credentials = { token: 'token', accountId: 'original', convexUrl: cloud.url };
+  setDaemonCredentialStore({
+    load: () => credentials,
+    saveToken: (_, token, accountId) => {
+      credentials = { ...credentials, token, accountId };
+      return true;
+    },
+  });
+  const scope = getDaemonCloudScope();
+  if (!scope) throw new Error('Missing account scope');
+  const plan = {
+    localPlanId: 'review',
+    agent: 'plannotator',
+    title: 'Review',
+    content: '# Plan',
+    format: 'md',
+  };
+  // The test server refreshes into account-1, not the original owner.
+  expect((await syncPlan(plan, scope)).status).toBe(409);
+  expect((await syncPlan(plan, scope)).status).toBe(409);
+  expect(cloud.requests).toEqual(['POST /api/cli/sync', 'POST /api/cli/refresh']);
+});
+
 test('sends local IP address in heartbeat payload', async () => {
   await useTempHome();
   const cloud = await startCloudApi([]);

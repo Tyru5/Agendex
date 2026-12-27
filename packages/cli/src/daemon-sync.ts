@@ -69,7 +69,6 @@ export interface SyncRetryEntry {
   payload: SyncPlanPayload;
   attempt: number;
   retryAt: number;
-  scope?: string;
 }
 
 export function nextRetryDelayMs(attempt: number): number | undefined {
@@ -80,12 +79,13 @@ export function createSyncRetry(
   payload: SyncPlanPayload,
   attempt: number,
   now: number,
-  subscriptionScope?: string,
+  subscriptionRequired = false,
 ): SyncRetryEntry | undefined {
-  const delay = nextRetryDelayMs(attempt);
+  let delay = nextRetryDelayMs(attempt);
   const session = payload.metadata?.plannotator;
   if (
-    subscriptionScope &&
+    subscriptionRequired &&
+    attempt === SYNC_MAX_RETRIES &&
     session &&
     typeof session === 'object' &&
     'kind' in session &&
@@ -93,13 +93,9 @@ export function createSyncRetry(
     'liveness' in session &&
     session.liveness === 'ended'
   ) {
-    // A rescan can rebuild plans, but not the final patch for a vanished session.
-    return {
-      payload,
-      scope: subscriptionScope,
-      attempt: delay === undefined ? 0 : attempt + 1,
-      retryAt: now + (delay ?? DEFAULT_SYNC_RESCAN_INTERVAL_MS),
-    };
+    // A rescan cannot rebuild an ending. Give it one final chance without
+    // restarting the retry cycle and retaining every vanished review forever.
+    delay = DEFAULT_SYNC_RESCAN_INTERVAL_MS;
   }
   if (delay === undefined) return undefined;
   return { payload, attempt: attempt + 1, retryAt: now + delay };

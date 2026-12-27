@@ -182,6 +182,8 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
   // we synthesize an "ended" patch from the remembered payload so the cloud copy
   // stops advertising an open/write-back affordance. Keyed by localPlanId.
   const liveSessions = new Map<string, SyncPlanPayload>();
+  // Bind synthetic endings to their owner across both queues and in-flight requests.
+  const endingScopes = new WeakMap<SyncPlanPayload, string>();
   let syncing = false;
   let cachedIpAddress: string | undefined;
   let includeLocalIpAddress: boolean | undefined;
@@ -241,13 +243,13 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     }
   }
 
-  function scheduleSyncRetry(payload: SyncPlanPayload, now: number, subscriptionScope?: string) {
+  function scheduleSyncRetry(payload: SyncPlanPayload, now: number, subscriptionRequired = false) {
     const attempt = retryAttemptByPlanId.get(payload.localPlanId) ?? 0;
     retryAttemptByPlanId.delete(payload.localPlanId);
-    const entry = createSyncRetry(payload, attempt, now, subscriptionScope);
+    const entry = createSyncRetry(payload, attempt, now, subscriptionRequired);
     if (entry) {
       retryQueue.push(entry);
-    } else if (!subscriptionScope) {
+    } else if (!subscriptionRequired) {
       console.error(
         `[agendex] sync gave up for "${payload.title}" after ${SYNC_MAX_RETRIES} attempts`,
       );
@@ -261,7 +263,8 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       const entry = retryQueue[i];
       if (!entry || entry.retryAt > now) continue;
       retryQueue.splice(i, 1);
-      if (entry.scope && entry.scope !== getDaemonCloudScope()) continue;
+      const endingScope = endingScopes.get(entry.payload);
+      if (endingScope && endingScope !== getDaemonCloudScope()) continue;
 
       // A newer edit may have synced successfully while this retry was waiting.
       // Re-applying the stale payload would overwrite that newer cloud state.
@@ -316,18 +319,20 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
           continue;
         }
 
-        const requestScope = getDaemonCloudScope() ?? 'unconfigured';
+        const endingScope = endingScopes.get(payload);
+        const requestScope = endingScope ?? getDaemonCloudScope() ?? 'unconfigured';
         // Never throws: transport and logged-out errors come back as failures
         // and take the retry backoff below.
         const result = await attemptPlanSync(payload, {
-          syncPlan,
+          syncPlan: endingScope ? (plan) => syncPlan(plan, endingScope) : syncPlan,
           refreshToken: tryRefreshToken,
         });
 
         const responseScope = getDaemonCloudScope() ?? 'unconfigured';
         if (responseScope !== requestScope) {
           refreshSyncCacheScope();
-          pushToSyncQueue(payload);
+          if (endingScope) retryAttemptByPlanId.delete(payload.localPlanId);
+          else pushToSyncQueue(payload);
           continue;
         }
 
@@ -355,8 +360,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
             // Hosted sync checks the account before reading any plan. Back off
             // the remaining batch without caching it or delaying new arrivals.
             const now = Date.now();
-            for (const pending of batch.slice(batchIndex))
-              scheduleSyncRetry(pending, now, requestScope);
+            for (const pending of batch.slice(batchIndex)) scheduleSyncRetry(pending, now, true);
             break;
           }
           failedPayloads.push(payload);
@@ -421,6 +425,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     for (const [planId, lastPayload] of liveSessions) {
       if (livePayloads.has(planId)) continue;
       const endedPayload = buildEndedPlannotatorPayload(lastPayload);
+      endingScopes.set(endedPayload, syncCacheScope);
       pushToSyncQueue(endedPayload);
       liveSessions.delete(planId);
       queued = true;

@@ -75,26 +75,28 @@ test('nextRetryDelayMs returns backoff steps then undefined', () => {
 test('a subscription denial keeps each plan on its own retry step', () => {
   const plan = payload();
   for (const [attempt, delay] of [2000, 8000, 30000].entries()) {
-    expect(createSyncRetry(plan, attempt, 100, 'account')).toEqual({
+    expect(createSyncRetry(plan, attempt, 100, true)).toEqual({
       payload: plan,
       attempt: attempt + 1,
       retryAt: 100 + delay,
     });
   }
-  expect(createSyncRetry(plan, 3, 100, 'account')).toBeUndefined();
+  expect(createSyncRetry(plan, 3, 100, true)).toBeUndefined();
 });
 
-test('only a subscription-blocked ended session survives retry exhaustion in its account', () => {
+test('an ended session gets just one extra subscription retry, never another retry cycle', () => {
   const ended = payload({
     metadata: { plannotator: { kind: 'live-session', liveness: 'ended', endedAt: 20 } },
   });
   expect(createSyncRetry(ended, 3, 100)).toBeUndefined();
-  expect(createSyncRetry(ended, 3, 100, 'account')).toEqual({
+  const last = createSyncRetry(ended, 3, 100, true);
+  expect(last).toEqual({
     payload: ended,
-    scope: 'account',
-    attempt: 0,
+    attempt: 4,
     retryAt: 60100,
   });
+  if (!last) throw new Error('Missing final retry');
+  expect(createSyncRetry(ended, last.attempt, last.retryAt, true)).toBeUndefined();
 });
 
 test('sync order lets metadata-only changes with the same updatedAt supersede older payloads', () => {

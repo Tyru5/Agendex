@@ -72,7 +72,10 @@ export function hasDaemonCloudCredentials(): boolean {
 
 export function getDaemonCloudScope(): string | null {
   const credentials = credentialStore.load();
-  if (!credentials) return null;
+  return credentials ? cloudScope(credentials) : null;
+}
+
+function cloudScope(credentials: DaemonCloudCredentials): string {
   return createHash('sha256')
     .update(`${credentials.convexUrl}\0${credentials.accountId ?? credentials.token}`)
     .digest('hex')
@@ -475,8 +478,15 @@ function parseSyncSuccess(body: string): SyncPlanResult {
   };
 }
 
-export async function syncPlan(plan: SyncPlanPayload): Promise<SyncPlanResult> {
-  const { token, convexUrl } = getCloudConfig();
+export async function syncPlan(
+  plan: SyncPlanPayload,
+  expectedScope?: string,
+): Promise<SyncPlanResult> {
+  const credentials = getCloudConfig();
+  if (expectedScope && cloudScope(credentials) !== expectedScope) {
+    return { ok: false, status: 409, error: 'Cloud credentials changed during sync' };
+  }
+  const { token, convexUrl } = credentials;
   const url = `${convexUrl}/api/cli/sync`;
   let activeToken = token;
 
@@ -493,6 +503,9 @@ export async function syncPlan(plan: SyncPlanPayload): Promise<SyncPlanResult> {
   if (isAuthenticationFailure(res.status)) {
     const refreshed = await refreshStoredToken({ token: activeToken, convexUrl });
     if (refreshed.kind === 'refreshed') {
+      if (expectedScope && cloudScope(refreshed.credentials) !== expectedScope) {
+        return { ok: false, status: 409, error: 'Cloud credentials changed during sync' };
+      }
       activeToken = refreshed.credentials.token;
       res = await requestText(url, {
         method: 'POST',
