@@ -92,6 +92,36 @@ async function setupLapsedOwner() {
   return { t, subscriptionId, planId, commentId, owner: t.withIdentity({ subject: 'owner' }) };
 }
 
+test('workspace access falls back to membership when a personal subscription lapses', async () => {
+  const t = make();
+  const personal = await insertSubscription(t, 'caller', 'active');
+  const workspace = await insertSubscription(t, 'owner', 'active');
+  await t.run((ctx) =>
+    ctx.db.insert('workspaceMembers', {
+      workspaceOwnerId: 'owner',
+      memberId: 'caller',
+      email: 'caller@example.com',
+      emailLc: 'caller@example.com',
+      role: 'member',
+      addedAt: Date.now(),
+    }),
+  );
+  const caller = t.withIdentity({ subject: 'caller' });
+  const context = () => caller.query(api.workspaceAccess.getWorkspaceContext, {});
+  expect(await context()).toEqual({
+    role: 'owner',
+    workspaceOwnerId: 'caller',
+    canAccessCloud: true,
+  });
+
+  await t.run((ctx) => ctx.db.patch(personal, { status: 'canceled' }));
+  const membership = { role: 'member', workspaceOwnerId: 'owner' };
+  expect(await context()).toEqual({ ...membership, canAccessCloud: true });
+
+  await t.run((ctx) => ctx.db.patch(workspace, { status: 'canceled' }));
+  expect(await context()).toEqual({ ...membership, canAccessCloud: false });
+});
+
 test('a lapsed owner can still list and revoke share links', async () => {
   const { owner, planId } = await setupLapsedOwner();
 
