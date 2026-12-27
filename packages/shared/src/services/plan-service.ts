@@ -32,6 +32,7 @@ const PROJECT_PLAN_MARKERS = [
   { marker: '.sisyphus/plans', agent: 'oh-my-opencode' },
   { marker: '@plans', agent: 'plannotator' },
 ];
+const PROJECT_MARKER_AGENTS = new Set(PROJECT_PLAN_MARKERS.map(({ agent }) => agent));
 
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -112,6 +113,15 @@ export function discoverProjectPlanDirs(
   const dirs = walkForProjectPlanDirs();
   discoveredPlanDirsCache = { key: cacheKey, dirs, walkedAt: Date.now() };
   return [...dirs];
+}
+
+export function projectPlanDirsForAdapters(
+  adapters: readonly AgentAdapter[],
+  options: DiscoverProjectPlanDirsOptions,
+): DiscoveredPlanDir[] {
+  // Skip the whole walk or keep all markers: even disabled ones prune nested projects.
+  if (!adapters.some(({ agent }) => PROJECT_MARKER_AGENTS.has(agent))) return [];
+  return discoverProjectPlanDirs(options);
 }
 
 function walkForProjectPlanDirs(): DiscoveredPlanDir[] {
@@ -651,7 +661,8 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
       }
     }
 
-    const discovered = discoverProjectPlanDirs(
+    const discovered = projectPlanDirsForAdapters(
+      adapters,
       reuseDiscoveredDirs ? { maxAgeMs: PROJECT_DISCOVERY_MAX_AGE_MS } : {},
     );
     for (const { dir, agent } of discovered) {
@@ -1020,7 +1031,7 @@ export async function rescanFile(filePath: string) {
     Object.keys(localValueOverrides).filter((id) => localValueOverrides[id] === normalized),
   );
   const removedPlans: Plan[] = [];
-  const discoveredPlanDirs = discoverProjectPlanDirs({ useCache: true });
+  const discoveredPlanDirs = projectPlanDirsForAdapters(adapters, { useCache: true });
 
   for (const adapter of adapters) {
     const discoveredDirs = discoveredPlanDirs

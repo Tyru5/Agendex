@@ -59,7 +59,7 @@ mock.module('../adapters/registry.ts', () => ({
 }));
 
 mock.module('./plan-service.ts', () => ({
-  discoverProjectPlanDirs: () => projectPlanDirs,
+  projectPlanDirsForAdapters: () => projectPlanDirs,
   getCustomPlanDirs: () => customPlanDirs,
   pathsOverlapFilesystemTree: () => false,
   rescanFile: async () => [] as Plan[],
