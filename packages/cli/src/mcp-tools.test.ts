@@ -68,6 +68,7 @@ function gitRoot(dir: string): string | null {
 
 interface Harness {
   handlers: McpToolHandlers;
+  repoRootRequests: string[];
   receiptRequests: string[][];
   fileRequests: Array<{ filePath: string; cwd: string; planIds: string[] }>;
 }
@@ -81,6 +82,7 @@ function harness(
     search?: McpToolProviders['search'];
   } = {},
 ): Harness {
+  const repoRootRequests: string[] = [];
   const receiptRequests: string[][] = [];
   const fileRequests: Harness['fileRequests'] = [];
   const receipts =
@@ -110,11 +112,19 @@ function harness(
     },
     canonicalDir: (dir) => resolve(dir),
     gitRoot,
-    planRepoRoot: (plan) => gitRoot(plan.workspace ?? dirname(plan.filePath)),
+    planRepoRoot: (plan) => {
+      repoRootRequests.push(plan.id);
+      return gitRoot(plan.workspace ?? dirname(plan.filePath));
+    },
     gitContext: (plan) =>
       plan.workspace?.startsWith('/work/app') ? { branch: 'main', commit: 'abc1234' } : null,
   };
-  return { handlers: createMcpToolHandlers(providers), receiptRequests, fileRequests };
+  return {
+    handlers: createMcpToolHandlers(providers),
+    repoRootRequests,
+    receiptRequests,
+    fileRequests,
+  };
 }
 
 function textOf(result: CallToolResult): string {
@@ -189,6 +199,24 @@ describe('workspace scoping', () => {
       'codex',
     ]);
     expect(ids(await handlers.recent_plans({ agent: 'codex' }))).toEqual(['codex']);
+  });
+
+  test('skips repo lookups for plans excluded by agent or date', async () => {
+    const { handlers, repoRootRequests } = harness([
+      makePlan('claude'),
+      makePlan('old', { agent: 'codex-cli', updatedAt: new Date(NOW - DAY - 1) }),
+      makePlan('cutoff', { agent: 'codex-cli', updatedAt: new Date(NOW - DAY) }),
+      makePlan('other', { agent: 'codex-cli', workspace: '/work/other' }),
+    ]);
+    expect(ids(await handlers.recent_plans({ agent: 'codex', since: '1d' }))).toEqual(['cutoff']);
+    expect(repoRootRequests).toEqual(['cutoff', 'other']);
+
+    repoRootRequests.length = 0;
+    expect(ids(await handlers.search_plans({ query: 'session', agent: 'codex' }))).toEqual([
+      'old',
+      'cutoff',
+    ]);
+    expect(repoRootRequests).toEqual(['old', 'cutoff', 'other']);
   });
 });
 
