@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import * as registryModule from '../adapters/registry.ts';
-import type { AgentAdapter, Plan } from '../types.ts';
+import type { AgentAdapter } from '../types.ts';
 import * as planServiceModule from './plan-service.ts';
 
 // Namespace imports are live views, so once mock.module below runs they
@@ -58,11 +58,12 @@ mock.module('../adapters/registry.ts', () => ({
   getActiveAdapters: () => activeAdapters,
 }));
 
+const rescan = mock(async (path: string) => [path]);
 mock.module('./plan-service.ts', () => ({
   discoverProjectPlanDirs: () => projectPlanDirs,
   getCustomPlanDirs: () => customPlanDirs,
   pathsOverlapFilesystemTree: () => false,
-  rescanFile: async () => [] as Plan[],
+  rescanFile: rescan,
 }));
 
 // Bun module mocks persist for the rest of the process; without this
@@ -94,6 +95,7 @@ let tempRoot = '';
 
 beforeEach(() => {
   tempRoot = mkdtempSync(join(tmpdir(), 'agendex-watcher-test-'));
+  rescan.mockClear();
   createdWatchers = [];
   watchStallMsForNewWatchers = 0;
   activeAdapters = [];
@@ -236,4 +238,22 @@ test('a reused watcher reports changes through the latest callback', async () =>
   await Bun.sleep(400);
 
   expect(notified).toBe(true);
+  expect(rescan).toHaveBeenCalledWith(join(dir, 'plan.md'), { notifyStore: true });
+});
+
+test('a batch-only watcher still delivers other changes if one rescan rejects', async () => {
+  const { startWatching } = await import('./watcher.ts');
+  const dir = makeDir('plans');
+  activeAdapters = [fakeAdapter('claude-code', [dir])];
+  rescan.mockResolvedValueOnce(['first']).mockRejectedValueOnce(new Error('rescan failed'));
+  const batch = new Promise<unknown[]>((resolve) => {
+    startWatching(resolve, { notifyStore: false });
+  });
+  for (const name of ['first.md', 'broken.md', 'last.md', 'last.md']) {
+    createdWatchers[0]?.emit('change', 'change', name);
+  }
+
+  expect(await batch).toEqual(['first', join(dir, 'last.md')]);
+  expect(rescan).toHaveBeenCalledTimes(3);
+  expect(rescan).toHaveBeenCalledWith(join(dir, 'last.md'), { notifyStore: false });
 });

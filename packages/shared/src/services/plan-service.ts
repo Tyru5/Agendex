@@ -1001,17 +1001,21 @@ async function rescanGenericMarkdownPlan(
     const removed = removePlansForPath(filePath, belongs);
     if (removed.length > 0) {
       pruneDeletedValueOverrides(removed.map((entry) => entry.id));
-      notifyPlansChanged();
     }
     return removed;
   }
   const annotated = preparePlanForIndex(plan);
   store.set(annotated.id, annotated);
-  notifyPlansChanged();
   return [annotated];
 }
 
-export async function rescanFile(filePath: string) {
+export async function rescanFile(filePath: string, options: { notifyStore?: boolean } = {}) {
+  const changed = await rescanSource(filePath);
+  if (changed.length && options.notifyStore !== false) notifyPlansChanged();
+  return changed;
+}
+
+async function rescanSource(filePath: string) {
   if (scanInFlight) rescannedDuringScan.add(filePath);
   localValueOverrides = loadValueOverrides();
   const adapters = getActiveAdapters();
@@ -1059,13 +1063,11 @@ export async function rescanFile(filePath: string) {
     for (const plan of plans) {
       store.set(plan.id, plan);
     }
-    notifyPlansChanged();
     return plans;
   }
 
   if (removedPlans.length > 0) {
     pruneDeletedValueOverrides(removedPlans.map((plan) => plan.id));
-    notifyPlansChanged();
     return removedPlans;
   }
 

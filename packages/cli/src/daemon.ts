@@ -578,6 +578,8 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       console.error('[agendex] failed to queue changed plans:', err);
     });
   };
+  // The batch already includes each file's changes. Don't also sync the whole store per file.
+  const watchPlanFiles = () => startWatching(onPlansFileChange, { notifyStore: false });
 
   options.registerCredentialUpdateHandler?.(() => {
     if (!refreshSyncCacheScope()) return;
@@ -623,7 +625,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       console.error('[agendex] failed to sync plan store changes:', err);
     });
   });
-  startWatching(onPlansFileChange);
+  watchPlanFiles();
   options.onReady?.();
 
   refreshSyncCacheScope();
@@ -713,7 +715,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       if (nextKey === lastWatchPathKey) return;
       lastWatchPathKey = nextKey;
       console.log('[agendex] watch paths changed, refreshing file watchers...');
-      startWatching(onPlansFileChange);
+      watchPlanFiles();
     }, WATCHER_REFRESH_INTERVAL_MS);
   }
 
