@@ -4,7 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { clearGitContextCache, computeContentHash, hashPath, type Plan } from '@agendex/shared';
-import { fileToSyncPayload, parseUploadFile, planToSyncPayload } from './payload.ts';
+import {
+  createRescanFilter,
+  fileToSyncPayload,
+  parseUploadFile,
+  planToSyncPayload,
+} from './payload.ts';
+import { computePayloadHash } from './sync-cache.ts';
 
 let gitRepoDir = '';
 
@@ -234,4 +240,73 @@ test('fileToSyncPayload enriches metadata.git for uploads inside a repo', () => 
   const git = payload.metadata?.git as Record<string, unknown>;
   expect(git.branch).toBe('feat/linked');
   expect(payload.workspace).toBe(gitRepoDir);
+});
+
+test('rescans compare exact text, nested metadata and sync context even at the same timestamp', () => {
+  const plan = planInGitRepo();
+  const session = { kind: 'live-session', writebackCapable: true, reviewId: 'first' };
+  plan.metadata = { plannotator: session };
+  const scan = createRescanFilter('device', 'host');
+  const build = (p: Plan, ip?: string) => planToSyncPayload(p, 'device', 'host', ip);
+  const cache = { [plan.id]: computePayloadHash(build(plan)) };
+  const check = (edited: Plan, ip?: string) => {
+    expect(scan([plan], cache)).toEqual([]);
+    expect(scan([edited], cache, ip)).toEqual([build(edited, ip)]);
+  };
+
+  check({ ...plan, content: plan.content + '\n' });
+  check({ ...plan, metadata: { ...plan.metadata, planValueOverride: 'manual' } });
+  check(plan, '192.168.1.1');
+  expect(scan([plan], cache)).toEqual([]);
+  session.reviewId = 'second';
+  expect(scan([plan], cache)).toEqual([build(plan)]);
+
+  cache[plan.id] = computePayloadHash(build(plan));
+  expect(scan([plan], cache)).toEqual([]);
+  git(gitRepoDir, 'remote', 'set-url', 'origin', 'https://gitforge.example.test/acme/other.git');
+  clearGitContextCache();
+  try {
+    expect(scan([plan], cache)).toEqual([build(plan)]);
+  } finally {
+    git(
+      gitRepoDir,
+      'remote',
+      'set-url',
+      'origin',
+      'https://gitforge.example.test/acme/widgets.git',
+    );
+    clearGitContextCache();
+  }
+});
+
+test('rescan hits require an acknowledgement from the current scope, not a previous attempt', () => {
+  const plan = planInGitRepo();
+  const payload = planToSyncPayload(plan, 'device', 'host');
+  const scan = createRescanFilter('device', 'host');
+  const cache = { [plan.id]: computePayloadHash(payload) };
+  expect(scan([plan], cache)).toEqual([]);
+  expect(scan([{ ...plan }], cache)).toEqual([]);
+  const otherScope = {};
+  expect(scan([plan], otherScope)).toEqual([payload]);
+  // The server dropped the response: the next scan must still return the plan.
+  expect(scan([plan], otherScope)).toEqual([payload]);
+  expect(scan([plan], cache)).toEqual([]);
+  expect(scan([plan], { [plan.id]: 'different-revision' })).toEqual([payload]);
+});
+
+test('rescans detect in-place edits after a reparse and after removal and recreation', () => {
+  const plan = planInGitRepo();
+  const scan = createRescanFilter('device', 'host');
+  const build = () => planToSyncPayload(plan, 'device', 'host');
+  const cache = { [plan.id]: computePayloadHash(build()) };
+  expect(scan([plan], cache)).toEqual([]);
+  plan.content = Buffer.from(plan.content).toString();
+  expect(scan([plan], cache)).toEqual([]);
+  plan.content += ' revised';
+  expect(scan([plan], cache)).toEqual([build()]);
+  cache[plan.id] = computePayloadHash(build());
+  expect(scan([plan], cache)).toEqual([]);
+  expect(scan([], cache)).toEqual([]);
+  plan.content += ' again';
+  expect(scan([plan], cache)).toEqual([build()]);
 });

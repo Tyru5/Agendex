@@ -8,6 +8,7 @@ import {
   type PlanGitContext,
 } from '@agendex/shared';
 import type { SyncPlanPayload } from './api.ts';
+import { computePayloadHash } from './sync-cache.ts';
 
 const SYNC_METADATA_KEY = 'agendexSync';
 
@@ -148,22 +149,12 @@ export function fileToSyncPayload(
   };
 }
 
-export function planToSyncPayload(
+function planSyncFields(
   plan: Plan,
   deviceId?: string,
   hostname?: string,
   ipAddress?: string,
 ): SyncPlanPayload {
-  const identity = computePlanSyncIdentity({
-    agent: plan.agent,
-    title: plan.title,
-    content: plan.content,
-    format: plan.format,
-    filePath: plan.filePath,
-    workspace: plan.workspace,
-    metadata: plan.metadata,
-  });
-
   return {
     localPlanId: plan.id,
     agent: plan.agent,
@@ -172,8 +163,6 @@ export function planToSyncPayload(
     format: plan.format,
     filePath: plan.filePath,
     workspace: plan.workspace,
-    // Git enrichment is added after identity computation so the sync identity
-    // stays stable regardless of the repo state at sync time.
     metadata: withSyncDeviceMetadata(
       withGitMetadata(plan.metadata, plan),
       deviceId,
@@ -182,6 +171,75 @@ export function planToSyncPayload(
     ),
     createdAt: plan.createdAt.getTime(),
     updatedAt: plan.updatedAt.getTime(),
-    ...identity,
+  };
+}
+
+export function planToSyncPayload(
+  plan: Plan,
+  deviceId?: string,
+  hostname?: string,
+  ipAddress?: string,
+): SyncPlanPayload {
+  return {
+    ...planSyncFields(plan, deviceId, hostname, ipAddress),
+    ...computePlanSyncIdentity(plan),
+  };
+}
+
+// With periodic scans disabled the previous store can outlive the indexed plans.
+const MAX_RESCAN_CHARS = 24 * 1024 * 1024;
+type Snapshot = Omit<SyncPlanPayload, 'metadata'> & { metadata: string };
+
+function matchesSnapshot(previous: Snapshot, current: Snapshot): boolean {
+  // Compare every input, including the raw text (the identity hash normalizes whitespace).
+  let key: keyof Snapshot;
+  for (key in current) {
+    if (current[key] !== previous[key]) return false;
+  }
+  return true;
+}
+
+function snapshotChars(snapshot: Snapshot): number {
+  let chars = 0;
+  for (const value of Object.values(snapshot)) {
+    if (typeof value === 'string') chars += value.length;
+  }
+  return chars;
+}
+
+/** Only for complete store snapshots: replacing the map releases removed plans. */
+export function createRescanFilter(deviceId: string | undefined, hostname: string) {
+  type Entry = { snapshot: Snapshot; hash: string; chars: number };
+  let previous = new Map<string, Entry>();
+  return (plans: Plan[], cache: Record<string, string>, ipAddress?: string) => {
+    const next = new Map<string, Entry>();
+    let remaining = MAX_RESCAN_CHARS;
+    const changed: SyncPlanPayload[] = [];
+    for (const plan of plans) {
+      const payload = planSyncFields(plan, deviceId, hostname, ipAddress);
+      const snapshot = { ...payload, metadata: JSON.stringify(payload.metadata) };
+      let entry = previous.get(plan.id);
+      const acknowledged = cache[plan.id];
+      if (entry && entry.hash === acknowledged && matchesSnapshot(entry.snapshot, snapshot)) {
+        // A reparse can return equal text in a new string. Keep only the current one.
+        entry.snapshot.content = plan.content;
+      } else {
+        // Identity uses the original plan, never the Git or device enrichment.
+        Object.assign(payload, computePlanSyncIdentity(plan));
+        if (computePayloadHash(payload) !== acknowledged) {
+          changed.push(payload);
+          continue;
+        }
+        if (snapshot.metadata.length > 2048) continue;
+        entry = { snapshot, hash: acknowledged, chars: snapshotChars(snapshot) };
+      }
+
+      if (entry.chars <= remaining) {
+        remaining -= entry.chars;
+        next.set(plan.id, entry);
+      }
+    }
+    previous = next;
+    return changed;
   };
 }
