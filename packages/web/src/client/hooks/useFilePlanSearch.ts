@@ -12,13 +12,19 @@ export function useFilePlanSearch(
   enabled = true,
 ) {
   const parsed = useMemo(() => parseFilePlanQuery(query), [query]);
-  const key = JSON.stringify([
-    parsed.files,
-    workspace,
-    plans.map((plan) => [plan.id, plan.updatedAt]),
-  ]);
+  const active = enabled && parsed.files.length > 0 && !parsed.error;
+  // A refresh can replace the list without changing any plan revisions.
+  const revisions = useMemo(
+    () => (active ? JSON.stringify(plans.map((plan) => [plan.id, plan.updatedAt])) : null),
+    [active, plans],
+  );
+  const files = useMemo(
+    () => (active ? JSON.stringify(parsed.files) : null),
+    [active, parsed.files],
+  );
+  const key = useMemo(() => ({ files, workspace, revisions }), [files, workspace, revisions]);
   const [state, setState] = useState<{
-    key: string;
+    key: typeof key;
     ids: ReadonlySet<string>;
     error: string | null;
   }>();
@@ -30,7 +36,7 @@ export function useFilePlanSearch(
       : null);
 
   useEffect(() => {
-    if (!enabled || !parsed.files.length || parsed.error) return;
+    if (!active) return;
     const controller = new AbortController();
     // Debounce typing; paged responses never silently discard matches after the first 100.
     const timer = window.setTimeout(() => {
@@ -61,7 +67,7 @@ export function useFilePlanSearch(
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [enabled, key, parsed.error, parsed.files, workspace]);
+  }, [active, key, parsed.files, workspace]);
 
   const current = state?.key === key ? state : undefined;
   return {
