@@ -149,7 +149,8 @@ type ShareAccessCtx = Pick<QueryCtx, 'db'>;
 
 type SharedPlanAccessArgs = {
   token: string;
-  planId?: Id<'plans'>;
+  /** Target plan already read from ctx.db in this transaction, never client input. */
+  plan?: Doc<'plans'>;
   accessProof?: string;
 };
 
@@ -196,12 +197,12 @@ export async function findSharedPlanAccess(
   if (
     linkDecision.kind === 'denied' ||
     !shareLink ||
-    (args.planId !== undefined && shareLink.planId !== args.planId)
+    (args.plan !== undefined && shareLink.planId !== args.plan._id)
   ) {
     return { kind: 'unavailable', reason: 'revoked' };
   }
 
-  const plan = await ctx.db.get(shareLink.planId);
+  const plan = args.plan ?? (await ctx.db.get(shareLink.planId));
   if (!plan || !isVisiblePlan(plan)) {
     return { kind: 'unavailable', reason: 'plan_not_found' };
   }
