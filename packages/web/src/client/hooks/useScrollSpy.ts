@@ -1,6 +1,24 @@
 import { useEffect, useState } from 'react';
 import { getVerticalScrollContainer, isViewportScrollContainer } from '../lib/scroll-container.ts';
 
+export function resolveHeadingTargets(root: ParentNode, headingIds: string[]): Element[] {
+  // Index the first match of each kind in one pass. Anchors outrank even earlier IDs.
+  const anchors = new Map<string, Element>();
+  const ids = new Map<string, Element>();
+  for (const el of root.querySelectorAll('[data-agendex-anchor], [id]')) {
+    const anchor = el.getAttribute('data-agendex-anchor');
+    if (anchor !== null && !anchors.has(anchor)) anchors.set(anchor, el);
+    if (el.id && !ids.has(el.id)) ids.set(el.id, el);
+  }
+
+  const targets: Element[] = [];
+  for (const id of headingIds) {
+    const target = anchors.get(id) ?? ids.get(id);
+    if (target) targets.push(target);
+  }
+  return targets;
+}
+
 export function useScrollSpy(headingIds: string[]): string | null {
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -11,7 +29,7 @@ export function useScrollSpy(headingIds: string[]): string | null {
     if (!firstId) return;
 
     const firstEl =
-      document.querySelector(`[data-agendex-anchor="${firstId}"]`) ??
+      document.querySelector(`[data-agendex-anchor="${CSS.escape(firstId)}"]`) ??
       document.getElementById(firstId);
     if (!firstEl) return;
 
@@ -33,12 +51,7 @@ export function useScrollSpy(headingIds: string[]): string | null {
       { root: observerRoot, rootMargin: '0px 0px -80% 0px', threshold: 0 },
     );
 
-    const elements = headingIds.flatMap((id) => {
-      const el =
-        searchRoot.querySelector(`[data-agendex-anchor="${id}"]`) ??
-        searchRoot.querySelector(`#${CSS.escape(id)}`);
-      return el ? [el] : [];
-    });
+    const elements = resolveHeadingTargets(searchRoot, headingIds);
 
     for (const el of elements) observer.observe(el);
 
