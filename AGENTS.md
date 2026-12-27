@@ -26,6 +26,18 @@ Most cloud features need a signed-in user. Billing is off unless the `BILLING_EN
 - **Local API:** run it with an isolated home, such as `HOME=/tmp/agendex-test-home AGENDEX_HOME=/tmp/agendex-test-home AGENDEX_TOKEN=<test-token>`, so the server does not read the developer's real `~/.agendex` config (cloud token, custom plan dirs) or real agent plans. Add test plans with the plan-sources API described above.
 - **Cloud mode:** always use Convex anonymous agent mode (below), never a cloud dev deployment, so nothing is deployed and agents can test without an account. `packages/cloud/.env.local` may point at a developer's cloud deployment: back it up, then remove its `CONVEX_DEPLOYMENT`, `VITE_CONVEX_URL`, and `VITE_CONVEX_SITE_URL` lines before starting anonymous mode. A `CONVEX_DEPLOYMENT` there takes precedence over `CONVEX_AGENT_MODE=anonymous`, so `convex dev` would push functions to that cloud deployment. Restore the backup when done.
 
+### Local startup in an Amp orb
+
+- For a standalone local client, use `amp orb service start local-client --port 5174 --command 'exec node packages/cloud/node_modules/vite/bin/vite.js packages/cloud --host 127.0.0.1 --port "$PORT" --strictPort'`. The orb may not resolve `agendex.localhost` when binding. Keep `http://agendex.localhost:5174/` as the browser origin.
+- After starting a service, wait for its HTTP response instead of sleeping a fixed number of seconds. Run only the probe for the service you started. On timeout, inspect the service logs. Wait separately for the UI state you need before taking screenshots.
+
+```bash
+# Vite
+timeout 20 bash -c 'until curl -fs http://agendex.localhost:5174/ | grep -q @vite/client; do sleep 0.1; done'
+# Local API (no token needed for health)
+timeout 20 bash -c 'until curl -fs http://127.0.0.1:4890/api/v1/health | grep -q "\"ok\":true"; do sleep 0.1; done'
+```
+
 ### Running the cloud flow
 
 The cloud stack runs three processes (README "Cloud Development" lists them, but assumes a logged-in Convex account — use anonymous agent mode instead here):
