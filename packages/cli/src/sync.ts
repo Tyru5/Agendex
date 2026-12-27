@@ -36,8 +36,8 @@ export async function syncAll(force = false): Promise<void> {
   );
 
   const syncCacheScope = getDaemonCloudScope() ?? 'unconfigured';
-  const cache = force ? {} : loadSyncCache(syncCacheScope);
-  const acknowledged: Record<string, string> = {};
+  const initialCache = loadSyncCache(syncCacheScope);
+  const cache: Record<string, string> = force ? {} : { ...initialCache };
   const activePlanIds = new Set<string>();
 
   let synced = 0;
@@ -66,11 +66,14 @@ export async function syncAll(force = false): Promise<void> {
       try {
         if ((force || synced || lowValueSkipped) && getDaemonCloudScope() === syncCacheScope) {
           const partial = loadSyncCache(syncCacheScope);
-          if (force) {
-            // Old hashes must not hide failed --force attempts on the next normal sync.
-            for (const id of activePlanIds) delete partial[id];
+          for (const id of activePlanIds) {
+            // Another sync may have updated this plan while a request was in flight.
+            if (partial[id] !== initialCache[id]) continue;
+            const hash = cache[id];
+            if (hash !== undefined) partial[id] = hash;
+            else if (force) delete partial[id]; // Retry failed --force attempts next time.
           }
-          saveSyncCache({ ...partial, ...acknowledged }, { scope: syncCacheScope, replace: true });
+          saveSyncCache(partial, { scope: syncCacheScope, replace: true });
         }
       } catch {
         // A cache write failure must not mask the original request error.
@@ -88,7 +91,6 @@ export async function syncAll(force = false): Promise<void> {
         synced++;
       }
       cache[plan.id] = hash;
-      acknowledged[plan.id] = hash;
     } else {
       failed++;
       console.error(`[agendex] Failed to sync "${plan.title}": ${result.error}`);

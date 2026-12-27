@@ -191,6 +191,23 @@ test('interrupted force sync invalidates failed attempts but keeps unvisited ent
   ).toEqual(failedIds.sort());
 });
 
+test.each([false, true])(
+  'interrupted sync preserves concurrent cache updates (force=%s)',
+  async (force) => {
+    const newer: Record<string, string> = {};
+    const { scope, requests } = await prepareSync((n) => {
+      if (n !== 3) return;
+      // Another sync finished these plans while the third request was in flight.
+      for (const plan of requests) newer[plan.localPlanId] = 'newer-hash';
+      saveSyncCache(newer, { scope });
+      return 'disconnect';
+    });
+    await expect(syncAll(force)).rejects.toThrow();
+    expect(requests).toHaveLength(3);
+    expect(loadSyncCache(scope)).toEqual(newer);
+  },
+);
+
 test('disconnect after an account switch does not checkpoint either account', async () => {
   const { scope } = await prepareSync((n) => {
     if (n !== 2) return;
