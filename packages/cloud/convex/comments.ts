@@ -78,7 +78,7 @@ async function validateCommentAccess(
 
   if (!token) throw new ConvexError('Share token required');
   await requireSharedPlanAccess(ctx, {
-    planId,
+    plan,
     token,
     ...(accessProof ? { accessProof } : {}),
   });
@@ -567,7 +567,7 @@ export const deleteComment = mutation({
     if (!isOwner) {
       if (!args.token) throw new ConvexError('Share token required');
       await requireSharedPlanAccess(ctx, {
-        planId: comment.planId,
+        plan,
         token: args.token,
         ...(args.accessProof ? { accessProof: args.accessProof } : {}),
       });

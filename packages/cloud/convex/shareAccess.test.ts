@@ -155,16 +155,25 @@ describe('central shared-resource authorization', () => {
   test('raw tokens continue to authorize unprotected shared resources', async () => {
     const result = await requireSharedPlanAccess(createShareAccessCtx({ protectedLink: false }), {
       token: 'raw-token',
-      planId,
+      plan,
     });
     expect(result.plan._id).toBe(planId);
+  });
+
+  test('a live link cannot authorize a different plan loaded by the caller', async () => {
+    await expect(
+      requireSharedPlanAccess(createShareAccessCtx({ protectedLink: false }), {
+        token: 'raw-token',
+        plan: { ...plan, _id: 'plan-b' as Id<'plans'> },
+      }),
+    ).rejects.toThrow('Invalid or revoked share link');
   });
 
   test('raw tokens alone cannot authorize protected shared resources', async () => {
     await expect(
       requireSharedPlanAccess(createShareAccessCtx({ protectedLink: true }), {
         token: 'raw-token',
-        planId,
+        plan,
       }),
     ).rejects.toThrow('Share access proof required');
   });
@@ -181,7 +190,7 @@ describe('central shared-resource authorization', () => {
 
     const result = await requireSharedPlanAccess(
       createShareAccessCtx({ protectedLink: true, proof }),
-      { token: 'raw-token', planId, accessProof: proofCredential },
+      { token: 'raw-token', plan, accessProof: proofCredential },
     );
     expect(result.shareLink._id).toBe(shareLinkId);
   });
@@ -199,7 +208,7 @@ describe('central shared-resource authorization', () => {
     await expect(
       requireSharedPlanAccess(createShareAccessCtx({ protectedLink: true, proof }), {
         token: 'raw-token',
-        planId,
+        plan,
         accessProof: proofCredential,
       }),
     ).rejects.toThrow('Share access proof expired');
@@ -218,7 +227,7 @@ describe('central shared-resource authorization', () => {
     await expect(
       requireSharedPlanAccess(createShareAccessCtx({ protectedLink: true, revoked: true, proof }), {
         token: 'raw-token',
-        planId,
+        plan,
         accessProof: proofCredential,
       }),
     ).rejects.toThrow('Invalid or revoked share link');
@@ -241,7 +250,7 @@ describe('central shared-resource authorization', () => {
       formatShareAccessProof(proofId, 'guessed'),
     ]) {
       await expect(
-        requireSharedPlanAccess(ctx, { token: 'raw-token', planId, accessProof }),
+        requireSharedPlanAccess(ctx, { token: 'raw-token', plan, accessProof }),
       ).rejects.toThrow('Invalid share access proof');
     }
   });
@@ -258,7 +267,7 @@ describe('central shared-resource authorization', () => {
     await expect(
       requireSharedPlanAccess(createShareAccessCtx({ protectedLink: true, proof: legacyProof }), {
         token: 'raw-token',
-        planId,
+        plan,
         accessProof: proofCredential,
       }),
     ).rejects.toThrow('Invalid share access proof');

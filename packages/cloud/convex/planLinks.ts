@@ -61,7 +61,7 @@ async function validatePlanLinkReadAccess(
 
   if (!token) throw new ConvexError('Share token required');
   await requireSharedPlanAccess(ctx, {
-    planId,
+    plan,
     token,
     ...(accessProof ? { accessProof } : {}),
   });
