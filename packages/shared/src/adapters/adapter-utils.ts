@@ -29,16 +29,18 @@ export function noPlansIfMissing<T>(err: unknown, empty: T): T {
 
 export type SqliteQuery = <Row>(sql: string) => Row[];
 
-/** Open a SQLite file read-only under Bun or Node, run `read`, and close it. */
+/** Use a snapshot when multiple synchronous queries must see the same rows. */
 export async function withReadonlySqlite<T>(
   filePath: string,
   read: (query: SqliteQuery) => T,
+  options?: { snapshot: boolean },
 ): Promise<T> {
   if (typeof Bun !== 'undefined') {
     const { Database } = await import('bun:sqlite');
     const database = new Database(filePath, { readonly: true, create: false });
     try {
-      return read(<Row>(sql: string) => database.query(sql).all() as Row[]);
+      const run = options?.snapshot ? database.transaction(read) : read;
+      return run(<Row>(sql: string) => database.query(sql).all() as Row[]);
     } finally {
       database.close();
     }
@@ -46,7 +48,8 @@ export async function withReadonlySqlite<T>(
   const { default: Database } = await import('better-sqlite3');
   const database = new Database(filePath, { readonly: true, fileMustExist: true });
   try {
-    return read(<Row>(sql: string) => database.prepare(sql).all() as Row[]);
+    const run = options?.snapshot ? database.transaction(read) : read;
+    return run(<Row>(sql: string) => database.prepare(sql).all() as Row[]);
   } finally {
     database.close();
   }

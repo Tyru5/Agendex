@@ -148,24 +148,31 @@ const PLAN_QUERIES = [
     ORDER BY created_at ASC, plan_id ASC`,
 ];
 
+const PLAN_THREAD = `thread_id IN (SELECT thread_id FROM projection_thread_proposed_plans)`;
+const PLAN_PROJECT = `project_id IN (SELECT project_id FROM projection_threads WHERE ${PLAN_THREAD})`;
+
 /**
  * Thread rows carry the soft-delete flag. The core shape keeps `deleted_at` so
  * deleted threads stay excluded even if T3 renames a metadata column.
  */
 const THREAD_QUERIES = [
   `SELECT thread_id, project_id, title, branch, worktree_path, deleted_at, archived_at
-     FROM projection_threads`,
-  `SELECT thread_id, project_id, title, deleted_at FROM projection_threads`,
+     FROM projection_threads WHERE ${PLAN_THREAD}`,
+  `SELECT thread_id, project_id, title, deleted_at FROM projection_threads WHERE ${PLAN_THREAD}`,
 ];
 
 const PROJECT_QUERIES = [
-  `SELECT project_id, title, workspace_root, deleted_at FROM projection_projects`,
-  `SELECT project_id, title, NULL AS workspace_root, deleted_at FROM projection_projects`,
+  `SELECT project_id, title, workspace_root, deleted_at
+     FROM projection_projects WHERE ${PLAN_PROJECT}`,
+  `SELECT project_id, title, NULL AS workspace_root, deleted_at
+     FROM projection_projects WHERE ${PLAN_PROJECT}`,
   `SELECT project_id, NULL AS title, NULL AS workspace_root, deleted_at
-     FROM projection_projects`,
+     FROM projection_projects WHERE ${PLAN_PROJECT}`,
 ];
 
-const SESSION_QUERIES = [`SELECT thread_id, provider_name FROM projection_thread_sessions`];
+const SESSION_QUERIES = [
+  `SELECT thread_id, provider_name FROM projection_thread_sessions WHERE ${PLAN_THREAD}`,
+];
 
 function firstSuccessful<Row>(query: Query, statements: readonly string[]): Row[] | undefined {
   for (const sql of statements) {
@@ -193,7 +200,7 @@ interface Snapshot {
 
 function readSnapshot(query: Query): Snapshot | undefined {
   const plans = firstSuccessful<ProposedPlanRow>(query, PLAN_QUERIES);
-  if (!plans) return undefined;
+  if (!plans?.length) return undefined;
   // Deletion state is required: without it, plans from deleted threads or
   // projects would resurface. Refuse to index rather than leak them.
   const threads = firstSuccessful<ThreadRow>(query, THREAD_QUERIES);
@@ -209,7 +216,8 @@ function readSnapshot(query: Query): Snapshot | undefined {
 }
 
 async function decodeT3CodeDatabase(filePath: string): Promise<StructuredPlanCandidate[]> {
-  const snapshot = await withReadonlySqlite(filePath, readSnapshot);
+  // A plan removed between queries must not lose its thread or project deletion flag.
+  const snapshot = await withReadonlySqlite(filePath, readSnapshot, { snapshot: true });
   if (!snapshot) return [];
   const candidates: StructuredPlanCandidate[] = [];
 
