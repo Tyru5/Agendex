@@ -30,7 +30,7 @@ function getWsUrl() {
   const base = import.meta.env.DEV
     ? `${proto}://${location.hostname}:4890`
     : `${proto}://${location.host}`;
-  return `${base}/api/v1/ws?token=${encodeURIComponent(token ?? '')}`;
+  return `${base}/api/v1/ws?token=${encodeURIComponent(token ?? '')}&updates=notify`;
 }
 
 function detach(ws: WebSocket) {
@@ -69,7 +69,7 @@ function connect() {
   ws.onmessage = (e) => {
     try {
       msgCount++;
-      const msg = JSON.parse(e.data) as { event: string; data: unknown };
+      const msg = JSON.parse(e.data) as { event: string; data?: unknown };
       debugLog('[ws] event:', msg.event);
       const fns = listeners.get(msg.event);
       if (fns) for (const fn of fns) fn(msg.data);

@@ -255,7 +255,7 @@ plans.put('/hidden-plans/:id/override', async (c) => {
     return c.json({ error: 'restore must be a boolean' }, 400);
   const updated = await setPlanValueOverride(plan.id, body.restore);
   if (!updated) return c.json({ error: 'plan source no longer indexed' }, 404);
-  watcherOnChange?.(getIndexablePlans());
+  watcherOnChange?.();
   return c.json({
     ok: true,
     hidden: isLowValuePlan(updated),
@@ -628,9 +628,9 @@ plans.post('/rescan', async (c) => {
 });
 
 // Custom plan directory management
-let watcherOnChange: ((plans: unknown[]) => void) | undefined;
+let watcherOnChange: (() => void) | undefined;
 
-export function setPlanSourcesWatcherCallback(cb: (plans: unknown[]) => void) {
+export function setPlanSourcesWatcherCallback(cb: () => void) {
   watcherOnChange = cb;
 }
 
