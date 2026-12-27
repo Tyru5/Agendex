@@ -387,19 +387,19 @@ export async function listCloudPlans(
   const url = query ? `${convexUrl}/api/cli/plans?${query}` : `${convexUrl}/api/cli/plans`;
   let activeToken = token;
 
-  let res = await requestText(url, {
-    method: 'GET',
-    headers: authHeaders(activeToken),
-  });
+  const requestPage = () =>
+    requestText(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${activeToken}` },
+      reuseConnection: true,
+    });
+  let res = await requestPage();
 
   if (isAuthenticationFailure(res.status)) {
     const refreshed = await refreshStoredToken({ token: activeToken, convexUrl });
     if (refreshed.kind === 'refreshed') {
       activeToken = refreshed.credentials.token;
-      res = await requestText(url, {
-        method: 'GET',
-        headers: authHeaders(activeToken),
-      });
+      res = await requestPage();
     } else {
       reportRefreshRejection(refreshed, activeToken);
       if (refreshed.kind === 'auth-rejected') return { kind: 'auth-expired' };
@@ -727,6 +727,7 @@ interface RequestOptions {
   method: string;
   headers?: Record<string, string>;
   body?: string;
+  reuseConnection?: boolean;
 }
 
 interface TextResponse {
@@ -751,16 +752,19 @@ function requestText(urlString: string, options: RequestOptions): Promise<TextRe
     headers['Content-Length'] = String(Buffer.byteLength(options.body));
   }
 
+  const reuse = options.method === 'GET' && options.reuseConnection;
   return new Promise((resolve, reject) => {
+    let responseStarted = false;
     const req = request(
       url,
       {
-        agent: false,
+        agent: reuse ? undefined : false,
         headers,
         method: options.method,
         timeout: REQUEST_TIMEOUT_MS,
       },
       (res) => {
+        responseStarted = true;
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (chunk) => {
@@ -776,7 +780,14 @@ function requestText(urlString: string, options: RequestOptions): Promise<TextRe
       },
     );
 
-    req.on('error', reject);
+    req.on('error', (err: NodeJS.ErrnoException) => {
+      // The server can close an idle socket just as the next page starts. Retry once, fresh.
+      if (reuse && req.reusedSocket && !responseStarted && err.code === 'ECONNRESET') {
+        resolve(requestText(urlString, { ...options, reuseConnection: false }));
+      } else {
+        reject(err);
+      }
+    });
     req.on('timeout', () => {
       req.destroy(new Error(`Request to ${url.host} timed out after ${REQUEST_TIMEOUT_MS}ms`));
     });
