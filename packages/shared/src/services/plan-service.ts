@@ -159,10 +159,9 @@ function walkForProjectPlanDirs(): DiscoveredPlanDir[] {
   }
 
   function walk(dir: string, depth: number) {
-    if (depth > DISCOVERY_MAX_DEPTH) return;
-
     const resolved = canonicalPath(dir);
     if (!isAncestorOfNearestMarker(resolved) && inspectMarkers(dir)) return;
+    if (depth >= DISCOVERY_MAX_DEPTH) return;
 
     let names: string[];
     try {

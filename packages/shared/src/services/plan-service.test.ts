@@ -238,6 +238,17 @@ test('discovers documented project-local plan markers', async () => {
   }
 });
 
+test('home discovery includes project markers at depth four but not deeper', async () => {
+  const home = await useTempHome('agendex-discovery-depth-');
+  process.chdir(home);
+  const repo = join(home, 'dev', 'team', 'repo');
+  const plans = join(repo, 'src', '@plans');
+  await mkdir(plans, { recursive: true });
+  await mkdir(join(repo, 'other', 'nested', '@plans'), { recursive: true });
+
+  expect(discoverProjectPlanDirs()).toEqual([{ dir: await realpath(plans), agent: 'plannotator' }]);
+});
+
 test('scan keeps adapter-parsed plans when a custom dir overlaps a discovered project dir', async () => {
   tempHome = await mkdtemp(join(tmpdir(), 'agendex-plan-service-'));
   const parsedHome = parse(tempHome);
