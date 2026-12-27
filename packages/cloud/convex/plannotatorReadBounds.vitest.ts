@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test';
 import { expect, test, vi } from 'vitest';
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import schema from './schema';
 
@@ -250,6 +250,93 @@ async function subscribedT(transactionLimits = false) {
   });
   return t;
 }
+
+test('panel and sync find a legacy live session past unrelated plans and move only its pending feedback', async () => {
+  const t = await subscribedT(true);
+  const owner = t.withIdentity({ subject: 'owner' });
+  const plan = {
+    ownerId: 'owner',
+    agent: 'plannotator',
+    title: 'Auth plan',
+    content: '# Auth',
+    format: 'markdown',
+  };
+  const row = { ...plan, version: 1, createdAt: 1, updatedAt: 1 };
+  const live = session('legacy', 'live').plannotator;
+  const { legacy, ended, controls, foreignPending } = await t.run(async (ctx) => {
+    // Neither a stored continuity key nor a live hint. Only the session path overlaps.
+    const legacy = await ctx.db.insert('plans', {
+      ...row,
+      localPlanId: 'legacy',
+      metadata: { plannotator: { ...live, sourcePlanPath: '/old.md' } },
+    });
+    const ended = await ctx.db.insert('plans', {
+      ...row,
+      localPlanId: 'ended',
+      metadata: session('legacy', 'ended'),
+    });
+    const foreign = await ctx.db.insert('plans', {
+      ...row,
+      ownerId: 'other',
+      createdAt: 2,
+      localPlanId: 'legacy',
+      metadata: { plannotator: live },
+    });
+    const foreignPending = await ctx.db.insert('plannotatorWritebacks', {
+      ownerId: 'other',
+      planId: foreign,
+      localPlanId: 'legacy',
+      source: 'agendex-cloud',
+      feedback: 'Other feedback',
+      status: 'pending',
+      createdAt: 2,
+      updatedAt: 2,
+      expiresAt: Date.now() + 60_000,
+    });
+    const controls = [foreign];
+    for (const sibling of [
+      {
+        localPlanId: 'unrelated',
+        metadata: {
+          plannotator: { ...live, sessionPath: '/other.json', sourcePlanPath: '/other.md' },
+        },
+      },
+      { localPlanId: 'disabled', metadata: { plannotator: { ...live, writebackCapable: false } } },
+      { localPlanId: 'wrong-kind', metadata: { plannotator: { ...live, kind: 'review' } } },
+    ]) {
+      controls.push(await ctx.db.insert('plans', { ...row, createdAt: 2, ...sibling }));
+    }
+    // The old owner scan exhausted its 4 MiB budget before any session.
+    for (let i = 0; i < 5; i++) {
+      await ctx.db.insert('plans', { ...row, agent: 'claude', content: 'x'.repeat(900_000) });
+    }
+    return { legacy, ended, controls, foreignPending };
+  });
+  const readControls = () =>
+    t.run((ctx) => Promise.all([ended, ...controls, foreignPending].map((id) => ctx.db.get(id))));
+  const before = await readControls();
+  await expect(
+    owner.query(api.plannotator.getCanonicalWritebackState, { planId: ended }),
+  ).resolves.toMatchObject({ canonicalPlanId: legacy, isLive: true });
+  const pending = await owner.mutation(api.plannotator.enqueueWriteback, {
+    planId: legacy,
+    feedback: 'Revise',
+  });
+  const current = await t.mutation(internal.cli.upsertPlan, {
+    ...plan,
+    localPlanId: 'current',
+    metadata: { plannotator: live },
+  });
+  expect((await t.run((ctx) => ctx.db.get(legacy)))?.metadata).toMatchObject({
+    plannotator: { liveness: 'ended', supersededByPlanId: current },
+  });
+  expect(await t.run((ctx) => ctx.db.get(pending))).toMatchObject({
+    status: 'pending',
+    localPlanId: 'current',
+    planId: current,
+  });
+  expect(await readControls()).toEqual(before);
+});
 
 type PlanFixture = {
   localPlanId: string;

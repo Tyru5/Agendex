@@ -40,7 +40,7 @@ import {
   createPlanReadBudget,
   takeLiveByContinuityKeys,
   takeNewestByContinuityKeys,
-  takeNewestOwnerPlansFromBudget,
+  takeNewestLiveCandidates,
 } from './ownerPlanScan';
 import {
   plannotatorContinuityKey,
@@ -905,10 +905,8 @@ async function markSupersededPlannotatorSessions(
   // legacy rows synced before that column existed are indexed under
   // `undefined`, and rows whose local identity changed may be indexed under a
   // different fallback key (e.g. `path:` before a stable `source:` existed).
-  // A newest-first owner scan covers those; live sessions being superseded are
-  // recent, so its cap only excludes old plans. Both reads share one byte
-  // budget (every plan doc carries its full content) and run newest first, so
-  // ended sessions piling up under a key cannot hide the live one.
+  // The fallback uses raw liveness so non-live plans don't spend its share
+  // of the byte budget and sessions predating the live hint are still found.
   const budget = createPlanReadBudget();
   const candidates = new Map<Id<'plans'>, Doc<'plans'>>();
   // Rows flagged live come first, so ended rows can never crowd them out.
@@ -920,7 +918,7 @@ async function markSupersededPlannotatorSessions(
   }
   // If the indexed rows used up the budget, the fallback is skipped: rows under
   // a legacy or empty key are then left for a later sync to supersede.
-  for (const plan of await takeNewestOwnerPlansFromBudget(ctx, ownerId, budget)) {
+  for (const plan of await takeNewestLiveCandidates(ctx, ownerId, budget)) {
     candidates.set(plan._id, plan);
   }
 

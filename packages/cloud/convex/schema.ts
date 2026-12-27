@@ -127,6 +127,8 @@ export default defineSchema({
       'plannotatorContinuityKey',
       'plannotatorLive',
     ])
+    // Legacy live sessions may lack both the continuity key and the live hint.
+    .index('by_owner_and_plannotatorLiveness', ['ownerId', 'metadata.plannotator.liveness'])
     .index('by_owner_syncIdentityKey', ['ownerId', 'syncIdentityKey'])
     .index('by_owner_contentHash', ['ownerId', 'contentHash'])
     // Transitional missing-key index used by the bounded lookup-key backfill.

@@ -16,29 +16,6 @@ export function approximatePlanBytes(plan: Doc<'plans'>): number {
   return JSON.stringify(plan).length;
 }
 
-/**
- * The owner's newest plans, stopping at whichever of the doc or byte budget is
- * hit first. Convex streams query results one document at a time, so nothing
- * past the budget is read.
- */
-export async function takeNewestOwnerPlansWithinBudget(
-  ctx: Pick<QueryCtx, 'db'>,
-  ownerId: string,
-  { maxDocs = OWNER_PLAN_SCAN_MAX_DOCS, maxBytes = OWNER_PLAN_SCAN_MAX_BYTES } = {},
-): Promise<Doc<'plans'>[]> {
-  const plans: Doc<'plans'>[] = [];
-  let bytes = 0;
-  for await (const plan of ctx.db
-    .query('plans')
-    .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
-    .order('desc')) {
-    plans.push(plan);
-    bytes += approximatePlanBytes(plan);
-    if (plans.length >= maxDocs || bytes >= maxBytes) break;
-  }
-  return plans;
-}
-
 /** Plans read per continuity key; one key maps to a handful of session rows. */
 export const CONTINUITY_KEY_SCAN_MAX_PER_KEY = 50;
 
@@ -121,16 +98,27 @@ export async function takeLiveByContinuityKeys(
   return plans;
 }
 
-/** `takeNewestOwnerPlansWithinBudget` limited to (and charged to) what `budget` has left. */
-export async function takeNewestOwnerPlansFromBudget(
+/**
+ * Fallback for missing or changed continuity keys. Read newest first across
+ * live metadata only; callers still check kind, writeback capability and keys.
+ */
+export async function takeNewestLiveCandidates(
   ctx: Pick<QueryCtx, 'db'>,
   ownerId: string,
   budget: PlanReadBudget,
+  maxDocs = OWNER_PLAN_SCAN_MAX_DOCS,
 ): Promise<Doc<'plans'>[]> {
   if (budget.remainingBytes <= 0) return [];
-  const plans = await takeNewestOwnerPlansWithinBudget(ctx, ownerId, {
-    maxBytes: budget.remainingBytes,
-  });
-  for (const plan of plans) chargePlanRead(budget, plan);
+  const plans: Doc<'plans'>[] = [];
+  for await (const plan of ctx.db
+    .query('plans')
+    .withIndex('by_owner_and_plannotatorLiveness', (q) =>
+      q.eq('ownerId', ownerId).eq('metadata.plannotator.liveness', 'live'),
+    )
+    .order('desc')) {
+    plans.push(plan);
+    chargePlanRead(budget, plan);
+    if (plans.length >= maxDocs || budget.remainingBytes <= 0) break;
+  }
   return plans;
 }

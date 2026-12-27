@@ -4,15 +4,17 @@ import { expect, test } from 'vitest';
 import { internal } from './_generated/api';
 import {
   approximatePlanBytes,
+  createPlanReadBudget,
   OWNER_PLAN_SCAN_MAX_BYTES,
-  takeNewestOwnerPlansWithinBudget,
+  takeNewestLiveCandidates,
 } from './ownerPlanScan';
 import schema from './schema';
 
 const modules = import.meta.glob('./**/*.ts');
 const DAY_MS = 86_400_000;
+const live = { plannotator: { kind: 'live-session', liveness: 'live', writebackCapable: true } };
 
-test('owner plan scans stop at the byte budget, newest first', async () => {
+test('live fallback spends only the remaining byte budget, newest first', async () => {
   const t = convexTest(schema, modules);
   // 40 plans of ~256 KB is ~10 MB: a 2,000-doc cap alone would read all of it.
   const bigContent = 'x'.repeat(256 * 1024);
@@ -20,7 +22,8 @@ test('owner plan scans stop at the byte budget, newest first', async () => {
     for (let i = 0; i < 40; i++) {
       await ctx.db.insert('plans', {
         ownerId: 'owner',
-        agent: 'claude',
+        agent: 'plannotator',
+        metadata: live,
         title: `Plan ${i}`,
         content: bigContent,
         format: 'markdown',
@@ -31,25 +34,30 @@ test('owner plan scans stop at the byte budget, newest first', async () => {
     }
   });
 
-  const scanned = await t.run((ctx) => takeNewestOwnerPlansWithinBudget(ctx, 'owner'));
+  const remaining = OWNER_PLAN_SCAN_MAX_BYTES / 2;
+  const budget = createPlanReadBudget(remaining);
+  const scanned = await t.run((ctx) => takeNewestLiveCandidates(ctx, 'owner', budget));
   const bytes = scanned.reduce((sum, plan) => sum + approximatePlanBytes(plan), 0);
 
   const [newest] = scanned;
   const oldest = scanned.at(-1);
   if (!newest || !oldest) throw new Error('expected scanned plans');
   expect(scanned.length).toBeLessThan(40);
-  expect(scanned.length).toBe(Math.ceil(OWNER_PLAN_SCAN_MAX_BYTES / approximatePlanBytes(newest)));
-  expect(bytes - approximatePlanBytes(oldest)).toBeLessThan(OWNER_PLAN_SCAN_MAX_BYTES);
+  expect(scanned.length).toBe(Math.ceil(remaining / approximatePlanBytes(newest)));
+  expect(bytes - approximatePlanBytes(oldest)).toBeLessThan(remaining);
+  expect(budget.remainingBytes).toBe(remaining - bytes);
+  expect(await t.run((ctx) => takeNewestLiveCandidates(ctx, 'owner', budget))).toEqual([]);
   expect(scanned[0]?.title).toBe('Plan 39');
 });
 
-test('owner plan scans still honour the doc cap for small plans', async () => {
+test('live fallback applies the doc cap only to live metadata for this owner', async () => {
   const t = convexTest(schema, modules);
   await t.run(async (ctx) => {
     for (let i = 0; i < 12; i++) {
       await ctx.db.insert('plans', {
         ownerId: i < 10 ? 'owner' : 'other',
-        agent: 'claude',
+        agent: 'plannotator',
+        metadata: live,
         title: `Plan ${i}`,
         content: '# small',
         format: 'markdown',
@@ -58,10 +66,27 @@ test('owner plan scans still honour the doc cap for small plans', async () => {
         updatedAt: i,
       });
     }
+    // The CLI limits metadata to 64 KB, but older or UI-published rows can be larger.
+    for (const liveness of ['ended', null, ['live'], { value: 'live' }, 'live'.repeat(225_000)]) {
+      await ctx.db.insert('plans', {
+        ownerId: 'owner',
+        agent: 'plannotator',
+        metadata: { plannotator: { ...live.plannotator, liveness } },
+        plannotatorLive: true,
+        title: 'Stale hint',
+        content: '# small',
+        format: 'markdown',
+        version: 1,
+        createdAt: 12,
+        updatedAt: 12,
+      });
+    }
   });
-  const scanned = await t.run((ctx) =>
-    takeNewestOwnerPlansWithinBudget(ctx, 'owner', { maxDocs: 4 }),
-  );
+  const scanned = await t.run(async (ctx) => {
+    const plans = await takeNewestLiveCandidates(ctx, 'owner', createPlanReadBudget(), 4);
+    expect((await ctx.meta.getTransactionMetrics()).documentsRead.used).toBe(4);
+    return plans;
+  });
   expect(scanned.map((plan) => plan.title)).toEqual(['Plan 9', 'Plan 8', 'Plan 7', 'Plan 6']);
 });
 
