@@ -29,10 +29,10 @@ function isPlanMarkdown(filePath: string, scanRoot?: string): boolean {
   const markerIndex = normalized.lastIndexOf(PLAN_PATH_MARKER);
   if (markerIndex < 0) return false;
   const markerRoot = normalized.slice(0, markerIndex + PLAN_PATH_MARKER.length - 1);
-  const declaredRoots = scanRoot
-    ? [...discoverPlanDirectories(), scanRoot]
-    : discoverPlanDirectories();
-  return declaredRoots.some((root) => normalizePath(resolve(root)).toLowerCase() === markerRoot);
+  if (scanRoot && normalizePath(resolve(scanRoot)).toLowerCase() === markerRoot) return true;
+  return discoverPlanDirectories().some(
+    (root) => normalizePath(resolve(root)).toLowerCase() === markerRoot,
+  );
 }
 
 function isSessionFile(filePath: string): boolean {
