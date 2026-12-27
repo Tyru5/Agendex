@@ -686,6 +686,37 @@ test('listCloudPlans returns recent plans and sends query params', async () => {
   ).toBe(true);
 });
 
+test('only browse list pages share a connection', async () => {
+  await useTempHome();
+  const cloud = await startCloudApi([]);
+  saveCloudConfig(cloud.url);
+  const ports: (number | undefined)[] = [];
+  server?.on('request', (req) => ports.push(req.socket.remotePort));
+
+  expect((await listCloudPlans()).kind).toBe('ok');
+  expect((await listCloudPlans({ cursor: 'next' })).kind).toBe('ok');
+  expect((await fetchCloudPlan('plan-1')).kind).toBe('found');
+  expect(ports).toHaveLength(3);
+  expect(ports[0]).toBeDefined();
+  expect(ports[1]).toBe(ports[0]);
+  expect(ports[2]).not.toBe(ports[0]);
+});
+
+test('browse retries a reset on a reused connection once and surfaces a second reset', async () => {
+  await useTempHome();
+  const cloud = await startCloudApi([]);
+  saveCloudConfig(cloud.url);
+  expect((await listCloudPlans()).kind).toBe('ok');
+  server?.prependListener('request', (req) => req.socket.destroy());
+
+  await expect(listCloudPlans({ cursor: 'next' })).rejects.toMatchObject({ code: 'ECONNRESET' });
+  expect(cloud.requests).toEqual([
+    'GET /api/cli/plans',
+    'GET /api/cli/plans?cursor=next',
+    'GET /api/cli/plans?cursor=next',
+  ]);
+});
+
 test('listCloudPlans treats a generic 404 as a missing browse route', async () => {
   await useTempHome();
   const missingRoute = await startCloudApi([], { plansStatus: 404, plansBody: {} });
