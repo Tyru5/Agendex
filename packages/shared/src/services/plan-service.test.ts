@@ -1,7 +1,8 @@
-import { afterEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
+import { openCodeAdapter } from '../adapters/opencode.ts';
 import { getActiveAdapters, setActiveAdapters } from '../adapters/registry.ts';
 import { getConfigDir, loadConfig, saveConfig } from '../config.ts';
 import { hashPath } from '../hash.ts';
@@ -27,6 +28,7 @@ const originalEnv: Record<string, string | undefined> = {
   USERPROFILE: process.env.USERPROFILE,
   HOMEDRIVE: process.env.HOMEDRIVE,
   HOMEPATH: process.env.HOMEPATH,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME,
 };
 
 let tempHome: string | undefined;
@@ -47,6 +49,7 @@ afterEach(async () => {
   restoreEnv('USERPROFILE');
   restoreEnv('HOMEDRIVE');
   restoreEnv('HOMEPATH');
+  restoreEnv('XDG_DATA_HOME');
 
   if (tempHome) {
     await rm(tempHome, { recursive: true, force: true });
@@ -958,6 +961,36 @@ test('a rescan that lands while a full scan is in flight survives the index swap
   await inFlight;
   expect(getIndexableById(hashPath(changedPath))?.title).toBe('v2');
   expect(getIndexableById(hashPath(slowPath))?.title).toBe('slow');
+});
+
+test('OpenCode scans only root files and deduplicates the database and its sidecars', async () => {
+  const home = await useTempHome('agendex-opencode-scan-');
+  process.env.XDG_DATA_HOME = join(home, '.data');
+  const root = join(process.env.XDG_DATA_HOME, 'opencode');
+  const db = join(root, 'opencode.db');
+  const files = [db, `${db}-wal`, `${db}-shm`];
+  await mkdir(join(root, 'storage'), { recursive: true });
+  await writeFile(join(root, 'storage', 'message.json'), '{}');
+  for (const file of files) await writeFile(file, '');
+  if (process.platform !== 'win32') await symlink(db, join(root, 'linked.db'));
+
+  setActiveAdapters([openCodeAdapter]);
+  const matches = spyOn(openCodeAdapter, 'matches');
+  const parseSource = spyOn(openCodeAdapter, 'parse').mockResolvedValue([]);
+  try {
+    await scan();
+    expect(matches.mock.calls.map(([path]) => path).sort()).toEqual(files.sort());
+    expect(parseSource).toHaveBeenCalledTimes(1);
+    expect(parseSource).toHaveBeenCalledWith(db, root);
+    await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
+    expect(parseSource).toHaveBeenCalledTimes(1);
+    await writeFile(`${db}-wal`, 'updated');
+    await scan();
+    expect(parseSource).toHaveBeenCalledTimes(2);
+  } finally {
+    matches.mockRestore();
+    parseSource.mockRestore();
+  }
 });
 
 test('full scans reuse unchanged markdown parses and re-read changed files', async () => {
