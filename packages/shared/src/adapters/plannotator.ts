@@ -25,7 +25,7 @@ function getPlansDir(): string {
   return join(getPlannotatorDir(), 'plans');
 }
 
-function getSessionsDir(): string {
+export function getSessionsDir(): string {
   return join(getPlannotatorDir(), 'sessions');
 }
 

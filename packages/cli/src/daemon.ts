@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { readdir } from 'node:fs/promises';
 import { hostname as osHostname } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,7 @@ import {
   collectWatchPaths,
   getAll,
   getById,
+  getPlannotatorSessionsDir,
   isDevMode,
   isIndexablePlan,
   isLowValuePlan,
@@ -156,6 +158,24 @@ export function buildEndedPlannotatorPayload(payload: SyncPlanPayload): SyncPlan
       },
     },
   };
+}
+
+export async function canSkipPlannotatorSweep(
+  rescanIntervalMs: number,
+  trackedSessions: number,
+  plans: readonly Pick<Plan, 'metadata'>[],
+): Promise<boolean> {
+  // Keep the full sweep as a fallback for missed watcher events without a timely safety scan.
+  if (rescanIntervalMs <= 0 || rescanIntervalMs > DEFAULT_SYNC_RESCAN_INTERVAL_MS) return false;
+  if (trackedSessions || plans.some((plan) => isLivePlannotatorMetadata(plan.metadata)))
+    return false;
+
+  // The sessions directory may have appeared after watchers were attached.
+  try {
+    return (await readdir(getPlannotatorSessionsDir())).length === 0;
+  } catch (err) {
+    return isRecord(err) && err.code === 'ENOENT';
+  }
 }
 
 export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
@@ -726,6 +746,8 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     // drops them once the PID is gone) and publish their "ended" state.
     setInterval(() => {
       void (async () => {
+        if (await canSkipPlannotatorSweep(SYNC_RESCAN_INTERVAL_MS, liveSessions.size, getAll()))
+          return;
         await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
         await enqueueChangedPlans(getAll());
         await reconcileLivePlannotatorSessions(getAll());
