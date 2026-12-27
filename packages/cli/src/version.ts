@@ -5,17 +5,12 @@ import pkg from '../package.json';
 
 export const CLI_VERSION: string = pkg.version;
 
-interface UpdateResult {
+export interface UpdateResult {
   /** True if the latest version was successfully fetched (from network or cache). */
   checked: boolean;
   updateAvailable: boolean;
   current: string;
   latest: string;
-}
-
-interface CheckForUpdateOptions {
-  /** Bypass the on-disk TTL cache and force a network fetch. */
-  forceRefresh?: boolean;
 }
 
 const CACHE_FILE =
@@ -24,12 +19,12 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const UPDATE_URL =
   process.env.AGENDEX_UPDATE_URL ?? 'https://registry.npmjs.org/agendex-cli/latest';
 
-function readCache(current: string): UpdateResult | null {
+export function readCachedUpdate(): UpdateResult | null {
   try {
     if (!existsSync(CACHE_FILE)) return null;
     const { result, ts } = JSON.parse(readFileSync(CACHE_FILE, 'utf8'));
     if (Date.now() - ts > CACHE_TTL_MS) return null;
-    return normalizeResult(result as Partial<UpdateResult>, current);
+    return normalizeResult(result as Partial<UpdateResult>, CLI_VERSION);
   } catch {
     return null;
   }
@@ -43,23 +38,15 @@ function writeCache(result: UpdateResult): void {
   }
 }
 
-export async function checkForUpdate(options: CheckForUpdateOptions = {}): Promise<UpdateResult> {
+export async function fetchUpdate(): Promise<UpdateResult> {
   const current = CLI_VERSION;
-
-  if (!options.forceRefresh) {
-    const cached = readCache(current);
-    if (cached) return cached;
-  }
-
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3000);
-
-    const res = await fetch(UPDATE_URL, {
-      signal: controller.signal,
-    }).finally(() => clearTimeout(timeout));
+    const res = await fetch(UPDATE_URL, { signal: controller.signal });
 
     if (!res.ok) {
+      controller.abort();
       return { checked: false, updateAvailable: false, current, latest: current };
     }
 
@@ -76,6 +63,8 @@ export async function checkForUpdate(options: CheckForUpdateOptions = {}): Promi
     return result;
   } catch {
     return { checked: false, updateAvailable: false, current, latest: current };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
