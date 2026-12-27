@@ -6,7 +6,7 @@
 
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { captureGitContext, findGitRoot, resolvePlanRepoRoot } from '../git.ts';
 import { getIndexablePlans } from '../services/plan-service.ts';
 import type { Plan } from '../types.ts';
@@ -252,16 +252,22 @@ async function computeRepo(repoRoot: string, plans: readonly Plan[]): Promise<Re
   return result.promise;
 }
 
+interface RepoGroup {
+  requested: Plan[];
+  peers: Plan[];
+  computation?: Promise<RepoComputation>;
+}
+
 /**
  * Group `requested` plans by repository and add every indexable plan in the
  * same repositories as window/supersede peers (requested plan objects win).
  */
 function groupByRepo(requested: readonly Plan[]): {
   noRepo: Plan[];
-  repos: Map<string, { requested: Plan[]; peers: Plan[] }>;
+  repos: Map<string, RepoGroup>;
 } {
   const noRepo: Plan[] = [];
-  const repos = new Map<string, { requested: Plan[]; peers: Plan[] }>();
+  const repos = new Map<string, RepoGroup>();
   const requestedIds = new Set<string>();
   for (const plan of requested) {
     requestedIds.add(plan.id);
@@ -343,25 +349,90 @@ export async function findPlansForFile(
   filePath: string,
   options: { cwd?: string; plans?: readonly Plan[] } = {},
 ): Promise<PlanFileMatch[]> {
-  const absolute = resolve(options.cwd ?? process.cwd(), filePath);
-  const gitRoot = findGitRoot(dirname(absolute));
-  if (!gitRoot) return [];
-  const realRoot = safeRealpath(gitRoot);
-  const rel = relative(gitRoot, absolute);
-  if (!realRoot || !rel || rel.startsWith('..')) return [];
-  const file = rel.split(sep).join('/');
-  const bareName =
-    !/[\\/]/.test(filePath) && safeRealpath(absolute) === null ? filePath.toLowerCase() : null;
+  return createFilePlanLookup(options)(filePath);
+}
+
+/** Keep lexical roots for relative queries through aliases, walking each plan location once. */
+function workspaceRoots(plans: readonly Plan[]): string[] {
+  const seen = new Set<string>();
+  const roots = new Set<string>();
+  for (const plan of plans) {
+    const key = `${plan.workspace ?? ''}\0${plan.filePath ? dirname(resolve(plan.filePath)) : ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const root = resolvePlanRepoRoot(plan);
+    if (root) roots.add(root);
+  }
+  return [...roots];
+}
+
+/** Share plan grouping and in-flight attribution only for the lifetime of a request. */
+export function createFilePlanLookup(options: {
+  cwd?: string;
+  plans?: readonly Plan[];
+  allWorkspaces?: boolean;
+}) {
+  let plans = options.plans;
+  let roots: string[] | undefined;
+  let repos: Map<string, RepoGroup> | undefined;
+  const directories = new Map<string, { root: string; realRoot: string } | null>();
+
+  async function lookup(filePath: string, cwd: string): Promise<PlanFileMatch[]> {
+    const absolute = resolve(cwd, filePath);
+    // The nearest repository can be nested inside the workspace.
+    const dir = dirname(absolute);
+    let repo = directories.get(dir);
+    if (repo === undefined) {
+      const root = findGitRoot(dir);
+      const realRoot = root && safeRealpath(root);
+      repo = root && realRoot ? { root, realRoot } : null;
+      directories.set(dir, repo);
+    }
+    if (!repo) return [];
+    const rel = relative(repo.root, absolute);
+    if (!rel || rel.startsWith('..')) return [];
+
+    plans ??= getIndexablePlans();
+    repos ??= groupByRepo(plans).repos;
+    const group = repos.get(repo.realRoot);
+    if (!group) return [];
+    group.computation ??= computeRepo(repo.realRoot, group.peers);
+    const bareName =
+      !/[\\/]/.test(filePath) && safeRealpath(absolute) === null ? filePath.toLowerCase() : null;
+    return matchingPlans(
+      group.requested,
+      await group.computation,
+      rel.split(sep).join('/'),
+      bareName,
+    );
+  }
+
+  return async (filePath: string): Promise<PlanFileMatch[]> => {
+    if (!options.allWorkspaces || isAbsolute(filePath)) {
+      return lookup(filePath, options.cwd ?? process.cwd());
+    }
+    plans ??= getIndexablePlans();
+    roots ??= workspaceRoots(plans);
+    const groups = await Promise.all(roots.map((cwd) => lookup(filePath, cwd)));
+    return [...new Map(groups.flat().map((match) => [match.plan.id, match])).values()].sort(
+      (a, b) =>
+        b.plan.createdAt.getTime() - a.plan.createdAt.getTime() ||
+        b.plan.updatedAt.getTime() - a.plan.updatedAt.getTime(),
+    );
+  };
+}
+
+function matchingPlans(
+  requested: readonly Plan[],
+  computation: RepoComputation,
+  file: string,
+  bareName: string | null,
+): PlanFileMatch[] {
   const coversFile = (candidate: string): boolean =>
     candidate === file || (bareName !== null && basename(candidate).toLowerCase() === bareName);
 
-  const { repos } = groupByRepo(options.plans ?? getIndexablePlans());
-  const group = repos.get(realRoot);
-  if (!group) return [];
-  const computation = await computeRepo(realRoot, group.peers);
-
   const matches: PlanFileMatch[] = [];
-  for (const plan of group.requested) {
+  for (const plan of requested) {
     const mentions = computation.mentions.get(plan.id)?.mentions ?? [];
     const mentioned = mentions.some(
       (mention) => mentionMatchesFile(mention, file) || coversFile(mention.key),

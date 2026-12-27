@@ -1,10 +1,19 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { clearPathResolveCache } from '../services/path-resolve.ts';
-import { getFilePlanHistory } from '../services/file-plan-history.ts';
+import { getFilePlanCounts, getFilePlanHistory } from '../services/file-plan-history.ts';
+import * as planService from '../services/plan-service.ts';
 import type { Plan } from '../types.ts';
 import {
   clearPlanReceiptCache,
@@ -511,6 +520,45 @@ describe('findPlansForFile', () => {
   test('files outside any repository match nothing', async () => {
     const plans = await setupTwoPlans();
     expect(await findPlansForFile(join(baseDir, 'elsewhere.ts'), { plans })).toEqual([]);
+  });
+
+  test('a batch reads indexed peers once and only counts the requested plans', async () => {
+    const plans = await setupTwoPlans();
+    const peer = makePlan('peer', 'Touch `src/a.ts`.', Date.now() - 2 * DAY + HOUR / 2);
+    const index = spyOn(planService, 'getIndexablePlans').mockReturnValue([...plans, peer]);
+    try {
+      const paths = ['A.ts', 'docs/x.md', 'src/b.ts'];
+      const options = { cwd: repo, plans: plans.slice(0, 1) };
+      const counts = await getFilePlanCounts(paths, options);
+      // The peer supersedes the older plan before its commit adds docs/x.md.
+      expect(counts.map(({ count }) => count)).toEqual([1, 0, 0]);
+      expect(index).toHaveBeenCalledTimes(1);
+      index.mockReturnValue(plans);
+      expect((await getFilePlanCounts(paths, options)).map(({ count }) => count)).toEqual([
+        1, 1, 0,
+      ]);
+    } finally {
+      index.mockRestore();
+    }
+  });
+
+  test('mixed batches resolve nested repos and aliases without double-counting plans', async () => {
+    const plans = await setupTwoPlans();
+    const nested = join(repo, 'nested');
+    write('nested/src/a.ts');
+    git(nested, ['init', '-q', '-b', 'main']);
+    const alias = join(baseDir, 'alias');
+    symlinkSync(repo, alias, 'junction');
+    plans.push(makePlan('nested', 'Touch `src/a.ts`.', Date.now(), nested));
+    plans.push(makePlan('alias', 'Touch `src/a.ts`.', Date.now(), alias));
+    const absolute = join(alias, 'src/a.ts');
+    const paths = ['src/a.ts', 'nested/src/a.ts', absolute, ' A.ts ', 'src/a.ts'];
+    expect(await getFilePlanCounts(paths, { plans, allWorkspaces: true })).toEqual([
+      { path: 'src/a.ts', count: 4, exact: true },
+      { path: 'nested/src/a.ts', count: 1, exact: true },
+      { path: absolute, count: 3, exact: true },
+      { path: ' A.ts ', count: 4, exact: true },
+    ]);
   });
 
   test('file history pages across agents with receipt summaries and no plan content', async () => {

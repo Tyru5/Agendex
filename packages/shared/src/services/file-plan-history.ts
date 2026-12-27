@@ -1,12 +1,10 @@
-import { isAbsolute, resolve } from 'node:path';
-import { resolvePlanRepoRoot } from '../git.ts';
-import { getIndexablePlans } from './plan-service.ts';
+import { resolve } from 'node:path';
 import {
   FILE_PLAN_HISTORY_DEFAULT_LIMIT,
   FILE_PLAN_HISTORY_MAX_LIMIT,
   type FilePlanHistory,
 } from '../file-plan-history.ts';
-import { findPlansForFile, getPlanReceipts } from '../receipts/service.ts';
+import { createFilePlanLookup, getPlanReceipts } from '../receipts/service.ts';
 import { summarizePlanReceipt } from '../receipts/types.ts';
 import type { Plan } from '../types.ts';
 
@@ -34,7 +32,7 @@ export async function getFilePlanHistory(
     throw new Error('offset must be a non-negative integer');
   }
   const workspace = resolve(options.cwd ?? process.cwd());
-  const matches = await filePlanMatches(filePath, { ...options, cwd: workspace });
+  const matches = await createFilePlanLookup(options)(filePath);
   const page = matches.slice(offset, offset + limit);
   const receipts = await getPlanReceipts(page.map((match) => match.plan));
   return {
@@ -62,31 +60,6 @@ export async function getFilePlanHistory(
   };
 }
 
-async function filePlanMatches(
-  filePath: string,
-  options: { cwd?: string; plans?: readonly Plan[]; allWorkspaces?: boolean },
-) {
-  const workspace = resolve(options.cwd ?? process.cwd());
-  let matches;
-  if (options.allWorkspaces && !isAbsolute(filePath)) {
-    const plans = options.plans ?? getIndexablePlans();
-    const roots = [
-      ...new Set(plans.map(resolvePlanRepoRoot).filter((root): root is string => root !== null)),
-    ];
-    const groups = await Promise.all(
-      roots.map((cwd) => findPlansForFile(filePath, { cwd, plans })),
-    );
-    matches = [...new Map(groups.flat().map((match) => [match.plan.id, match])).values()].sort(
-      (a, b) =>
-        b.plan.createdAt.getTime() - a.plan.createdAt.getTime() ||
-        b.plan.updatedAt.getTime() - a.plan.updatedAt.getTime(),
-    );
-  } else {
-    matches = await findPlansForFile(filePath, { cwd: workspace, plans: options.plans });
-  }
-  return matches;
-}
-
 /** Batched counts reuse attribution cache without building receipt summaries. */
 export async function getFilePlanCounts(
   paths: readonly string[],
@@ -98,10 +71,11 @@ export async function getFilePlanCounts(
   ) {
     throw new Error('Provide at most 20 non-empty file paths of at most 4096 characters');
   }
+  const lookup = createFilePlanLookup(options);
   return Promise.all(
     [...new Set(paths)].map(async (path) => ({
       path,
-      count: (await filePlanMatches(path.trim(), options)).length,
+      count: (await lookup(path.trim())).length,
       exact: true,
     })),
   );
