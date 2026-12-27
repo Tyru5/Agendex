@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getUsageSummary } from './service.ts';
@@ -93,6 +93,10 @@ test('getUsageSummary aggregates, dedupes, and windows claude transcripts', asyn
     expect(summary.buckets[0]?.byAgent['claude-code']?.totalTokens).toBe(300);
 
     // Second run hits the (size, mtime) scan cache and returns the same totals.
+    const cachePath = join(cache, 'usage-scan-cache.json');
+    const fixedTime = new Date('2000-01-01T00:00:00.000Z');
+    await utimes(cachePath, fixedTime, fixedTime);
+    const before = await stat(cachePath);
     const again = await getUsageSummary({
       days: 30,
       cacheDir: cache,
@@ -100,6 +104,55 @@ test('getUsageSummary aggregates, dedupes, and windows claude transcripts', asyn
     });
     expect(again.records).toBe(2);
     expect(again.totalTokens).toBe(summary.totalTokens);
+    expect(again.dedupeKeys).toEqual(summary.dedupeKeys);
+    expect(again.events).toEqual(summary.events);
+    expect((await stat(cachePath)).mtimeMs).toBe(before.mtimeMs);
+  });
+});
+
+test('persists cache misses while retaining hits and entries outside the scan', async () => {
+  await withTempDirs(async ({ source, cache }) => {
+    const timestamp = new Date().toISOString();
+    const hit = join(source, 'hit.jsonl');
+    const miss = join(source, 'miss.jsonl');
+    const otherSource = join(source, 'other');
+    const other = join(otherSource, 'other.jsonl');
+    await mkdir(otherSource);
+    await writeFile(hit, claudeRow({ messageId: 'hit', timestamp }));
+    await writeFile(miss, claudeRow({ messageId: 'miss', timestamp }));
+    await writeFile(other, claudeRow({ messageId: 'other', timestamp }));
+    await getUsageSummary({
+      cacheDir: cache,
+      sources: [{ agent: 'claude-code', dir: source }],
+    });
+    const cachePath = join(cache, 'usage-scan-cache.json');
+    const before = JSON.parse(await readFile(cachePath, 'utf-8'));
+    const fixedTime = new Date('2000-01-01T00:00:00.000Z');
+    await utimes(cachePath, fixedTime, fixedTime);
+    const beforeStat = await stat(cachePath);
+    await writeFile(miss, claudeRow({ messageId: 'miss', timestamp, inputTokens: 1_000 }));
+
+    // Scan only these two files; the other source's cached entry must survive.
+    const sources = [
+      { agent: 'claude-code' as const, dir: source, fileName: 'hit.jsonl' },
+      { agent: 'claude-code' as const, dir: source, fileName: 'miss.jsonl' },
+    ];
+    const summary = await getUsageSummary({ cacheDir: cache, sources });
+    expect(summary.records).toBe(2);
+    expect(summary.totalTokens).toBe(1_200);
+    const after = JSON.parse(await readFile(cachePath, 'utf-8'));
+    expect(Object.keys(after.files).sort()).toEqual([hit, miss, other].sort());
+    expect(after.files[hit]).toEqual(before.files[hit]);
+    expect(after.files[other]).toEqual(before.files[other]);
+    expect(after.files[miss].records[0].totals.uncachedInputTokens).toBe(1_000);
+    expect((await stat(cachePath)).mtimeMs).not.toBe(beforeStat.mtimeMs);
+
+    await utimes(cachePath, fixedTime, fixedTime);
+    const warm = await getUsageSummary({ cacheDir: cache, sources });
+    expect(warm.totalTokens).toBe(summary.totalTokens);
+    expect(warm.dedupeKeys).toEqual(summary.dedupeKeys);
+    expect(warm.events).toEqual(summary.events);
+    expect((await stat(cachePath)).mtimeMs).toBe(beforeStat.mtimeMs);
   });
 });
 

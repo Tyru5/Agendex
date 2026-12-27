@@ -394,7 +394,7 @@ export async function getUsageSummaries(
     (source) => !options.session || source.agent === options.session.agent,
   );
   const sourceStatuses: UsageSourceStatus[] = [];
-  // Only files touched this scan — merged with the on-disk cache on write so
+  // Only successfully parsed cache misses — merged with the on-disk cache so
   // overlapping day-window requests do not discard each other's entries.
   const updatedCacheFiles: Record<string, ScanCacheEntry> = {};
   const records: UsageRecord[] = [];
@@ -431,12 +431,12 @@ export async function getUsageSummaries(
           failedFiles++;
           continue;
         }
+        updatedCacheFiles[file.path] = {
+          size: file.size,
+          mtimeMs: file.mtimeMs,
+          records: fileRecords,
+        };
       }
-      updatedCacheFiles[file.path] = {
-        size: file.size,
-        mtimeMs: file.mtimeMs,
-        records: fileRecords,
-      };
 
       for (const [recordIndex, record] of fileRecords.entries()) {
         if (record.timestampMs < sinceMs || record.timestampMs > startedAt + 60_000) continue;
@@ -481,18 +481,20 @@ export async function getUsageSummaries(
 
   // Persist best-effort: re-read then merge so concurrent window scans keep
   // reusable entries from other day windows.
-  try {
-    await mkdir(cacheDir, { recursive: true });
-    const latest = await readScanCache(cachePath);
-    await writeFile(
-      cachePath,
-      JSON.stringify({
-        version: SCAN_CACHE_VERSION,
-        files: { ...latest.files, ...updatedCacheFiles },
-      } satisfies ScanCache),
-    );
-  } catch {
-    // Read-only config dir: totals still work, rescans just reparse.
+  if (Object.keys(updatedCacheFiles).length > 0) {
+    try {
+      await mkdir(cacheDir, { recursive: true });
+      const latest = await readScanCache(cachePath);
+      await writeFile(
+        cachePath,
+        JSON.stringify({
+          version: SCAN_CACHE_VERSION,
+          files: { ...latest.files, ...updatedCacheFiles },
+        } satisfies ScanCache),
+      );
+    } catch {
+      // Read-only config dir: totals still work, rescans just reparse.
+    }
   }
 
   const scanDurationMs = Date.now() - startedAt;
