@@ -96,6 +96,37 @@ test('the total content budget evicts oldest reads before exhausting disk', asyn
   ).toBe(content);
 });
 
+test('eviction keeps an exact UTF-8 fit but drops the next oldest entry one byte over', async () => {
+  const path = join(directory, 'plan-read-snapshots.json');
+  await openPlanRead(first, directory);
+  const store = JSON.parse(await readFile(path, 'utf8'));
+  const snapshot = { title: first.title, content: 'x'.repeat(250_000), updatedAt: first.updatedAt };
+  for (let i = 33; i > 0; i--) {
+    const key = `large-${i}`;
+    store.entries[key] = { planId: key, source: key, snapshot, readAt: i };
+  }
+  const kept = Object.keys(store.entries);
+  const padding = MAX_READ_STORE_BYTES - Buffer.byteLength(JSON.stringify(store));
+  for (const key of ['古い"', 'old\\']) {
+    store.entries[key] = {
+      planId: key,
+      source: key,
+      snapshot: { ...snapshot, content: '🌍\n"' },
+      readAt: 0,
+    };
+  }
+  for (const extra of [0, 1]) {
+    await writeFile(path, JSON.stringify(store));
+    await openPlanRead(
+      { ...first, content: first.content + 'x'.repeat(padding + extra) },
+      directory,
+    );
+    const raw = await readFile(path, 'utf8');
+    expect(Object.keys(JSON.parse(raw).entries)).toEqual(kept.slice(0, kept.length - extra));
+    if (!extra) expect(Buffer.byteLength(raw)).toBe(MAX_READ_STORE_BYTES);
+  }
+});
+
 test('JSON null and non-object stores recover for both open and forget', async () => {
   for (const invalid of ['null', '[]', '"broken"', '{"version":1,"entries":[]}']) {
     await writeFile(join(directory, 'plan-read-snapshots.json'), invalid);
