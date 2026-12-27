@@ -35,6 +35,10 @@ concurrency:
 permissions:
   contents: read
 
+# Only unsigned CI builds use fast compression. Releases keep the default.
+env:
+  ELECTRON_BUILDER_COMPRESSION_LEVEL: '1'
+
 jobs:
   verify:
     name: Verify
@@ -60,7 +64,6 @@ jobs:
 
   build-macos:
     name: Package macOS (unsigned)
-    needs: verify
     runs-on: macos-latest
     timeout-minutes: 30
     env:
@@ -109,12 +112,12 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-macos-unsigned
+          compression-level: 0
           path: build-output/*
           if-no-files-found: error
 
   build-windows:
     name: Package Windows (unsigned)
-    needs: verify
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -162,6 +165,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-windows-unsigned
+          compression-level: 0
           path: |
             packages/desktop/release/*.exe
             packages/desktop/release/*.blockmap
