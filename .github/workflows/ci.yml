@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# Only automatic checks on the same PR supersede each other. Keep explicit
+# reruns, main pushes and release callers in independent groups.
+concurrency:
+  group: ci-verify-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
