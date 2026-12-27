@@ -362,7 +362,9 @@ Key endpoints:
 - `GET /api/v1/plans` (`agent`, `workspace`, `q`, `sort`, `limit`, `offset`). With `q`, a plan
   matches only when every term (whitespace-separated; `"quoted phrase"` counts as one) appears,
   case-insensitively, in its title, content, file path, workspace, or agent. Results come back in
-  relevance order unless `sort=updatedAt|createdAt|title` is set.
+  relevance order unless `sort=updatedAt|createdAt|title` is set. To refresh the same page, send
+  its `ETag` in `If-None-Match` with the same authorization. An unchanged response returns `304`
+  with no body. Otherwise the server returns the full page and its new `ETag`.
 - `GET /api/v1/plans/:id`
 - `GET /api/v1/plans/:id/raw`
 - `GET /api/v1/plans/:id/session-cost` -> `{ sessionCost }`: observed session usage for the last
