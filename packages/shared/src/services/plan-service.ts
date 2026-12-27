@@ -573,6 +573,7 @@ async function scanCustomPlanDirs(coveredPaths: Set<string>, context: ScanContex
 
 let activeScan: Promise<void> | null = null;
 let followUpScanRequested = false;
+let lastScanSummary: string | undefined;
 /** A queued follow-up pass must re-walk if any caller that queued it needs that. */
 let followUpRefreshesDiscovery = false;
 
@@ -689,9 +690,11 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
   const indexableCount = getIndexablePlans().length;
   const hiddenCount = store.size - indexableCount;
   const hiddenSuffix = hiddenCount > 0 ? ` (${hiddenCount} hidden as low-value)` : '';
-  console.log(
-    `[agendex] indexed ${indexableCount} plans${hiddenSuffix} from ${adapterCount} adapters`,
-  );
+  const summary = `[agendex] indexed ${indexableCount} plans${hiddenSuffix} from ${adapterCount} adapters`;
+  if (summary !== lastScanSummary) {
+    console.log(summary);
+    lastScanSummary = summary;
+  }
 }
 
 /**
