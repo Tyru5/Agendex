@@ -215,10 +215,8 @@ if [[ "$MODE" == "full" ]]; then
 	step "Check CLI release surfaces"
 	bun run check:cli:release
 
-	step "Build the dashboard client"
-	bun run build
-
-	step "Build and package the desktop app for this host"
+	# desktop:build builds and stamps the same dashboard used by the UI dry run.
+	step "Build the dashboard and package the desktop app for this host"
 	bun run build-test:desktop
 
 	step "Build the Node-compatible CLI release artifact"
