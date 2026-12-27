@@ -119,6 +119,8 @@ async function listBrowsePlanPages(
   // row wins. Slots emptied by a fold stay undefined to keep indexes stable.
   const plans: (CloudPlanDownloadMatch | undefined)[] = [];
   const indexByKey = new Map<string, number>();
+  // Redirect folded slots to earlier slots instead of rewriting every key on each fold.
+  const redirects = new Map<number, number>();
   const seenCursors = new Set<string>();
   let cursor: string | undefined;
 
@@ -130,8 +132,16 @@ async function listBrowsePlanPages(
       const keys = plan.dedupeKeys?.length ? plan.dedupeKeys : [plan.id];
       const groups = new Set<number>();
       for (const key of keys) {
-        const index = indexByKey.get(key);
-        if (index !== undefined) groups.add(index);
+        let index = indexByKey.get(key);
+        if (index === undefined) continue;
+        let next = redirects.get(index);
+        while (next !== undefined) {
+          const parent = redirects.get(next);
+          if (parent !== undefined) redirects.set(index, parent);
+          index = next;
+          next = parent;
+        }
+        groups.add(index);
       }
       const ordered = [...groups].sort((left, right) => left - right);
       let target: number;
@@ -141,17 +151,14 @@ async function listBrowsePlanPages(
       } else {
         target = ordered[0] as number;
         if (ordered.length > 1) {
-          const folded = new Set(ordered.slice(1));
-          for (const [key, index] of indexByKey) {
-            if (folded.has(index)) indexByKey.set(key, target);
-          }
-          for (const index of folded) {
+          for (const index of ordered.slice(1)) {
             const entry = plans[index];
             const current = plans[target];
             if (entry && current && isFresherBrowseMatch(entry, current)) {
               plans[target] = entry;
             }
             plans[index] = undefined;
+            redirects.set(index, target);
           }
         }
         const existing = plans[target];
