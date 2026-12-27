@@ -126,7 +126,7 @@ async function reconcileDuplicateGroup(
   ctx: MentionCtx,
   ownerId: string,
   key: string,
-  excludePlanId?: Id<'plans'>,
+  change?: { deleting?: Id<'plans'>; refreshing?: Id<'plans'> },
 ): Promise<Id<'plans'> | undefined> {
   const members = await ctx.db
     .query('plans')
@@ -137,24 +137,31 @@ async function reconcileDuplicateGroup(
     .take(DUPLICATE_RECONCILE_WINDOW + 1);
   let winner: Id<'plans'> | undefined;
   for (const plan of members) {
-    if (plan._id === excludePlanId) continue;
+    if (plan._id === change?.deleting) continue;
     if (hasLowValueMetadata(plan.metadata)) {
       // Stale key from an older index version: leave the group and never win.
       await ctx.db.patch(plan._id, { fileMentionDuplicateKey: undefined });
     } else winner ??= plan._id;
+    // A refreshed plan can win, but the caller applies its visibility with the path changes.
+    if (plan._id === change?.refreshing) continue;
     await setMentionVisibility(ctx, plan._id, plan._id === winner && isVisiblePlan(plan));
   }
   return winner;
 }
 
 /** Re-pick winners for the plan's previous and current groups; returns its own visibility. */
-async function reconcilePlanDuplicates(ctx: MentionCtx, plan: Doc<'plans'>): Promise<boolean> {
+async function reconcilePlanDuplicates(
+  ctx: MentionCtx,
+  plan: Doc<'plans'>,
+  key: string | undefined,
+): Promise<boolean> {
   const previousKey = plan.fileMentionDuplicateKey;
-  const key = mentionDuplicateKey(plan);
   if (previousKey && previousKey !== key) {
     await reconcileDuplicateGroup(ctx, plan.ownerId, previousKey);
   }
-  const winner = key ? await reconcileDuplicateGroup(ctx, plan.ownerId, key) : plan._id;
+  const winner = key
+    ? await reconcileDuplicateGroup(ctx, plan.ownerId, key, { refreshing: plan._id })
+    : plan._id;
   return winner === plan._id && isVisiblePlan(plan);
 }
 
@@ -180,28 +187,39 @@ async function setMentionVisibility(
 export async function refreshFilePlanMentions(ctx: MentionCtx, planId: Id<'plans'>): Promise<void> {
   const current = await ctx.db.get(planId);
   if (!current) return;
+  const { paths, truncated } = extractCloudFileMentions(current);
+  const key = mentionDuplicateKey(current);
+  if (
+    current.fileMentionIndexVersion !== FILE_MENTION_INDEX_VERSION ||
+    current.fileMentionIndexTruncated !== truncated ||
+    current.fileMentionDuplicateKey !== key
+  ) {
+    await ctx.db.patch(planId, {
+      fileMentionIndexVersion: FILE_MENTION_INDEX_VERSION,
+      fileMentionIndexTruncated: truncated,
+      fileMentionDuplicateKey: key,
+    });
+  }
+
+  const visible = await reconcilePlanDuplicates(ctx, current, key);
+  const workspace = normalizeMentionWorkspace(current.workspace);
+  const ownerId = current.ownerId;
+  const missing = new Set(paths);
   const old = await ctx.db
     .query('filePlanMentions')
     .withIndex('by_plan', (q) => q.eq('planId', planId))
     .take(MAX_FILE_MENTIONS);
-  for (const row of old) await ctx.db.delete(row._id);
-  const { paths, truncated } = extractCloudFileMentions(current);
-  await ctx.db.patch(planId, {
-    fileMentionIndexVersion: FILE_MENTION_INDEX_VERSION,
-    fileMentionIndexTruncated: truncated,
-    fileMentionDuplicateKey: mentionDuplicateKey(current),
-  });
-  // Rows are inserted after reconciling so their flag never depends on the window.
-  const visible = await reconcilePlanDuplicates(ctx, current);
-  const workspace = normalizeMentionWorkspace(current.workspace);
-  for (const path of paths)
-    await ctx.db.insert('filePlanMentions', {
-      ownerId: current.ownerId,
-      planId,
-      path,
-      workspace,
-      visible,
-    });
+  for (const row of old) {
+    // Consume each path once so stale duplicates are deleted too.
+    if (!missing.delete(row.path)) {
+      await ctx.db.delete(row._id);
+    } else if (row.ownerId !== ownerId || row.workspace !== workspace || row.visible !== visible) {
+      await ctx.db.patch(row._id, { ownerId, workspace, visible });
+    }
+  }
+  for (const path of missing) {
+    await ctx.db.insert('filePlanMentions', { ownerId, planId, path, workspace, visible });
+  }
 }
 
 /**
@@ -218,7 +236,7 @@ export async function refreshFilePlanMentionDuplicates(
   if (plan.fileMentionDuplicateKey !== key) {
     await ctx.db.patch(planId, { fileMentionDuplicateKey: key });
   }
-  await setMentionVisibility(ctx, planId, await reconcilePlanDuplicates(ctx, plan));
+  await setMentionVisibility(ctx, planId, await reconcilePlanDuplicates(ctx, plan, key));
 }
 
 /** Called before plan deletion; at most 512 mention rows can exist per plan. */
@@ -231,6 +249,8 @@ export async function deleteFilePlanMentions(ctx: MentionCtx, planId: Id<'plans'
   // A deleted winner hands visibility to the next duplicate in its group.
   const plan = await ctx.db.get(planId);
   if (plan?.fileMentionDuplicateKey) {
-    await reconcileDuplicateGroup(ctx, plan.ownerId, plan.fileMentionDuplicateKey, planId);
+    await reconcileDuplicateGroup(ctx, plan.ownerId, plan.fileMentionDuplicateKey, {
+      deleting: planId,
+    });
   }
 }
