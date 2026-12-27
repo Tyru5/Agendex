@@ -99,6 +99,32 @@ export function nextRetryDelayMs(attempt: number): number | undefined {
   return SYNC_RETRY_DELAYS_MS[attempt];
 }
 
+export function createSyncRetry(
+  payload: SyncPlanPayload,
+  attempt: number,
+  now: number,
+  subscriptionRequired = false,
+): SyncRetryEntry | undefined {
+  let delay = nextRetryDelayMs(attempt);
+  const session = payload.metadata?.plannotator;
+  if (
+    subscriptionRequired &&
+    attempt === SYNC_MAX_RETRIES &&
+    session &&
+    typeof session === 'object' &&
+    'kind' in session &&
+    session.kind === 'live-session' &&
+    'liveness' in session &&
+    session.liveness === 'ended'
+  ) {
+    // A rescan cannot rebuild an ending. Give it one final chance without
+    // restarting the retry cycle and retaining every vanished review forever.
+    delay = DEFAULT_SYNC_RESCAN_INTERVAL_MS;
+  }
+  if (delay === undefined) return undefined;
+  return { payload, attempt: attempt + 1, retryAt: now + delay };
+}
+
 /**
  * One sync attempt that never throws. `syncPlan` rejects on socket errors and
  * when the daemon is logged out; reporting those as a failed result sends them

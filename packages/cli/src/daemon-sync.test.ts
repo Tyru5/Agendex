@@ -5,6 +5,7 @@ import {
   attemptPlanSync,
   createSyncPayloadOrder,
   createSyncQueue,
+  createSyncRetry,
   filterPayloadsNeedingSync,
   nextRetryDelayMs,
   parseEnvMs,
@@ -100,6 +101,33 @@ test('nextRetryDelayMs returns backoff steps then undefined', () => {
   expect(nextRetryDelayMs(1)).toBe(8000);
   expect(nextRetryDelayMs(2)).toBe(30000);
   expect(nextRetryDelayMs(3)).toBeUndefined();
+});
+
+test('a subscription denial keeps each plan on its own retry step', () => {
+  const plan = payload();
+  for (const [attempt, delay] of [2000, 8000, 30000].entries()) {
+    expect(createSyncRetry(plan, attempt, 100, true)).toEqual({
+      payload: plan,
+      attempt: attempt + 1,
+      retryAt: 100 + delay,
+    });
+  }
+  expect(createSyncRetry(plan, 3, 100, true)).toBeUndefined();
+});
+
+test('an ended session gets just one extra subscription retry, never another retry cycle', () => {
+  const ended = payload({
+    metadata: { plannotator: { kind: 'live-session', liveness: 'ended', endedAt: 20 } },
+  });
+  expect(createSyncRetry(ended, 3, 100)).toBeUndefined();
+  const last = createSyncRetry(ended, 3, 100, true);
+  expect(last).toEqual({
+    payload: ended,
+    attempt: 4,
+    retryAt: 60100,
+  });
+  if (!last) throw new Error('Missing final retry');
+  expect(createSyncRetry(ended, last.attempt, last.retryAt, true)).toBeUndefined();
 });
 
 test('sync order lets metadata-only changes with the same updatedAt supersede older payloads', () => {

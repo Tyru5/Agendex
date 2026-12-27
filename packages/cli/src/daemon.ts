@@ -42,11 +42,11 @@ import {
   attemptPlanSync,
   createSyncPayloadOrder,
   createSyncQueue,
+  createSyncRetry,
   DEFAULT_LIVE_SESSION_POLL_MS,
   DEFAULT_SYNC_RESCAN_INTERVAL_MS,
   DEFAULT_WATCHER_REFRESH_INTERVAL_MS,
   filterPayloadsNeedingSync,
-  nextRetryDelayMs,
   parseEnvMs,
   type SyncRetryEntry,
   SYNC_MAX_RETRIES,
@@ -226,6 +226,8 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
   // we synthesize an "ended" patch from the remembered payload so the cloud copy
   // stops advertising an open/write-back affordance. Keyed by localPlanId.
   const liveSessions = new Map<string, SyncPlanPayload>();
+  // Bind synthetic endings to their owner across both queues and in-flight requests.
+  const endingScopes = new WeakMap<SyncPlanPayload, string>();
   let syncing = false;
   let cachedIpAddress: string | undefined;
   let includeLocalIpAddress: boolean | undefined;
@@ -260,15 +262,17 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     return true;
   }
 
-  function scheduleSyncRetry(payload: SyncPlanPayload, attempt: number) {
-    const delayMs = nextRetryDelayMs(attempt);
-    if (delayMs === undefined) {
+  function scheduleSyncRetry(payload: SyncPlanPayload, now: number, subscriptionRequired = false) {
+    const attempt = retryAttemptByPlanId.get(payload.localPlanId) ?? 0;
+    retryAttemptByPlanId.delete(payload.localPlanId);
+    const entry = createSyncRetry(payload, attempt, now, subscriptionRequired);
+    if (entry) {
+      retryQueue.push(entry);
+    } else if (!subscriptionRequired) {
       console.error(
         `[agendex] sync gave up for "${payload.title}" after ${SYNC_MAX_RETRIES} attempts`,
       );
-      return;
     }
-    retryQueue.push({ payload, attempt: attempt + 1, retryAt: Date.now() + delayMs });
   }
 
   function flushReadyRetries() {
@@ -278,6 +282,8 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       const entry = retryQueue[i];
       if (!entry || entry.retryAt > now) continue;
       retryQueue.splice(i, 1);
+      const endingScope = endingScopes.get(entry.payload);
+      if (endingScope && endingScope !== getDaemonCloudScope()) continue;
 
       // A newer edit may have synced successfully while this retry was waiting.
       // Re-applying the stale payload would overwrite that newer cloud state.
@@ -340,18 +346,20 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
           continue;
         }
 
-        const requestScope = getDaemonCloudScope() ?? 'unconfigured';
+        const endingScope = endingScopes.get(payload);
+        const requestScope = endingScope ?? getDaemonCloudScope() ?? 'unconfigured';
         // Never throws: transport and logged-out errors come back as failures
         // and take the retry backoff below.
         const result = await attemptPlanSync(payload, {
-          syncPlan,
+          syncPlan: endingScope ? (plan) => syncPlan(plan, endingScope) : syncPlan,
           refreshToken: tryRefreshToken,
         });
 
         const responseScope = getDaemonCloudScope() ?? 'unconfigured';
         if (responseScope !== requestScope) {
           refreshSyncCacheScope();
-          syncQueue.push(payload);
+          if (endingScope) retryAttemptByPlanId.delete(payload.localPlanId);
+          else syncQueue.push(payload);
           continue;
         }
 
@@ -374,8 +382,15 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
             continue;
           }
           failedCount++;
-          failedPayloads.push(payload);
           console.error(`[agendex] sync failed for "${payload.title}": ${result.error}`);
+          if (result.subscriptionRequired) {
+            // Hosted sync checks the account before reading any plan. Back off
+            // the remaining batch without caching it or delaying new arrivals.
+            const now = Date.now();
+            for (const pending of batch.slice(batchIndex)) scheduleSyncRetry(pending, now, true);
+            break;
+          }
+          failedPayloads.push(payload);
         } else {
           if (result.skippedLowValue) {
             lowValueSkippedCount++;
@@ -404,11 +419,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       syncing = false;
     }
 
-    for (const payload of failedPayloads) {
-      const attempt = retryAttemptByPlanId.get(payload.localPlanId) ?? 0;
-      retryAttemptByPlanId.delete(payload.localPlanId);
-      scheduleSyncRetry(payload, attempt);
-    }
+    for (const payload of failedPayloads) scheduleSyncRetry(payload, Date.now());
 
     if (syncedCount > 0 || lowValueSkippedCount > 0 || failedCount > 0) {
       saveSyncCache(syncCache, { scope: syncCacheScope });
@@ -445,6 +456,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     for (const [planId, lastPayload] of liveSessions) {
       if (livePayloads.has(planId)) continue;
       const endedPayload = buildEndedPlannotatorPayload(lastPayload);
+      endingScopes.set(endedPayload, syncCacheScope);
       syncQueue.push(endedPayload);
       liveSessions.delete(planId);
       queued = true;

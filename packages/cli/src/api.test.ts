@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
@@ -52,6 +52,7 @@ interface CloudApiOptions {
   heartbeatStatus?: number;
   refreshStatus?: number;
   syncStatus?: number;
+  syncBody?: Record<string, unknown>;
   planStatus?: number;
   planBody?: Record<string, unknown>;
   plansStatus?: number;
@@ -145,7 +146,11 @@ function startCloudApi(writebacks: PlannotatorWritebackJob[], options: CloudApiO
     if (req.url === '/api/cli/sync' && req.method === 'POST') {
       const status = options.syncStatus ?? 200;
       res.writeHead(status, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(status === 200 ? { ok: true } : { error: 'Forbidden' }));
+      res.end(
+        JSON.stringify(
+          options.syncBody ?? (status === 200 ? { ok: true } : { error: 'Forbidden' }),
+        ),
+      );
       return;
     }
 
@@ -233,6 +238,31 @@ test('keeps the cloud cache scope stable across token rotation', () => {
 
   credentials = { ...credentials, accountId: 'account-2' };
   expect(getDaemonCloudScope()).not.toBe(scope);
+});
+
+test('an owner-bound sync cannot switch accounts before upload or during token refresh', async () => {
+  const cloud = await startCloudApi([], { syncStatus: 401 });
+  let credentials = { token: 'token', accountId: 'original', convexUrl: cloud.url };
+  setDaemonCredentialStore({
+    load: () => credentials,
+    saveToken: (_, token, accountId) => {
+      credentials = { ...credentials, token, accountId };
+      return true;
+    },
+  });
+  const scope = getDaemonCloudScope();
+  if (!scope) throw new Error('Missing account scope');
+  const plan = {
+    localPlanId: 'review',
+    agent: 'plannotator',
+    title: 'Review',
+    content: '# Plan',
+    format: 'md',
+  };
+  // The test server refreshes into account-1, not the original owner.
+  expect((await syncPlan(plan, scope)).status).toBe(409);
+  expect((await syncPlan(plan, scope)).status).toBe(409);
+  expect(cloud.requests).toEqual(['POST /api/cli/sync', 'POST /api/cli/refresh']);
 });
 
 test('sends local IP address and daemon platform in heartbeat payload', async () => {
@@ -467,9 +497,11 @@ test('sync rejects oversized fields locally, then sends a plan exactly at all th
   expect(cloud.requests).toEqual(['POST /api/cli/sync']);
 });
 
-test('does not treat a subscription-required response as expired authentication', async () => {
+test('only the exact hosted subscription 403 applies to the whole sync batch', async () => {
   await useTempHome();
-  const cloud = await startCloudApi([], { syncStatus: 403 });
+  const error = 'Hosted cloud subscription required';
+  const options: CloudApiOptions = { syncStatus: 403, syncBody: { error } };
+  const cloud = await startCloudApi([], options);
   let authExpiredCount = 0;
   setDaemonCredentialStore({
     load: () => ({ token: 'token', convexUrl: cloud.url }),
@@ -479,18 +511,90 @@ test('does not treat a subscription-required response as expired authentication'
     },
   });
 
-  const result = await syncPlan({
+  const plan = {
     localPlanId: 'plan-1',
     agent: 'codex',
     title: 'Free plan',
     content: '# Plan',
     format: 'markdown',
-  });
+  };
 
-  expect(result.status).toBe(403);
+  expect(await syncPlan(plan)).toEqual({
+    ok: false,
+    status: 403,
+    error: `403: ${JSON.stringify({ error })}`,
+    subscriptionRequired: true,
+  });
+  for (const body of [
+    { error: 'Forbidden' },
+    { error: `${error} for this plan` },
+    { error, field: 'plan' },
+  ]) {
+    options.syncBody = body;
+    expect((await syncPlan(plan)).subscriptionRequired).toBeUndefined();
+  }
+  options.syncStatus = 503;
+  options.syncBody = { error };
+  expect((await syncPlan(plan)).subscriptionRequired).toBeUndefined();
   expect(authExpiredCount).toBe(0);
   expect(cloud.requests.some((request) => request.endsWith('/api/cli/refresh'))).toBe(false);
 });
+
+test('the worker stops a denied batch and retries every pending plan when access returns', async () => {
+  const home = await useTempHome();
+  const plans = join(home, '.claude', 'plans');
+  await mkdir(plans, { recursive: true });
+  for (const name of ['one', 'two', 'three']) {
+    await writeFile(join(plans, `${name}.md`), `# Plan ${name}\n\n- [ ] Implement ${name}`);
+  }
+  const options: CloudApiOptions = {
+    syncStatus: 403,
+    syncBody: { error: 'Hosted cloud subscription required' },
+  };
+  const cloud = await startCloudApi([], options);
+  saveCloudConfig(cloud.url);
+  // Keep the worker's usage heartbeat offline.
+  await writeFile(
+    join(home, '.agendex-dev', 'usage-model-rates.json'),
+    JSON.stringify({ fetchedAt: Date.now(), raw: {} }),
+  );
+  const uploads = () => cloud.requests.filter((request) => request === 'POST /api/cli/sync');
+  const worker = Bun.spawn(
+    [process.execPath, join(import.meta.dir, 'cli.ts'), 'start', '--worker'],
+    {
+      cwd: home,
+      env: {
+        ...process.env,
+        AGENDEX_HOME: home,
+        AGENDEX_DISABLE_GIT_CONTEXT: '1',
+        AGENDEX_DISABLE_LOCAL_IP: '1',
+        AGENDEX_PLANNOTATOR_SYNC: '0',
+        AGENDEX_SYNC_RESCAN_INTERVAL_MS: '0',
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
+  const timeout = setTimeout(() => worker.kill('SIGKILL'), 10_000);
+  try {
+    let output = '';
+    for await (const chunk of worker.stdout) {
+      output += Buffer.from(chunk).toString();
+      if (options.syncStatus === 403 && output.includes('daemon running.')) {
+        expect(uploads()).toHaveLength(1);
+        options.syncStatus = 200;
+        options.syncBody = { ok: true };
+      }
+      if (output.includes('sync complete: 3 synced')) break;
+    }
+    expect(output).toContain('sync complete: 3 synced');
+    expect(uploads()).toHaveLength(4);
+  } finally {
+    clearTimeout(timeout);
+    worker.kill('SIGKILL');
+    await worker.exited;
+  }
+}, 15_000);
 
 test('reports authentication expiry when heartbeat token refresh fails', async () => {
   await useTempHome();

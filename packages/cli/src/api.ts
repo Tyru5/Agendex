@@ -73,7 +73,10 @@ export function hasDaemonCloudCredentials(): boolean {
 
 export function getDaemonCloudScope(): string | null {
   const credentials = credentialStore.load();
-  if (!credentials) return null;
+  return credentials ? cloudScope(credentials) : null;
+}
+
+function cloudScope(credentials: DaemonCloudCredentials): string {
   return createHash('sha256')
     .update(`${credentials.convexUrl}\0${credentials.accountId ?? credentials.token}`)
     .digest('hex')
@@ -131,6 +134,7 @@ export interface SyncPlanResult {
   ok: boolean;
   error?: string;
   status?: number;
+  subscriptionRequired?: boolean;
   skippedLowValue?: boolean;
   deleted?: boolean;
   planId?: string;
@@ -475,8 +479,15 @@ function parseSyncSuccess(body: string): SyncPlanResult {
   };
 }
 
-export async function syncPlan(plan: SyncPlanPayload): Promise<SyncPlanResult> {
-  const { token, convexUrl } = getCloudConfig();
+export async function syncPlan(
+  plan: SyncPlanPayload,
+  expectedScope?: string,
+): Promise<SyncPlanResult> {
+  const credentials = getCloudConfig();
+  if (expectedScope && cloudScope(credentials) !== expectedScope) {
+    return { ok: false, status: 409, error: 'Cloud credentials changed during sync' };
+  }
+  const { token, convexUrl } = credentials;
   const sizeError = cliSyncPayloadSizeError(plan);
   if (sizeError) {
     // Match the server response so the daemon treats this as a permanent failure.
@@ -503,6 +514,9 @@ export async function syncPlan(plan: SyncPlanPayload): Promise<SyncPlanResult> {
   if (isAuthenticationFailure(res.status)) {
     const refreshed = await refreshStoredToken({ token: activeToken, convexUrl });
     if (refreshed.kind === 'refreshed') {
+      if (expectedScope && cloudScope(refreshed.credentials) !== expectedScope) {
+        return { ok: false, status: 409, error: 'Cloud credentials changed during sync' };
+      }
       activeToken = refreshed.credentials.token;
       res = await requestText(url, {
         method: 'POST',
@@ -530,7 +544,15 @@ export async function syncPlan(plan: SyncPlanPayload): Promise<SyncPlanResult> {
 
   if (res.status < 200 || res.status >= 300) {
     reportAuthExpired(res.status, activeToken);
-    return { ok: false, status: res.status, error: `${res.status}: ${res.body}` };
+    const body = res.status === 403 ? parseJsonObject(res.body) : null;
+    const subscriptionRequired =
+      body?.error === 'Hosted cloud subscription required' && Object.keys(body).length === 1;
+    return {
+      ok: false,
+      status: res.status,
+      error: `${res.status}: ${res.body}`,
+      ...(subscriptionRequired && { subscriptionRequired }),
+    };
   }
 
   return parseSyncSuccess(res.body);
