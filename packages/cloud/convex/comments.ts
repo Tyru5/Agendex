@@ -10,7 +10,7 @@ import {
 } from './_generated/server';
 import { authComponent } from './auth';
 import { MAX_COMMENT_BODY_LENGTH } from './commentLimits';
-import { requireSubscription } from './entitlements';
+import { requireSubscriptionForUserId } from './entitlements';
 import { requireSharedPlanAccess, shareAccessProofValidator } from './shareAccess';
 
 const MAX_COMMENT_IMAGE_COUNT = 4;
@@ -72,7 +72,7 @@ async function validateCommentAccess(
     // Reading is needed to find comments to delete, so a lapsed owner may
     // still list them; writing (add/edit) still needs a subscription
     // when billing is on.
-    if (!ownerMayReadWithoutSubscription) await requireSubscription(ctx);
+    if (!ownerMayReadWithoutSubscription) await requireSubscriptionForUserId(ctx, userId);
     return;
   }
 
