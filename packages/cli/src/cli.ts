@@ -462,7 +462,8 @@ async function startBackgroundDaemon(): Promise<number> {
     }
     if (currentPid) removePid(currentPid);
 
-    const daemonArgs = [cliEntry, 'start', '--daemon'];
+    // PID checks need an Agendex marker even when the checkout is named "repo".
+    const daemonArgs = [cliEntry, 'start', '--daemon', '--agendex-cli'];
     if (devFlag) daemonArgs.push('--dev');
 
     const child = spawn(process.execPath, daemonArgs, {
@@ -618,7 +619,7 @@ async function waitForSpawnedDaemon(
   return {
     ok: false,
     reason: unrecognizedReadyDaemon
-      ? `the daemon reported ready, but its supervisor/worker process command line was not recognized as an Agendex daemon (it must contain "agendex", e.g. the CLI's install path)`
+      ? 'the daemon reported ready, but its supervisor/worker process command line was not recognized as an Agendex daemon'
       : `timed out after ${seconds}s waiting for the daemon to report ready`,
   };
 }
