@@ -21,7 +21,10 @@ export function createApprovalRoutes(store = new ApprovalSessions()) {
   app.post('/review-sessions', async (c) => c.json(store.create(await readBody(c)), 201));
   app.post('/review-sessions/:id/heartbeat', async (c) => {
     const body = await readBody(c);
-    return c.json(store.heartbeat(c.req.param('id'), body.ownerKey, body.revision));
+    const session = store.heartbeat(c.req.param('id'), body.ownerKey, body.revision);
+    if (body.compact !== true) return c.json(session);
+    const { id, status, revision, feedback } = session;
+    return c.json({ id, status, revision, feedback });
   });
   app.post('/review-sessions/:id/decision', async (c) => {
     const body = await readBody(c);
