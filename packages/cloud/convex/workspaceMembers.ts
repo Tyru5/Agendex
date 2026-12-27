@@ -86,23 +86,15 @@ export const inviteWorkspaceMember = mutation({
 
     if (existingMember) throw new ConvexError('This email is already a workspace member');
 
-    const existingInvite = (
-      await ctx.db
-        .query('workspaceInvites')
-        .withIndex('by_workspace_emailLc', (q) =>
-          q.eq('workspaceOwnerId', user._id).eq('emailLc', emailLc),
-        )
-        .collect()
-    ).find((inv) => !inv.acceptedAt && !inv.revokedAt);
-
-    if (existingInvite) throw new ConvexError('An invite for this email is already pending');
+    const pendingInvites = await pendingWorkspaceInvites(ctx, user._id);
+    if (pendingInvites.some((invite) => invite.emailLc === emailLc)) {
+      throw new ConvexError('An invite for this email is already pending');
+    }
 
     const members = await ctx.db
       .query('workspaceMembers')
       .withIndex('by_workspace', (q) => q.eq('workspaceOwnerId', user._id))
       .collect();
-
-    const pendingInvites = await pendingWorkspaceInvites(ctx, user._id);
 
     if (members.length + pendingInvites.length >= SEAT_LIMIT - 1) {
       throw new ConvexError('Workspace seat limit reached');
