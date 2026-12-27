@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { clearPathResolveCache } from '../services/path-resolve.ts';
 import { getFilePlanHistory } from '../services/file-plan-history.ts';
 import type { Plan } from '../types.ts';
+import { readRepoState } from './git-history.ts';
 import {
   clearPlanReceiptCache,
   findPlansForFile,
@@ -287,6 +288,68 @@ describe('getPlanReceipt on a real repository', () => {
     expect(receipt.status).toBe('planned');
     expect(receipt.commits).toEqual([]);
     expect(receipt.files.untouched).toEqual(['src/a.ts']);
+  });
+
+  test('reuses receipts after teammate fetches but follows origin/HEAD and its tip', async () => {
+    const start = Date.now() - DAY;
+    write('src/a.ts');
+    const base = commitAll('initial', start - HOUR);
+    git(repo, ['checkout', '-q', '--detach']);
+    write('src/a.ts', 'changed\n');
+    const change = commitAll('Implement a', start + HOUR);
+    git(repo, ['checkout', '-q', 'main']);
+    for (const name of ['main', 'release', 'teammate']) {
+      git(repo, ['update-ref', `refs/remotes/origin/${name}`, base]);
+    }
+    git(repo, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main']);
+    const plan = makePlan('p', 'Change `src/a.ts`.', start);
+    const first = await getPlanReceipt(plan);
+    expect(first).toMatchObject({ status: 'planned', defaultBranch: 'origin/main' });
+
+    const refresh = () => {
+      setSystemTime(new Date(Date.now() + 6_000)); // Past the fingerprint TTL.
+      return getPlanReceipt(plan);
+    };
+    try {
+      git(repo, ['update-ref', 'refs/remotes/origin/teammate', change]);
+      expect((await refresh()).computedAt).toBe(first.computedAt);
+      git(repo, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/release']);
+      expect((await refresh()).defaultBranch).toBe('origin/release');
+      git(repo, ['update-ref', 'refs/remotes/origin/release', change]);
+      expect((await refresh()).status).toBe('landed');
+      git(repo, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD']);
+      expect(await refresh()).toMatchObject({ status: 'planned', defaultBranch: 'main' });
+      git(repo, ['update-ref', 'refs/remotes/origin/main', change]);
+      expect((await refresh()).status).toBe('landed');
+      git(repo, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main']);
+      expect((await refresh()).defaultBranch).toBe('origin/main');
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test('fingerprints detached HEAD, local branches and only the selected fallback remote', async () => {
+    write('src/a.ts');
+    const base = commitAll('initial', Date.now() - DAY);
+    write('src/a.ts', 'changed\n');
+    const tip = commitAll('change', Date.now() - HOUR);
+    git(repo, ['branch', '-m', 'trunk']);
+    const initial = await readRepoState(repo);
+    git(repo, ['update-ref', 'refs/remotes/origin/master', base]);
+    const fallback = await readRepoState(repo);
+    expect(fallback.key).not.toBe(initial.key);
+    git(repo, ['update-ref', 'refs/remotes/origin/trunk', tip]);
+    const ignored = await readRepoState(repo);
+    expect(ignored.refs.get('refs/remotes/origin/trunk')).toBe(tip);
+    expect(ignored.key).toBe(fallback.key);
+    git(repo, ['branch', 'feature', base]);
+    const local = await readRepoState(repo);
+    expect(local.key).not.toBe(ignored.key);
+    git(repo, ['branch', '-f', 'feature', tip]);
+    const moved = await readRepoState(repo);
+    expect(moved.key).not.toBe(local.key);
+    git(repo, ['checkout', '-q', '--detach', base]);
+    expect((await readRepoState(repo)).key).not.toBe(moved.key);
   });
 
   test('landing is detected through origin/HEAD without a local default branch', async () => {
