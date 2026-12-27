@@ -111,13 +111,19 @@ async function dto(
   ctx: QueryCtx,
   row: Doc<'planReviewRequests'>,
   userId: string,
-  workspaceReader = false,
+  authorizedPlan?: Doc<'plans'>,
 ) {
   // Re-check both participants on every read: a removed member must not retain plan access.
   const participant = userId === row.requesterId || userId === row.reviewerId;
-  if (!participant && !workspaceReader) return null;
-  const plan = await ctx.db.get(row.planId);
-  if (!plan || !isVisiblePlan(plan) || plan.ownerId !== row.workspaceOwnerId) return null;
+  if (!participant && !authorizedPlan) return null;
+  const plan = authorizedPlan ?? (await ctx.db.get(row.planId));
+  if (
+    !plan ||
+    plan._id !== row.planId ||
+    !isVisiblePlan(plan) ||
+    plan.ownerId !== row.workspaceOwnerId
+  )
+    return null;
   if (userId !== row.workspaceOwnerId && !(await member(ctx, row.workspaceOwnerId, userId)))
     return null;
   if (!(await hasActiveSubscriptionForUserId(ctx, row.workspaceOwnerId))) return null;
@@ -291,13 +297,14 @@ export const forPlan = query({
     const user = await authComponent.safeGetAuthUser(ctx);
     if (!user) return emptyReviewPage();
     const userId = user._id;
-    if (!(await readablePlan(ctx, args.planId, userId))) return emptyReviewPage();
+    const plan = await readablePlan(ctx, args.planId, userId);
+    if (!plan) return emptyReviewPage();
     const result = await ctx.db
       .query('planReviewRequests')
       .withIndex('by_plan', (q) => q.eq('planId', args.planId))
       .order('desc')
       .paginate({ ...args.paginationOpts, numItems: Math.min(5, args.paginationOpts.numItems) });
-    const page = (await Promise.all(result.page.map((r) => dto(ctx, r, userId, true)))).filter(
+    const page = (await Promise.all(result.page.map((r) => dto(ctx, r, userId, plan)))).filter(
       (r) => r !== null,
     );
     return { ...result, page };
