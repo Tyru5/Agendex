@@ -8,6 +8,7 @@ import {
   type QueryCtx,
 } from './_generated/server';
 import { authComponent } from './auth';
+import { withDaemonUsage } from './cli';
 import {
   DATA_EXPORT_TTL_MS,
   decideExportBuildClaim,
@@ -343,13 +344,15 @@ export const listAccountSectionPage = internalQuery({
             .withIndex('by_workspace', (q) => q.eq('workspaceOwnerId', ownerId))
             .paginate(paginationOpts),
         );
-      case 'heartbeats':
-        return serializePage(
-          await ctx.db
-            .query('daemonHeartbeats')
-            .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
-            .paginate(paginationOpts),
-        );
+      case 'heartbeats': {
+        // Keep the original inline export shape. Each joined row can include
+        // a 512 KB payload, so use smaller pages than the other sections.
+        const result = await ctx.db
+          .query('daemonHeartbeats')
+          .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
+          .paginate({ cursor, numItems: 6 });
+        return serializePage({ ...result, page: await withDaemonUsage(ctx, result.page) });
+      }
       case 'tags':
         return serializePage(
           await ctx.db
