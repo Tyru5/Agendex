@@ -21,6 +21,7 @@ import { ohMyOpencodeAdapter } from './oh-my-opencode.ts';
 
 const ENV_NAMES = [
   'HOME',
+  'XDG_DATA_HOME',
   'AGENDEX_ANTIGRAVITY_PLAN_DIRS',
   'AGENDEX_CODEBUDDY_PLAN_DIRS',
   'AGENDEX_COMMAND_CODE_PLAN_DIRS',
@@ -182,7 +183,9 @@ test('Gemini rejects Markdown outside a plans directory under its temp root', as
   expect(geminiCliAdapter.matches(join(configuredRoot, 'notes.md'))).toBe(true);
 });
 
-test('marker-based adapters reject archived paths outside the concrete marker root', () => {
+test('marker-based adapters accept concrete roots and reject arbitrary marker paths', async () => {
+  tempRoot = await mkdtemp(join(tmpdir(), 'agendex-marker-roots-'));
+  process.env.XDG_DATA_HOME = join(tempRoot, 'data');
   const exportRoot = join(tmpdir(), 'export');
   const cases = [
     [codeBuddyAdapter, join(exportRoot, '.codebuddy', 'plans', 'auth.md')],
@@ -197,6 +200,29 @@ test('marker-based adapters reject archived paths outside the concrete marker ro
 
   for (const [adapter, archivedPlan] of cases) {
     expect(adapter.matches(archivedPlan, exportRoot)).toBe(false);
+  }
+
+  const markerRoot = join(tempRoot, 'repo', '.sisyphus', 'plans');
+  const planPath = join(markerRoot, 'auth.md');
+  await createPlan(planPath);
+  for (const scanRoot of [markerRoot, `${markerRoot.toUpperCase()}/nested/..`]) {
+    expect(ohMyOpencodeAdapter.matches(planPath, scanRoot)).toBe(true);
+    expect(await ohMyOpencodeAdapter.parse(planPath, scanRoot)).toHaveLength(1);
+  }
+
+  const sessionRoot = join(process.env.XDG_DATA_HOME, 'opencode', 'storage', 'session', 'project');
+  await mkdir(sessionRoot, { recursive: true });
+  await writeFile(
+    join(sessionRoot, 'session.json'),
+    JSON.stringify({ id: 'session', directory: join(tempRoot, 'repo') }),
+  );
+  expect(ohMyOpencodeAdapter.getSearchPaths()).toContain(markerRoot);
+  for (const scanRoot of [exportRoot, undefined]) {
+    expect(ohMyOpencodeAdapter.matches(planPath, scanRoot)).toBe(true);
+    expect(await ohMyOpencodeAdapter.parse(planPath, scanRoot)).toHaveLength(1);
+    const arbitraryPlan = join(exportRoot, '.sisyphus', 'plans', 'auth.md');
+    expect(ohMyOpencodeAdapter.matches(arbitraryPlan, scanRoot)).toBe(false);
+    expect(await ohMyOpencodeAdapter.parse(arbitraryPlan, scanRoot)).toEqual([]);
   }
 
   expect(
