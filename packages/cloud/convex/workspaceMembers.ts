@@ -1,7 +1,7 @@
 import { ConvexError, v } from 'convex/values';
 import { mutation, type QueryCtx, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireSubscription } from './entitlements';
+import { requireSubscription, requireSubscriptionForUserId } from './entitlements';
 import { hasActiveSubscriptionForUserId } from './subscriptions';
 import { workspaceInviteValidator, workspaceMemberValidator } from './validators';
 
@@ -37,7 +37,7 @@ export const listWorkspaceMembers = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     const members = await ctx.db
       .query('workspaceMembers')

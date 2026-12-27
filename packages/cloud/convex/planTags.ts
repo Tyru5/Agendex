@@ -2,7 +2,7 @@ import { ConvexError, v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireSubscription } from './entitlements';
+import { requireSubscription, requireSubscriptionForUserId } from './entitlements';
 import { tagValidator } from './validators';
 
 export const MAX_PLANS_PER_TAG_QUERY = 100;
@@ -53,7 +53,7 @@ export const getTagsForPlans = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     const planIds = normalizeBoundedIds(
       args.planIds,
@@ -137,7 +137,7 @@ export const getPlanTagMembershipsForTags = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     const ownerId = user._id;
     // URL input: drop duplicates and ignore ids past the cap instead of throwing.
