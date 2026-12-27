@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, parse as parsePath, resolve as resolvePath } from 'node:path';
@@ -45,6 +44,7 @@ import {
 } from '@agendex/shared';
 import { type PlanReceiptSummary, summarizePlanReceipt } from '@agendex/shared/receipts';
 import { Hono, type Context } from 'hono';
+import { conditionalJson } from '../conditional-json.ts';
 import { launchOpenIn } from '../open-in.ts';
 
 const plans = new Hono();
@@ -290,17 +290,7 @@ plans.get('/plans', (c) => {
   const total = results.length;
   results = results.slice(offset, offset + limit);
 
-  // Hash the actual page, not timestamps or a scan counter that resets on restart.
-  const body = JSON.stringify({ plans: results, total, limit, offset });
-  const etag = `"${createHash('sha256').update(body).digest('base64url')}"`;
-  c.header('ETag', etag);
-  c.header('Access-Control-Expose-Headers', 'ETag');
-  c.header('Cache-Control', 'private, no-store');
-  const condition = c.req.header('If-None-Match');
-  if (condition === '*' || condition?.match(/"[^"]*"/g)?.includes(etag)) {
-    return c.body(null, 304);
-  }
-  return c.body(body, 200, { 'Content-Type': 'application/json' });
+  return conditionalJson(c, { plans: results, total, limit, offset });
 });
 
 plans.get('/plans/:id', (c) => {

@@ -124,14 +124,17 @@ function plansPath(params?: PlanFilters): string {
   return `/plans?${qs.toString()}`;
 }
 
-export interface PlanListSnapshot {
+interface ListSnapshot<T> {
   path: string;
   token: string | null;
   etag: string | null;
-  data: PlansResponse;
+  data: T;
 }
 
-async function fetchPlanList(path: string, previous?: PlanListSnapshot): Promise<PlanListSnapshot> {
+export type PlanListSnapshot = ListSnapshot<PlansResponse>;
+export type ReviewListSnapshot = ListSnapshot<{ sessions: ApprovalSession[] }>;
+
+async function fetchList<T>(path: string, previous?: ListSnapshot<T>): Promise<ListSnapshot<T>> {
   const token = getToken();
   const match =
     token && previous?.token === token && previous.path === path && previous.etag
@@ -154,7 +157,11 @@ async function fetchPlanList(path: string, previous?: PlanListSnapshot): Promise
 
 export function getPlanList(params?: PlanFilters, previous?: PlanListSnapshot) {
   const path = plansPath(params);
-  return get<PlanListSnapshot>(path, () => fetchPlanList(path, previous));
+  return get<PlanListSnapshot>(path, () => fetchList(path, previous));
+}
+
+export function getReviewList(previous?: ReviewListSnapshot) {
+  return fetchList('/review-sessions', previous);
 }
 
 /**
@@ -166,7 +173,7 @@ export function getPlanList(params?: PlanFilters, previous?: PlanListSnapshot) {
 export function prefetchDashboardData({ sort }: { sort: string }) {
   if (!hasToken()) return;
   const path = plansPath({ sort });
-  prefetchGet(path, fetchPlanList(path));
+  prefetchGet(path, fetchList<PlansResponse>(path));
   prefetchGet('/agents');
 }
 
@@ -299,7 +306,7 @@ export interface OpenInAppInfo {
 }
 
 export const api = {
-  getReviewSessions: () => request<{ sessions: ApprovalSession[] }>('/review-sessions'),
+  getReviewSessions: async () => (await getReviewList()).data,
   decideReview: (id: string, revision: string, decision: ApprovalDecision, feedback?: string) =>
     request<ApprovalSession>(`/review-sessions/${id}/decision`, {
       method: 'POST',

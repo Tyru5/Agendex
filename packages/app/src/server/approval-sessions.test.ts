@@ -100,6 +100,11 @@ test('API authentication protects reviewer decision, list and owner routes', asy
   });
   app.route('/api/v1', createApprovalRoutes(store));
   expect((await app.request('/api/v1/review-sessions')).status).toBe(401);
+  const conditional = await app.request('/api/v1/review-sessions', {
+    headers: { 'If-None-Match': '*' },
+  });
+  expect(conditional.status).toBe(401);
+  expect(conditional.headers.has('etag')).toBe(false);
   expect(
     (
       await app.request(`/api/v1/review-sessions/${row.id}/decision`, {
@@ -116,6 +121,66 @@ test('API authentication protects reviewer decision, list and owner routes', asy
   });
   expect(res.status).toBe(200);
   expect((await res.json()).status).toBe('approved');
+});
+
+test('only unchanged public reviews revalidate, including after an owner heartbeat', async () => {
+  let now = 100;
+  const store = new ApprovalSessions(() => now);
+  const app = createApprovalRoutes(store);
+  const row = store.create(input);
+  const first = await app.request('/review-sessions');
+  expect(await first.json()).toEqual({ sessions: [row] });
+  const etag = first.headers.get('etag');
+  if (!etag) throw new Error('missing review validator');
+  const headers = { 'If-None-Match': etag };
+  now++;
+  store.heartbeat(row.id, ownerKey, row.revision);
+  const same = await app.request('/review-sessions', { headers });
+  expect(same.status).toBe(304);
+  expect(same.headers.get('etag')).toBe(etag);
+  expect(same.headers.get('cache-control')).toBe('private, no-store');
+  expect(same.headers.get('access-control-expose-headers')).toBe('ETag');
+  expect(await same.text()).toBe('');
+
+  const decided = store.decide(row.id, row.revision, 'rejected', 'Revise auth');
+  const changed = await app.request('/review-sessions', { headers });
+  expect(changed.status).toBe(200);
+  expect(await changed.json()).toEqual({ sessions: [decided] });
+  const verdict = changed.headers.get('etag');
+  if (!verdict) throw new Error('missing decision validator');
+  expect(verdict).not.toBe(etag);
+  headers['If-None-Match'] = verdict;
+  const ack = store.acknowledge(row.id, ownerKey, row.revision);
+  expect(await (await app.request('/review-sessions', { headers })).json()).toEqual({
+    sessions: [ack],
+  });
+  const restarted = await createApprovalRoutes().request('/review-sessions', { headers });
+  expect(await restarted.json()).toEqual({ sessions: [] });
+});
+
+test('conditional reads still sweep expired, disconnected and retained sessions', async () => {
+  let now = 0;
+  const store = new ApprovalSessions(() => now);
+  const app = createApprovalRoutes(store);
+  const older = store.create(input);
+  now++;
+  const newer = store.create({ ...input, id: 'second', timeoutMs: 1000 });
+  const headers = new Headers();
+  async function read() {
+    const response = await app.request('/review-sessions', { headers });
+    expect(response.status).toBe(200);
+    const etag = response.headers.get('etag');
+    if (!etag) throw new Error('missing review validator');
+    headers.set('If-None-Match', etag);
+    return (await response.json()).sessions;
+  }
+  expect(await read()).toEqual([newer, older]);
+  now = newer.expiresAt;
+  expect(await read()).toEqual([{ ...newer, status: 'expired' }, older]);
+  now = 60_000;
+  expect((await read())[1].status).toBe('disconnected');
+  now = older.expiresAt + 3_600_001;
+  expect(await read()).toEqual([]);
 });
 
 test('retained history makes room while undelivered decisions keep capacity', () => {

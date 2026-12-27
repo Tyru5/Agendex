@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { api, getPlanList, prefetchDashboardData, setToken } from './api.ts';
+import { api, getPlanList, getReviewList, prefetchDashboardData, setToken } from './api.ts';
+import { createOrderedRefresh } from './ordered-refresh.ts';
 
 function createStorage(): Storage {
   const store = new Map<string, string>();
@@ -196,6 +197,65 @@ test('a dropped response is an error, and a server without validators still repl
   expect(changed.data.plans[0]?.id).toBe('two');
   expect(await getPlanList({}, changed)).not.toBe(changed);
   expect(conditions).toEqual([null, '"one"', '"one"', '"one"', null]);
+});
+
+test('review validators belong to one caller and token, even across an in-flight 304', async () => {
+  setToken('first');
+  const conditions: (string | null)[] = [];
+  const body = { sessions: [{ status: 'pending' }] };
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    value: async (url: string, init: RequestInit) => {
+      expect(url).toBe('/api/v1/review-sessions');
+      expect(init.cache).toBe('no-store');
+      const condition = new Headers(init.headers).get('If-None-Match');
+      conditions.push(condition);
+      return condition
+        ? new Response(null, { status: 304 })
+        : Response.json(body, { headers: { ETag: '"pending"' } });
+    },
+  });
+  const first = await getReviewList();
+  expect(await getReviewList(first)).toBe(first);
+  expect(await api.getReviewSessions()).toEqual(first.data);
+  const poll = getReviewList(first);
+  setToken('second');
+  await expect(poll).rejects.toThrow('session changed');
+  expect(await getReviewList(first)).not.toBe(first);
+  expect(conditions).toEqual([null, '"pending"', null, '"pending"', null]);
+});
+
+test('a delayed review poll cannot restore a pending decision or its validator', async () => {
+  setToken('first');
+  const poll = Promise.withResolvers<Response>();
+  const conditions: (string | null)[] = [];
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    value: async (_url: string, init: RequestInit) => {
+      conditions.push(new Headers(init.headers).get('If-None-Match'));
+      if (conditions.length === 2) return poll.promise;
+      if (conditions.length === 4) return new Response(null, { status: 304 });
+      const status = conditions.length === 1 ? 'pending' : 'approved';
+      return Response.json({ sessions: [{ status }] }, { headers: { ETag: `"${status}"` } });
+    },
+  });
+  let current = await getReviewList();
+  const { refresh } = createOrderedRefresh(
+    () => getReviewList(current),
+    (next) => (current = next),
+    (error) => {
+      throw error;
+    },
+  );
+  const delayed = refresh();
+  await refresh();
+  expect(current.data.sessions[0]?.status).toBe('approved');
+  const decision = current;
+  poll.resolve(new Response(null, { status: 304 }));
+  await delayed;
+  await refresh();
+  expect(current).toBe(decision);
+  expect(conditions).toEqual([null, '"pending"', '"pending"', '"approved"']);
 });
 
 test('an in-flight response for a replaced session cannot populate or expire the new one', async () => {
