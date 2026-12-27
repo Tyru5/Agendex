@@ -1894,10 +1894,6 @@ export const heartbeat = httpAction(async (ctx, request) => {
     // Old CLIs send no body — tolerate gracefully
   }
 
-  const privacyPreferences = await ctx.runQuery(internal.account.getPrivacyPreferencesForOwner, {
-    ownerId,
-  });
-
   const deviceId = typeof body.deviceId === 'string' ? body.deviceId : undefined;
   const hostname = typeof body.hostname === 'string' ? body.hostname : undefined;
   const rawIpAddress =
@@ -1906,7 +1902,13 @@ export const heartbeat = httpAction(async (ctx, request) => {
       : body.ipAddress === null
         ? null
         : undefined;
-  const ipAddress = privacyPreferences.collectLocalIpAddress === false ? null : rawIpAddress;
+  let ipAddress = rawIpAddress;
+  if (rawIpAddress !== null) {
+    const privacyPreferences = await ctx.runQuery(internal.account.getPrivacyPreferencesForOwner, {
+      ownerId,
+    });
+    if (privacyPreferences.collectLocalIpAddress === false) ipAddress = null;
+  }
   const startedAtMs = typeof body.startedAtMs === 'number' ? body.startedAtMs : undefined;
   const pid = typeof body.pid === 'number' ? body.pid : undefined;
   const launcher =
