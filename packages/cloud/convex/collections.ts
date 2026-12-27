@@ -9,7 +9,7 @@ import {
   query,
 } from './_generated/server';
 import { authComponent } from './auth';
-import { requireSubscription } from './entitlements';
+import { requireSubscription, requireSubscriptionForUserId } from './entitlements';
 import { collectionValidator } from './validators';
 
 const MAX_COLLECTION_RESULTS = 1000;
@@ -101,7 +101,7 @@ export const listMyCollections = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     return await ctx.db
       .query('collections')
@@ -291,7 +291,7 @@ export const getCollectionsForPlan = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
     requireOwnedPlan(await ctx.db.get(args.planId), user._id);
 
     const rows = await ctx.db
@@ -319,7 +319,7 @@ export const getPlansInCollection = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
     requireOwnedCollection(await ctx.db.get(args.collectionId), user._id);
 
     const { listed } = await loadCollectionOrder(ctx, user._id, args.collectionId);
