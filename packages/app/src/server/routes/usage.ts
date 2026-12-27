@@ -5,9 +5,10 @@ const usage = new Hono();
 
 /** Serve a recent summary instead of rescanning on every request. */
 const SUMMARY_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHED_WINDOWS = 4; // The dashboard offers 1, 7, 30 and 90 days.
 
-let cached: { days: number; at: number; summary: UsageSummary } | null = null;
-const inflight = new Map<number, Promise<UsageSummary>>();
+const cache = new Map<number, { at: number; summary: UsageSummary }>();
+const inflight = new Map<number, { promise: Promise<UsageSummary>; refresh: boolean }>();
 
 usage.get('/usage', async (c) => {
   const daysParam = parseInt(c.req.query('days') ?? '', 10);
@@ -16,29 +17,41 @@ usage.get('/usage', async (c) => {
     : DEFAULT_USAGE_DAYS;
   const refresh = c.req.query('refresh') === '1';
 
-  if (!refresh && cached && cached.days === days && Date.now() - cached.at < SUMMARY_TTL_MS) {
+  const cached = cache.get(days);
+  if (!refresh && cached && Date.now() - cached.at < SUMMARY_TTL_MS) {
     return c.json(cached.summary);
   }
 
   // Collapse concurrent scans of the same window into one.
   let scan = inflight.get(days);
   if (!scan) {
-    scan = getUsageSummary({ days })
-      .then((summary) => {
-        cached = { days, at: Date.now(), summary };
-        return summary;
-      })
-      .finally(() => {
-        inflight.delete(days);
-      });
+    scan = { promise: getUsageSummary({ days }), refresh };
     inflight.set(days, scan);
+  } else if (refresh) {
+    scan.refresh = true;
   }
 
   try {
-    return c.json(await scan);
+    const summary = await scan.promise;
+    if (inflight.get(days) === scan) {
+      // A successful refresh supersedes other windows, even scans still running.
+      if (scan.refresh) {
+        cache.clear();
+        inflight.clear();
+      }
+      cache.delete(days);
+      cache.set(days, { at: Date.now(), summary });
+      if (cache.size > MAX_CACHED_WINDOWS) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+    }
+    return c.json(summary);
   } catch (error) {
     console.error('[agendex] usage scan failed:', error);
     return c.json({ error: 'usage scan failed' }, 500);
+  } finally {
+    if (inflight.get(days) === scan) inflight.delete(days);
   }
 });
 
