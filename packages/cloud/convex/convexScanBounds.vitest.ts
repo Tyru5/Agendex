@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test';
-import { expect, test } from 'vitest';
-import { internal } from './_generated/api';
+import { expect, test, vi } from 'vitest';
+import { api, internal } from './_generated/api';
+import { authComponent } from './auth';
 import {
   approximatePlanBytes,
   OWNER_PLAN_SCAN_MAX_BYTES,
@@ -122,4 +123,39 @@ test('a heartbeat without a deviceId updates only the row that also lacks one', 
   expect(rows).toHaveLength(2);
   expect(rows.find((row) => row.deviceId === undefined)?.hostname).toBe('legacy-2');
   expect(rows.find((row) => row.deviceId === 'laptop')?.hostname).toBeUndefined();
+});
+
+test('workspace invites ignore history and detect duplicates at capacity', async ({
+  onTestFinished,
+}) => {
+  type User = Awaited<ReturnType<typeof authComponent.getAuthUser>>;
+  const auth = vi.spyOn(authComponent, 'getAuthUser').mockResolvedValue({ _id: 'owner' } as User);
+  vi.stubEnv('BILLING_ENABLED', '');
+  onTestFinished(() => {
+    auth.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  // Enough reads for every seat, but not for the invite history of this address.
+  const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 8 } });
+  const email = 'target@example.test';
+  await t.run(async ({ db }) => {
+    const invite = { email, emailLc: email, createdAt: 1 };
+    await db.insert('workspaceInvites', { ...invite, workspaceOwnerId: 'other', token: 'other' });
+    for (let i = 0; i < 20; i++) {
+      await db.insert('workspaceInvites', {
+        ...invite,
+        workspaceOwnerId: 'owner',
+        token: `old-${i}`,
+        ...(i % 2 ? { acceptedAt: 2 } : { revokedAt: 2 }),
+      });
+    }
+  });
+
+  const invite = (email: string) =>
+    t.mutation(api.workspaceMembers.inviteWorkspaceMember, { email });
+  for (let i = 0; i < 3; i++) await invite(`other${i}@example.test`);
+  await invite(' Target@Example.test ');
+  await expect(invite(email)).rejects.toThrow('already pending');
+  await expect(invite('extra@example.test')).rejects.toThrow('seat limit reached');
 });
