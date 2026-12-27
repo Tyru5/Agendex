@@ -7,6 +7,29 @@ import { resolveUsageSession } from '../usage/session-cost.ts';
 import { getUsageSummary } from '../usage/service.ts';
 import { getPlanSessionCost } from '../services/plan-session-cost.ts';
 
+test('Claude session IDs respect greedy opening whitespace and a newline-terminated close', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'agendex-claude-header-'));
+  try {
+    const path = join(dir, 'plan.md');
+    for (const opening of ['---\n---\n', '---\n\n\n---\n', '--- \r\n\r\n---\r\n']) {
+      await writeFile(path, `${opening}conversation_id: other\r\nsessionId: preferred\r\n--- \r\n`);
+      const [plan] = await claudeCodeAdapter.parse(path);
+      expect(plan?.metadata).toMatchObject({
+        sessionId: 'preferred',
+        sessionIdOrigin: 'ambiguous',
+      });
+    }
+
+    for (const close of ['---', '----\n']) {
+      await writeFile(path, `---\n${'\n'.repeat(512)}sessionId: unclosed\n${close}`);
+      const [plan] = await claudeCodeAdapter.parse(path);
+      expect(plan?.metadata).toEqual({});
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Claude plan session provenance distinguishes explicit, guessed, and conflicting IDs', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'agendex-claude-session-'));
   try {
