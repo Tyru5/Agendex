@@ -47,7 +47,7 @@ import {
   SYNC_MAX_RETRIES,
 } from './daemon-sync.ts';
 import { getLocalIpAddress } from './network.ts';
-import { planToSyncPayload } from './payload.ts';
+import { createRescanFilter, planToSyncPayload } from './payload.ts';
 import { clearDaemonStopRequest, consumeDaemonStopRequest, removePid, writePid } from './pid.ts';
 import { computePayloadHash, loadSyncCache, saveSyncCache } from './sync-cache.ts';
 import { shouldIncludeLocalIpAddressInSync } from './sync-privacy.ts';
@@ -168,6 +168,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
 
   let syncCacheScope = getDaemonCloudScope() ?? 'unconfigured';
   let syncCache = loadSyncCache(syncCacheScope);
+  const filterRescan = createRescanFilter(config.deviceId, hostname);
   const syncQueue: SyncPlanPayload[] = [];
   const retryQueue: SyncRetryEntry[] = [];
   const retryAttemptByPlanId = new Map<string, number>();
@@ -275,14 +276,16 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     if (moved > 0) processSyncQueue();
   }
 
-  async function enqueueChangedPlans(plans: Plan[]): Promise<number> {
-    if (plans.length === 0) return 0;
+  async function enqueueChangedPlans(plans: Plan[], fullStore = false): Promise<number> {
+    if (!plans.length && !fullStore) return 0;
     refreshSyncCacheScope();
     const ipAddress = await getSyncIpAddress();
-    const payloads = plans.map((plan) =>
-      planToSyncPayload(plan, config.deviceId, hostname, ipAddress),
-    );
-    const needingSync = filterPayloadsNeedingSync(payloads, syncCache);
+    const needingSync = fullStore
+      ? filterRescan(plans, syncCache, ipAddress)
+      : filterPayloadsNeedingSync(
+          plans.map((plan) => planToSyncPayload(plan, config.deviceId, hostname, ipAddress)),
+          syncCache,
+        );
     if (needingSync.length === 0) return 0;
     pushToSyncQueue(...needingSync);
     processSyncQueue();
@@ -581,7 +584,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
 
   options.registerCredentialUpdateHandler?.(() => {
     if (!refreshSyncCacheScope()) return;
-    void enqueueChangedPlans(getAll()).catch((err) => {
+    void enqueueChangedPlans(getAll(), true).catch((err) => {
       console.error('[agendex] failed to resync after cloud credentials changed:', err);
     });
   });
@@ -619,7 +622,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
   await scan();
 
   setOnPlansChanged((plans) => {
-    void enqueueChangedPlans(plans as Plan[]).catch((err) => {
+    void enqueueChangedPlans(plans, true).catch((err) => {
       console.error('[agendex] failed to sync plan store changes:', err);
     });
   });
@@ -699,7 +702,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     setInterval(() => {
       void (async () => {
         await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
-        await enqueueChangedPlans(getAll());
+        await enqueueChangedPlans(getAll(), true);
         await reconcileLivePlannotatorSessions(getAll());
       })().catch((err) => {
         console.error('[agendex] safety rescan failed:', err);
@@ -727,7 +730,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     setInterval(() => {
       void (async () => {
         await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
-        await enqueueChangedPlans(getAll());
+        await enqueueChangedPlans(getAll(), true);
         await reconcileLivePlannotatorSessions(getAll());
       })().catch((err) => {
         console.error('[agendex] Plannotator liveness sweep failed:', err);
