@@ -9,7 +9,7 @@ import {
   setActiveAdapters,
 } from '@agendex/shared';
 import { resolveCliAdapterIds } from './adapters.ts';
-import { getDaemonCloudScope, syncPlan } from './api.ts';
+import { AuthExpiredError, getDaemonCloudScope, syncPlan } from './api.ts';
 import { getLocalIpAddress } from './network.ts';
 import { planToSyncPayload } from './payload.ts';
 import { computePayloadHash, loadSyncCache, saveSyncCache } from './sync-cache.ts';
@@ -46,6 +46,26 @@ export async function syncAll(force = false): Promise<void> {
   let skipped = 0;
   let failed = 0;
 
+  function interrupt(error: unknown): never {
+    // Merge only this run's acknowledgements. Never prune unvisited plans on interruption.
+    try {
+      if ((force || synced || lowValueSkipped) && getDaemonCloudScope() === syncCacheScope) {
+        const partial = loadSyncCache(syncCacheScope);
+        for (const id of activePlanIds) {
+          // Another sync may have updated this plan while a request was in flight.
+          if (partial[id] !== initialCache[id]) continue;
+          const hash = cache[id];
+          if (hash !== undefined) partial[id] = hash;
+          else if (force) delete partial[id]; // Retry failed --force attempts next time.
+        }
+        saveSyncCache(partial, { scope: syncCacheScope, replace: true });
+      }
+    } catch {
+      // A cache write failure must not mask the original request error.
+    }
+    throw error;
+  }
+
   for (const plan of [...syncablePlans, ...lowValuePlans]) {
     if ((getDaemonCloudScope() ?? 'unconfigured') !== syncCacheScope) {
       throw new Error('Cloud credentials changed during sync. Run `agendex sync` again.');
@@ -61,25 +81,7 @@ export async function syncAll(force = false): Promise<void> {
       continue;
     }
 
-    const result = await syncPlan(payload).catch((error: unknown) => {
-      // Merge only this run's acknowledgements. Never prune unvisited plans on interruption.
-      try {
-        if ((force || synced || lowValueSkipped) && getDaemonCloudScope() === syncCacheScope) {
-          const partial = loadSyncCache(syncCacheScope);
-          for (const id of activePlanIds) {
-            // Another sync may have updated this plan while a request was in flight.
-            if (partial[id] !== initialCache[id]) continue;
-            const hash = cache[id];
-            if (hash !== undefined) partial[id] = hash;
-            else if (force) delete partial[id]; // Retry failed --force attempts next time.
-          }
-          saveSyncCache(partial, { scope: syncCacheScope, replace: true });
-        }
-      } catch {
-        // A cache write failure must not mask the original request error.
-      }
-      throw error;
-    });
+    const result = await syncPlan(payload).catch(interrupt);
     if ((getDaemonCloudScope() ?? 'unconfigured') !== syncCacheScope) {
       throw new Error('Cloud credentials changed during sync. Run `agendex sync` again.');
     }
@@ -92,6 +94,8 @@ export async function syncAll(force = false): Promise<void> {
       }
       cache[plan.id] = hash;
     } else {
+      // syncPlan already tried refreshing the token. A remaining 401 affects the whole batch.
+      if (result.status === 401) interrupt(new AuthExpiredError());
       failed++;
       console.error(`[agendex] Failed to sync "${plan.title}": ${result.error}`);
     }
