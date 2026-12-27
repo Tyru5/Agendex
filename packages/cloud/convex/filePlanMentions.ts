@@ -161,10 +161,18 @@ export const lookup = query({
 });
 
 export const counts = query({
-  args: { paths: v.array(v.string()), workspace: v.optional(v.string()) },
+  args: {
+    paths: v.array(v.string()),
+    workspace: v.optional(v.string()),
+    limit: v.optional(v.number()),
+  },
   returns: v.array(v.object({ path: v.string(), count: v.number(), exact: v.boolean() })),
   handler: async (ctx, args) => {
     validatePaths(args.paths, MAX_COUNT_PATHS);
+    const limit = args.limit ?? COUNT_LIMIT;
+    if (!Number.isInteger(limit) || limit < 1 || limit > COUNT_LIMIT) {
+      throw new ConvexError(`Count limit must be between 1 and ${COUNT_LIMIT}`);
+    }
     const ownerId = await readOwner(ctx);
     if (!ownerId) return args.paths.map((path) => ({ path, count: 0, exact: true }));
     const complete = await indexComplete(ctx, ownerId);
@@ -174,12 +182,12 @@ export const counts = query({
     for (const path of args.paths) {
       const normalized = normalizeFileMentionPath(path, workspace);
       const rows = normalized
-        ? await mentionsForPath(ctx, ownerId, normalized, workspace).take(COUNT_LIMIT + 1)
+        ? await mentionsForPath(ctx, ownerId, normalized, workspace).take(limit + 1)
         : [];
       results.push({
         path,
-        count: Math.min(rows.length, COUNT_LIMIT),
-        exact: complete && rows.length <= COUNT_LIMIT,
+        count: Math.min(rows.length, limit),
+        exact: complete && rows.length <= limit,
       });
     }
     return results;

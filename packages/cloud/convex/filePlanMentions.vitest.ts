@@ -269,6 +269,11 @@ test('oversized path and page inputs reject before querying the database', async
   await expect(
     t.query(api.filePlanMentions.counts, { paths: Array(21).fill('src/a.ts') }),
   ).rejects.toThrow('between 1 and 20');
+  for (const limit of [0, 1.5, 101]) {
+    await expect(
+      t.query(api.filePlanMentions.counts, { paths: ['src/a.ts'], limit }),
+    ).rejects.toThrow('Count limit');
+  }
 });
 
 test('publish and identity-only sync moves reindex the unchanged content workspace', async () => {
@@ -328,7 +333,7 @@ test('publish and identity-only sync moves reindex the unchanged content workspa
 });
 
 test('counts cap large matching sets and classify edits hidden immediately', async () => {
-  const t = make();
+  const t = convexTest({ schema, modules, transactionLimits: true });
   await subscribe(t, 'owner');
   await t.run(async (ctx) => {
     for (let i = 0; i < 101; i++) {
@@ -350,6 +355,18 @@ test('counts cap large matching sets and classify edits hidden immediately', asy
     { path: 'src/auth.ts', count: 100, exact: false },
   ]);
   const single = await addPlan(t, 'owner', ['src/unique.ts']);
+  await owner.run(async (ctx) => {
+    const sample = await ctx.runQuery(api.filePlanMentions.counts, {
+      paths: ['src/auth.ts', 'src/unique.ts'],
+      limit: 1,
+    });
+    expect(sample).toEqual([
+      { path: 'src/auth.ts', count: 1, exact: false },
+      { path: 'src/unique.ts', count: 1, exact: true },
+    ]);
+    // At most one subscription, two mentions and one overflow row.
+    expect((await ctx.meta.getTransactionMetrics()).documentsRead.used).toBeLessThanOrEqual(4);
+  });
   await owner.mutation(api.plans.updatePlanContent, {
     planId: single,
     title: 'Implement authentication',
