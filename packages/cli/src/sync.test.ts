@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
-import { CURRENT_CONFIG_VERSION, saveConfig } from '@agendex/shared';
-import type { SyncPlanPayload } from './api.ts';
+import { CURRENT_CONFIG_VERSION, saveConfig, updateConfig } from '@agendex/shared';
+import { getDaemonCloudScope, type SyncPlanPayload } from './api.ts';
+import { loadSyncCache, saveSyncCache } from './sync-cache.ts';
 import { syncAll } from './sync.ts';
 
 const originalEnv: Record<string, string | undefined> = {
@@ -41,7 +42,7 @@ async function useTempHome() {
   return tempHome;
 }
 
-function startSyncApi() {
+function startSyncApi(failure?: (request: number) => 'disconnect' | 503 | undefined) {
   const requests: SyncPlanPayload[] = [];
   server = createServer((req, res) => {
     if (req.headers.authorization !== 'Bearer token') {
@@ -65,6 +66,13 @@ function startSyncApi() {
           return;
         }
         requests.push(payload);
+        const fault = failure?.(requests.length);
+        if (fault === 'disconnect') return res.destroy();
+        if (fault === 503) {
+          res.writeHead(503);
+          res.end('temporary');
+          return;
+        }
         const lowValue = payload.metadata?.lowValue === true;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, skippedLowValue: lowValue, deleted: lowValue }));
@@ -126,6 +134,74 @@ test('syncAll sends low-value local plans only as prune payloads and caches them
   await syncAll(true);
   expect(cloud.requests).toHaveLength(4);
   expect(cloud.requests.filter((payload) => payload.metadata?.lowValue === true)).toHaveLength(2);
+});
+
+async function prepareSync(failure: Parameters<typeof startSyncApi>[0]) {
+  const customDir = join(await useTempHome(), 'custom-plans');
+  await mkdir(customDir);
+  for (let i = 0; i < 4; i++) {
+    await writeFile(
+      join(customDir, `plan-${i}.md`),
+      `# Plan ${i}\n\n## Approach\nAdd validation.\n\n## Steps\n- [ ] Implement helper\n- [ ] Add tests\n`,
+    );
+  }
+  const cloud = await startSyncApi(failure);
+  saveConfig({
+    configVersion: CURRENT_CONFIG_VERSION,
+    cloudToken: 'token',
+    convexUrl: cloud.url,
+    enabledAdapters: ['antigravity'],
+    customPlanDirs: [customDir],
+  });
+  const scope = getDaemonCloudScope();
+  if (!scope) throw new Error('Missing fixture credentials');
+  return { scope, requests: cloud.requests };
+}
+
+test('syncAll aborts on disconnect and retries only unacknowledged plans', async () => {
+  const { requests, scope } = await prepareSync((n) => (n === 3 ? 'disconnect' : undefined));
+  saveSyncCache({ absent: 'keep-until-complete' }, { scope });
+  await expect(syncAll()).rejects.toThrow();
+  expect(requests).toHaveLength(3);
+  const acknowledged = requests.slice(0, 2).map((p) => p.localPlanId);
+  expect(Object.keys(loadSyncCache(scope)).sort()).toEqual(['absent', ...acknowledged].sort());
+
+  await syncAll();
+  const retried = requests.slice(3);
+  expect(retried).toHaveLength(2);
+  expect(retried.some((p) => p.localPlanId === requests[2]?.localPlanId)).toBe(true);
+  for (const plan of retried) expect(acknowledged).not.toContain(plan.localPlanId);
+  expect(loadSyncCache(scope).absent).toBeUndefined();
+});
+
+test('interrupted force sync invalidates failed attempts but keeps unvisited entries', async () => {
+  const { requests } = await prepareSync((n) =>
+    n === 6 ? 503 : n === 7 ? 'disconnect' : undefined,
+  );
+  await syncAll();
+  await expect(syncAll(true)).rejects.toThrow();
+  expect(requests).toHaveLength(7);
+  const failedIds = requests.slice(5).map((p) => p.localPlanId);
+  await syncAll();
+  expect(
+    requests
+      .slice(7)
+      .map((p) => p.localPlanId)
+      .sort(),
+  ).toEqual(failedIds.sort());
+});
+
+test('disconnect after an account switch does not checkpoint either account', async () => {
+  const { scope } = await prepareSync((n) => {
+    if (n !== 2) return;
+    updateConfig((config) => (config ? { ...config, cloudToken: 'another' } : null));
+    return 'disconnect';
+  });
+  await expect(syncAll()).rejects.toThrow();
+  const nextScope = getDaemonCloudScope();
+  if (!nextScope || nextScope === scope) throw new Error('Account switch failed');
+  expect(loadSyncCache(scope)).toEqual({});
+  expect(loadSyncCache(nextScope)).toEqual({});
 });
 
 afterEach(async () => {

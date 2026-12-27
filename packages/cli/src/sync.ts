@@ -37,6 +37,7 @@ export async function syncAll(force = false): Promise<void> {
 
   const syncCacheScope = getDaemonCloudScope() ?? 'unconfigured';
   const cache = force ? {} : loadSyncCache(syncCacheScope);
+  const acknowledged: Record<string, string> = {};
   const activePlanIds = new Set<string>();
 
   let synced = 0;
@@ -60,7 +61,22 @@ export async function syncAll(force = false): Promise<void> {
       continue;
     }
 
-    const result = await syncPlan(payload);
+    const result = await syncPlan(payload).catch((error: unknown) => {
+      // Merge only this run's acknowledgements. Never prune unvisited plans on interruption.
+      try {
+        if ((force || synced || lowValueSkipped) && getDaemonCloudScope() === syncCacheScope) {
+          const partial = loadSyncCache(syncCacheScope);
+          if (force) {
+            // Old hashes must not hide failed --force attempts on the next normal sync.
+            for (const id of activePlanIds) delete partial[id];
+          }
+          saveSyncCache({ ...partial, ...acknowledged }, { scope: syncCacheScope, replace: true });
+        }
+      } catch {
+        // A cache write failure must not mask the original request error.
+      }
+      throw error;
+    });
     if ((getDaemonCloudScope() ?? 'unconfigured') !== syncCacheScope) {
       throw new Error('Cloud credentials changed during sync. Run `agendex sync` again.');
     }
@@ -72,6 +88,7 @@ export async function syncAll(force = false): Promise<void> {
         synced++;
       }
       cache[plan.id] = hash;
+      acknowledged[plan.id] = hash;
     } else {
       failed++;
       console.error(`[agendex] Failed to sync "${plan.title}": ${result.error}`);
