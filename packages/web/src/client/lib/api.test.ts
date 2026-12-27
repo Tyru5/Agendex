@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { api, prefetchDashboardData } from './api.ts';
+import { api, getPlanList, prefetchDashboardData, setToken } from './api.ts';
 
 function createStorage(): Storage {
   const store = new Map<string, string>();
@@ -137,6 +137,79 @@ test('the dashboard takes over prefetched plan and agent responses instead of re
   // A prefetch is handed over once; later calls hit the network again.
   await api.getPlans({ sort: 'updatedAt' });
   expect(requested).toHaveLength(3);
+});
+
+test('only the same token and list path can revalidate a claimed prefetch', async () => {
+  setToken('first');
+  const conditions: (string | null)[] = [];
+  const body = { plans: [], total: 0, limit: 10000, offset: 0 };
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    value: async (url: string, init: RequestInit) => {
+      if (url.endsWith('/agents')) return Response.json([]);
+      const condition = new Headers(init.headers).get('If-None-Match');
+      conditions.push(condition);
+      expect(init.cache).toBe('no-store');
+      return condition
+        ? new Response(null, { status: 304 })
+        : Response.json(body, { headers: { ETag: '"first"' } });
+    },
+  });
+  const filters = { sort: 'updatedAt' };
+  prefetchDashboardData(filters);
+  const first = await getPlanList(filters);
+  expect(await getPlanList(filters, first)).toBe(first);
+  for (const change of [{ sort: 'title' }, { q: 'search' }, { agent: 'codex' }]) {
+    expect(await getPlanList({ ...filters, ...change }, first)).not.toBe(first);
+  }
+  // Independent callers don't receive metadata or use another hook's snapshot.
+  expect(await api.getPlans(filters)).toEqual(body);
+  prefetchDashboardData(filters);
+  setToken('second');
+  expect(await getPlanList(filters, first)).not.toBe(first);
+  expect(conditions).toEqual([null, '"first"', null, null, null, null, null, null]);
+});
+
+test('a dropped response is an error, and a server without validators still replaces the list', async () => {
+  setToken('first');
+  const conditions: (string | null)[] = [];
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    value: async (_url: string, init: RequestInit) => {
+      conditions.push(new Headers(init.headers).get('If-None-Match'));
+      switch (conditions.length) {
+        case 1:
+          return Response.json({ plans: [] }, { headers: { ETag: '"one"' } });
+        case 2:
+          throw new TypeError('disconnected');
+        case 3:
+          return new Response(null, { status: 304 });
+        default:
+          return Response.json({ plans: [{ id: 'two' }] });
+      }
+    },
+  });
+  const first = await getPlanList();
+  await expectErrorMessage(() => getPlanList({}, first), 'disconnected');
+  expect(await getPlanList({}, first)).toBe(first);
+  const changed = await getPlanList({}, first);
+  expect(changed.data.plans[0]?.id).toBe('two');
+  expect(await getPlanList({}, changed)).not.toBe(changed);
+  expect(conditions).toEqual([null, '"one"', '"one"', '"one"', null]);
+});
+
+test('an in-flight response for a replaced session cannot populate or expire the new one', async () => {
+  for (const status of [200, 401]) {
+    setToken('first');
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async () => Response.json({ plans: [] }, { status }),
+    });
+    const pending = api.getPlans();
+    setToken('second');
+    await expect(pending).rejects.toThrow(/Local Agendex/);
+    expect(localStorage.getItem('agendex_token')).toBe('second');
+  }
 });
 
 /** Lets pending requests settle before the dashboard asks for them. */
