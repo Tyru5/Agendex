@@ -182,6 +182,7 @@ test('OpenCode filters plan text in SQLite and tolerates malformed rows', async 
     CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
       time_created INTEGER NOT NULL, data TEXT NOT NULL);
     CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE INDEX part_message_id_id_idx ON part(message_id, id);
   `);
   const insertSession = database.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?)');
   const insertMessage = database.prepare('INSERT INTO message VALUES (?, ?, ?, ?)');
@@ -195,6 +196,8 @@ test('OpenCode filters plan text in SQLite and tolerates malformed rows', async 
   insertPart.run('p3', 'm1', JSON.stringify({ type: 'text', text: 'skipped', ignored: true }));
   insertPart.run('p4', 'm1', JSON.stringify({ type: 'text', text: 42 }));
   insertPart.run('p5', 'm1', '{not json');
+  // A newer message without parts must not displace the last complete plan.
+  insertMessage.run('pending', 's1', 1750, JSON.stringify({ role: 'assistant', agent: 'plan' }));
   // A malformed message and a huge tool output must not break or bloat the parse.
   insertMessage.run('m2', 's2', 1500, '{not json');
   insertPart.run('p6', 'm2', JSON.stringify({ type: 'text', text: 'orphan' }));
