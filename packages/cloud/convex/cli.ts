@@ -1991,10 +1991,11 @@ export const plannotatorWritebacks = httpAction(async (ctx, request) => {
   const rawLimit = Number.parseInt(url.searchParams.get('limit') ?? '10', 10);
   const limit = Number.isFinite(rawLimit) ? rawLimit : 10;
 
-  await ctx.runMutation(internal.plannotator.markExpiredWritebacks, {
+  const { pendingRowsRead } = await ctx.runMutation(internal.plannotator.markExpiredWritebacks, {
     ownerId,
     now: Date.now(),
   });
+  if (pendingRowsRead === 0) return jsonResponse({ writebacks: [] });
 
   const writebacks = await ctx.runQuery(internal.plannotator.pollPendingWritebacks, {
     ownerId,

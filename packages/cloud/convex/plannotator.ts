@@ -556,6 +556,7 @@ export const pollPendingWritebacks = internalQuery({
 
 export const markExpiredWritebacks = internalMutation({
   args: { ownerId: v.string(), now: v.number() },
+  returns: v.object({ expired: v.number(), pendingRowsRead: v.number() }),
   handler: async (ctx, args) => {
     const pending = await ctx.db
       .query('plannotatorWritebacks')
@@ -573,7 +574,7 @@ export const markExpiredWritebacks = internalMutation({
       await reopenWritebackAnnotations(ctx, row.annotationIds, row._id, args.now);
       expired++;
     }
-    return { expired };
+    return { expired, pendingRowsRead: pending.length };
   },
 });
 

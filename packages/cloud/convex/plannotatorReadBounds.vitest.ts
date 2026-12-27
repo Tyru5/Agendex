@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test';
 import { expect, test, vi } from 'vitest';
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import schema from './schema';
 
@@ -99,12 +99,17 @@ test('the write-back panel resolves the live session within the read limit', asy
 
 test('a write-back from an ended session lands on the live one within the read limit', async () => {
   const { t, owner, firstEnded, liveId } = await setup();
+  const sweep = () =>
+    t.mutation(internal.plannotator.markExpiredWritebacks, { ownerId: 'owner', now: Date.now() });
+  expect(await sweep()).toEqual({ expired: 0, pendingRowsRead: 0 });
 
   await owner.mutation(api.plannotator.enqueueWriteback, {
     planId: firstEnded,
     feedback: 'Please revise',
   });
 
+  // Zero expirations alone must not make the daemon skip a live job.
+  expect(await sweep()).toEqual({ expired: 0, pendingRowsRead: 1 });
   const rows = await t.run((ctx) => ctx.db.query('plannotatorWritebacks').collect());
   expect(rows.map((row) => [row.planId, row.localPlanId])).toEqual([[liveId, 'session-live']]);
 });
