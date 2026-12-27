@@ -395,12 +395,15 @@ export async function getWindowsEnvStatus(options: {
   };
 }
 
-export function applyWindowsEnvAtBoot(
+export async function applyWindowsEnvAtBoot(
   runtime: WindowsEnvRuntime,
-  detection: WslDetection,
+  detect: () => Promise<WslDetection> = detectWsl,
   loadPref: () => WindowsAgentEnv = loadWindowsEnvPref,
-): { env: WindowsAgentEnv; patch: Record<string, string | undefined>; error?: string } {
+): Promise<ReturnType<typeof resolveRuntimeEnvVars>> {
   const pref = loadPref();
+  // Probing starts the distro. Native boot doesn't need it; Settings checks on demand.
+  const detection =
+    pref === 'wsl' ? await detect() : { available: false, distroName: null, homePath: null };
   const resolved = resolveRuntimeEnvVars(pref, runtime, detection);
   applyRuntimeEnvVars(resolved.patch);
   return resolved;
