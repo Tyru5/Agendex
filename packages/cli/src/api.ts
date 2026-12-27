@@ -130,6 +130,7 @@ export interface SyncPlanResult {
   ok: boolean;
   error?: string;
   status?: number;
+  subscriptionRequired?: boolean;
   skippedLowValue?: boolean;
   deleted?: boolean;
   planId?: string;
@@ -519,7 +520,15 @@ export async function syncPlan(plan: SyncPlanPayload): Promise<SyncPlanResult> {
 
   if (res.status < 200 || res.status >= 300) {
     reportAuthExpired(res.status, activeToken);
-    return { ok: false, status: res.status, error: `${res.status}: ${res.body}` };
+    const body = res.status === 403 ? parseJsonObject(res.body) : null;
+    const subscriptionRequired =
+      body?.error === 'Hosted cloud subscription required' && Object.keys(body).length === 1;
+    return {
+      ok: false,
+      status: res.status,
+      error: `${res.status}: ${res.body}`,
+      ...(subscriptionRequired && { subscriptionRequired }),
+    };
   }
 
   return parseSyncSuccess(res.body);

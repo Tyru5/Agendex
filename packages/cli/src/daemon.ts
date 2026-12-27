@@ -36,12 +36,12 @@ import {
 import {
   attemptPlanSync,
   createSyncPayloadOrder,
+  createSyncRetry,
   dedupeSyncPayloads,
   DEFAULT_LIVE_SESSION_POLL_MS,
   DEFAULT_SYNC_RESCAN_INTERVAL_MS,
   DEFAULT_WATCHER_REFRESH_INTERVAL_MS,
   filterPayloadsNeedingSync,
-  nextRetryDelayMs,
   parseEnvMs,
   type SyncRetryEntry,
   SYNC_MAX_RETRIES,
@@ -241,15 +241,17 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     }
   }
 
-  function scheduleSyncRetry(payload: SyncPlanPayload, attempt: number) {
-    const delayMs = nextRetryDelayMs(attempt);
-    if (delayMs === undefined) {
+  function scheduleSyncRetry(payload: SyncPlanPayload, now: number, subscriptionScope?: string) {
+    const attempt = retryAttemptByPlanId.get(payload.localPlanId) ?? 0;
+    retryAttemptByPlanId.delete(payload.localPlanId);
+    const entry = createSyncRetry(payload, attempt, now, subscriptionScope);
+    if (entry) {
+      retryQueue.push(entry);
+    } else if (!subscriptionScope) {
       console.error(
         `[agendex] sync gave up for "${payload.title}" after ${SYNC_MAX_RETRIES} attempts`,
       );
-      return;
     }
-    retryQueue.push({ payload, attempt: attempt + 1, retryAt: Date.now() + delayMs });
   }
 
   function flushReadyRetries() {
@@ -259,6 +261,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       const entry = retryQueue[i];
       if (!entry || entry.retryAt > now) continue;
       retryQueue.splice(i, 1);
+      if (entry.scope && entry.scope !== getDaemonCloudScope()) continue;
 
       // A newer edit may have synced successfully while this retry was waiting.
       // Re-applying the stale payload would overwrite that newer cloud state.
@@ -347,8 +350,16 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
             continue;
           }
           failedCount++;
-          failedPayloads.push(payload);
           console.error(`[agendex] sync failed for "${payload.title}": ${result.error}`);
+          if (result.subscriptionRequired) {
+            // Hosted sync checks the account before reading any plan. Back off
+            // the remaining batch without caching it or delaying new arrivals.
+            const now = Date.now();
+            for (const pending of batch.slice(batchIndex))
+              scheduleSyncRetry(pending, now, requestScope);
+            break;
+          }
+          failedPayloads.push(payload);
         } else {
           if (result.skippedLowValue) {
             lowValueSkippedCount++;
@@ -373,11 +384,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       syncing = false;
     }
 
-    for (const payload of failedPayloads) {
-      const attempt = retryAttemptByPlanId.get(payload.localPlanId) ?? 0;
-      retryAttemptByPlanId.delete(payload.localPlanId);
-      scheduleSyncRetry(payload, attempt);
-    }
+    for (const payload of failedPayloads) scheduleSyncRetry(payload, Date.now());
 
     if (syncedCount > 0 || lowValueSkippedCount > 0 || failedCount > 0) {
       saveSyncCache(syncCache, { scope: syncCacheScope });
