@@ -1129,6 +1129,7 @@ export const patchPlanSyncIdentity = internalMutation({
     }
     const plan = await ctx.db.get(args.planId);
     if (!plan || plan.ownerId !== args.ownerId) return false;
+    if (args.updatedAt !== undefined && args.updatedAt < plan.updatedAt) return false;
 
     await ctx.db.patch(args.planId, {
       ...(plan.localPlanId ? {} : { localPlanId: args.localPlanId }),
@@ -1196,17 +1197,14 @@ export const upsertPlan = internalMutation({
           q.eq('ownerId', args.ownerId).eq('localPlanId', args.localPlanId),
         )
         .first();
-      // The racing request already wrote newer content: keep it, like the
-      // `sync` action's stale check does for rows it found up front.
-      if (raced && args.updatedAt !== undefined && args.updatedAt < raced.updatedAt) {
-        return raced._id;
-      }
       existingId = raced?._id;
     }
 
     if (existingId) {
       const existing = await ctx.db.get(existingId);
       if (!existing || existing.ownerId !== args.ownerId) throw new ConvexError('Plan not found');
+      // The HTTP lookup may predate another upload, even when it found this ID.
+      if (args.updatedAt !== undefined && args.updatedAt < existing.updatedAt) return existingId;
       const contentChanged = planContentChanged(existing, args);
 
       // Non-content field updates (path/workspace/identity) still patch the

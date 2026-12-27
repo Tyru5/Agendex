@@ -121,6 +121,60 @@ test('an older first sync that loses the race does not overwrite newer content',
   expect(plan).toMatchObject({ content: '# Newer', updatedAt: 2_000, version: 1 });
 });
 
+test.each([false, true])(
+  'a delayed known-row upload cannot replace newer cloud state (same content: %s)',
+  async (sameContent) => {
+    const t = await subscribedT();
+    const base = {
+      ownerId: 'owner',
+      localPlanId: 'racing-update',
+      agent: 'claude',
+      format: 'markdown',
+      title: 'Plan',
+    };
+    const id = await t.mutation(internal.cli.upsertPlan, {
+      ...base,
+      content: '# Initial',
+      updatedAt: 1_000,
+    });
+    // Both HTTP lookups saw version 1; the newer request commits first.
+    await t.mutation(internal.cli.upsertPlan, {
+      ...base,
+      existingId: id,
+      existingVersion: 1,
+      content: '# Newer',
+      metadata: { git: { branch: 'new' } },
+      updatedAt: 3_000,
+    });
+    const before = await t.run((ctx) => ctx.db.get(id));
+    const versions = await t.run((ctx) => ctx.db.query('planVersions').collect());
+    expect(
+      await t.mutation(internal.cli.upsertPlan, {
+        ...base,
+        existingId: id,
+        existingVersion: 1,
+        content: sameContent ? '# Newer' : '# Older',
+        metadata: { git: { branch: 'old' } },
+        updatedAt: 2_000,
+      }),
+    ).toBe(id);
+    if (sameContent) {
+      // Exact-duplicate HTTP uploads take the identity-only mutation instead.
+      expect(
+        await t.mutation(internal.cli.patchPlanSyncIdentity, {
+          ownerId: 'owner',
+          localPlanId: base.localPlanId,
+          planId: id,
+          metadata: { git: { branch: 'old' } },
+          updatedAt: 2_000,
+        }),
+      ).toBe(false);
+    }
+    expect(await t.run((ctx) => ctx.db.get(id))).toEqual(before);
+    expect(await t.run((ctx) => ctx.db.query('planVersions').collect())).toEqual(versions);
+  },
+);
+
 test('sync payload size limits measure bytes and name the offending field', () => {
   expect(cliSyncPayloadSizeError({ title: 'ok', content: '# ok', metadata: { a: 1 } })).toBeNull();
   expect(
