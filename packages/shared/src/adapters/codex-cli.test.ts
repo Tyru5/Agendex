@@ -183,6 +183,30 @@ test('returns empty for empty or unreadable rollouts', async () => {
   }
 });
 
+test('keeps a multiline rollout’s final legacy plan across stream boundaries', async () => {
+  const { dir, path } = await writeRollout([]);
+  try {
+    const content = `# Rollout\n${'測試'.repeat(100_000)}\n- [ ] Verify`;
+    const last = JSON.stringify({
+      role: 'assistant',
+      content: `<proposed_plan>${content}</proposed_plan>`,
+    });
+    await writeFile(
+      path,
+      [
+        JSON.stringify({ session_meta: { session_id: 'legacy' } }),
+        '{"content":',
+        last.replace('"content"', '"\\u0063ontent"'),
+      ].join('\r\n'),
+    );
+    const [plan] = await codexCliAdapter.parse(path);
+    expect(plan?.metadata.sessionId).toBe('legacy');
+    expect(plan?.content).toBe(content);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('skips recommended_plugins envelopes and progress-style final answers', async () => {
   const { dir, path } = await writeRollout([
     sessionMeta('sess-progress'),
