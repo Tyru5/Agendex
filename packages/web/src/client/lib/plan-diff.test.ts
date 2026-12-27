@@ -108,6 +108,26 @@ test('word segments merge adjacent runs of the same type', () => {
   expect(delRun[0]?.text).toBe('one two');
 });
 
+test('word diff keeps the first matching repeated word after a shared prefix', () => {
+  expect(diffLineWords('keep\t a', 'keep\t b a a')).toEqual({
+    removed: [{ type: 'same', text: 'keep\t a' }],
+    added: [
+      { type: 'same', text: 'keep\t ' },
+      { type: 'add', text: 'b ' },
+      { type: 'same', text: 'a' },
+      { type: 'add', text: ' a' },
+    ],
+  });
+});
+
+test('word diff applies token and similarity limits to the full lines', () => {
+  const prefix = 'a '.repeat(199);
+  expect(diffLineWords(`${prefix}b `, `${prefix}c `)).not.toBeNull();
+  expect(diffLineWords(`${prefix}b `, `${prefix}b c`)).toBeNull();
+  expect(diffLineWords('a  bbb', 'a  ccc')).not.toBeNull();
+  expect(diffLineWords('a  bbb', 'a  cccc')).toBeNull();
+});
+
 test('line numbers are 1-based and track each source', () => {
   const a = 'same\nremoved\n';
   const b = 'same\nadded one\nadded two\n';

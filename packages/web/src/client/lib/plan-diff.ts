@@ -269,6 +269,22 @@ export function diffLineWords(
   if (aTokens.length === 0 || bTokens.length === 0) return null;
   if (aTokens.length > WORD_DIFF_MAX_TOKENS || bTokens.length > WORD_DIFF_MAX_TOKENS) return null;
 
+  const removedSegments: DiffWordSegment[] = [];
+  const addedSegments: DiffWordSegment[] = [];
+  let sharedWordChars = 0;
+
+  // LCS always takes equal leading tokens. Repeated tokens can make a suffix ambiguous.
+  const limit = Math.min(aTokens.length, bTokens.length);
+  let prefix = 0;
+  while (prefix < limit && aTokens[prefix] === bTokens[prefix]) prefix++;
+  if (prefix > 0) {
+    const text = aTokens.splice(0, prefix).join('');
+    bTokens.splice(0, prefix);
+    removedSegments.push({ type: 'same', text });
+    addedSegments.push({ type: 'same', text });
+    sharedWordChars = text.replace(/\s+/g, '').length;
+  }
+
   const n = aTokens.length;
   const m = bTokens.length;
   const width = m + 1;
@@ -282,9 +298,6 @@ export function diffLineWords(
     }
   }
 
-  const removedSegments: DiffWordSegment[] = [];
-  const addedSegments: DiffWordSegment[] = [];
-  let sharedWordChars = 0;
   let i = 0;
   let j = 0;
   while (i < n && j < m) {
