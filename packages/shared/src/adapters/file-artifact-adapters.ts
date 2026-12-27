@@ -8,10 +8,12 @@ function normalizePath(path: string): string {
   return resolve(path).replaceAll('\\', '/');
 }
 
-function isWithin(filePath: string, directory: string): boolean {
-  const file = normalizePath(filePath);
-  const root = normalizePath(directory);
+function isWithinNormalized(file: string, root: string): boolean {
   return file === root || file.startsWith(`${root}/`);
+}
+
+function isWithin(filePath: string, directory: string): boolean {
+  return isWithinNormalized(normalizePath(filePath), normalizePath(directory));
 }
 
 function workspaceBeforeMarker(filePath: string, marker: string): string | undefined {
@@ -122,20 +124,55 @@ function simpleProjectAdapter(options: {
   agent: string;
   marker: string;
   env: string;
-  roots?: () => string[];
+  includeHome?: boolean;
   writable?: boolean;
 }): AgentAdapter {
-  const getSearchPaths = () => unique([...(options.roots?.() ?? []), ...envPlanDirs(options.env)]);
+  // Unlike settings-backed adapters, these roots depend only on the environment and cwd.
+  let cached:
+    | {
+        value: string | undefined;
+        home: string;
+        cwd: string;
+        roots: { path: string; normalized: string }[];
+      }
+    | undefined;
+  function getRoots() {
+    const value = process.env[options.env];
+    if (!value && !options.includeHome) return [];
+    const home = getHomeDir();
+    const cwd = process.cwd();
+    if (!cached || cached.value !== value || cached.home !== home || cached.cwd !== cwd) {
+      const paths = unique([
+        ...(options.includeHome ? [join(home, options.marker)] : []),
+        ...envPlanDirs(options.env),
+      ]);
+      cached = {
+        value,
+        home,
+        cwd,
+        roots: paths.map((path) => ({ path, normalized: normalizePath(path) })),
+      };
+    }
+    return cached.roots;
+  }
+
+  function artifactRoot(filePath: string) {
+    const roots = getRoots();
+    if (!roots.length) return undefined;
+    const file = normalizePath(filePath);
+    return roots.find((root) => isWithinNormalized(file, root.normalized))?.path;
+  }
+
   return createMarkdownArtifactAdapter({
     agent: options.agent,
     writable: options.writable,
-    getSearchPaths,
+    getSearchPaths: () => getRoots().map((root) => root.path),
     matches: (filePath, scanRoot) =>
-      markdownInConfiguredRoot(filePath, getSearchPaths, options.marker, scanRoot),
+      filePath.toLowerCase().endsWith('.md') &&
+      (artifactRoot(filePath) !== undefined ||
+        markdownInConfiguredRoot(filePath, () => [], options.marker, scanRoot)),
     workspace: ({ filePath }) => workspaceBeforeMarker(filePath, options.marker),
-    metadata: ({ filePath }) => ({
-      artifactRoot: getSearchPaths().find((root) => isWithin(filePath, root)),
-    }),
+    metadata: ({ filePath }) => ({ artifactRoot: artifactRoot(filePath) }),
   });
 }
 
@@ -179,7 +216,7 @@ export const droidAdapter = simpleProjectAdapter({
   agent: 'droid',
   marker: '.factory/docs',
   env: 'AGENDEX_DROID_PLAN_DIRS',
-  roots: () => [join(getHomeDir(), '.factory', 'docs')],
+  includeHome: true,
   writable: true,
 });
 
