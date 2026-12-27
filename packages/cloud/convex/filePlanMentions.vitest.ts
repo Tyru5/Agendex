@@ -147,6 +147,61 @@ test('intersections remain paginated and enforce workspace boundaries', async ()
   ).toEqual([]);
 });
 
+test('editing another path keeps a matching plan after the current lookup cursor', async () => {
+  const t = make();
+  const owner = t.withIdentity({ subject: 'owner' });
+  const files = ['src/auth.ts', 'src/token.ts'];
+  const older = await addPlan(t, 'owner', [...files, 'src/old.ts']);
+  const newer = await addPlan(t, 'owner', files);
+  const first = await owner.query(api.filePlanMentions.lookup, lookupArgs(files));
+  expect(first.page).toEqual([newer]);
+  expect(first.isDone).toBe(false);
+
+  await t.run(async (ctx) => {
+    await ctx.db.patch(older, { content: content(['src/new.ts', ...files]), workspace: '/repo/' });
+    const before = await ctx.meta.getTransactionMetrics();
+    await refreshFilePlanMentions(ctx, older);
+    const after = await ctx.meta.getTransactionMetrics();
+    // Only remove old.ts and insert new.ts, regardless of the retained paths.
+    expect(after.documentsWritten.used - before.documentsWritten.used).toBe(2);
+  });
+  const next = await owner.query(
+    api.filePlanMentions.lookup,
+    lookupArgs(files, first.continueCursor),
+  );
+  expect(next.page).toEqual([older]);
+  expect(next.isDone).toBe(true);
+  const counts = await owner.query(api.filePlanMentions.counts, {
+    paths: ['src/old.ts', 'src/new.ts', ...files],
+    workspace: '/repo',
+  });
+  expect(counts.map((row) => row.count)).toEqual([0, 1, 2, 2]);
+});
+
+test('refresh repairs stale mention fields and removes extra copies of a path', async () => {
+  const t = make();
+  const planId = await addPlan(t, 'owner', ['src/auth.ts', 'src/token.ts']);
+  await t.run(async (ctx) => {
+    const mentions = () =>
+      ctx.db
+        .query('filePlanMentions')
+        .withIndex('by_plan', (q) => q.eq('planId', planId))
+        .take(3);
+    const [keep, stale] = await mentions();
+    if (!keep || !stale) throw new Error('Expected two mentions');
+    await ctx.db.patch(stale._id, { ownerId: 'other', workspace: '/other', visible: false });
+    await ctx.db.insert('filePlanMentions', {
+      planId,
+      path: keep.path,
+      ownerId: 'owner',
+      workspace: '/repo',
+      visible: true,
+    });
+    await refreshFilePlanMentions(ctx, planId);
+    expect(await mentions()).toEqual([keep, stale]);
+  });
+});
+
 test('upsert, editor update, restore, and deletion keep index rows transactional', async () => {
   const t = make();
   await subscribe(t, 'owner');
