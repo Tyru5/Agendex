@@ -885,7 +885,13 @@ export function PlanViewer({
       className={fullscreen.isFullscreen ? 'main-scroll' : undefined}
       data-chart-wide={chartWide ? 'true' : undefined}
     >
-      {showOutline && !isSplit && <PlanOutline entries={entries} hidden={outlineHidden} />}
+      {showOutline && !isSplit && (
+        <PlanOutline
+          key={fullscreen.isFullscreen ? 'fullscreen' : 'inline'}
+          entries={entries}
+          hidden={outlineHidden}
+        />
+      )}
       <div
         ref={frameRef}
         className={isSplit ? 'plan-viewer-frame plan-viewer-frame--split' : 'plan-viewer-frame'}

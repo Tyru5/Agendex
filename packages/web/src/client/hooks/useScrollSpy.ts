@@ -19,16 +19,17 @@ export function useScrollSpy(headingIds: string[]): string | null {
     const observerRoot = isViewportScrollContainer(scrollEl) ? null : scrollEl;
     const searchRoot: ParentNode = observerRoot ?? document;
 
+    // IntersectionObserver reports changes only. Keep the first heading active
+    // until it leaves the top band, even if the next heading has entered it.
+    const visible = new Set<Element>();
     const observer = new IntersectionObserver(
       (entries) => {
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-
-        if (visible.length > 0 && visible[0]) {
-          const target = visible[0].target;
-          setActiveId(target.getAttribute('data-agendex-anchor') ?? target.id);
+        for (const entry of entries) {
+          if (entry.isIntersecting) visible.add(entry.target);
+          else visible.delete(entry.target);
         }
+        const target = elements.find((el) => visible.has(el));
+        if (target) setActiveId(target.getAttribute('data-agendex-anchor') ?? target.id);
       },
       { root: observerRoot, rootMargin: '0px 0px -80% 0px', threshold: 0 },
     );
