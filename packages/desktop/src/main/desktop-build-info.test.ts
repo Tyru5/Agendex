@@ -55,7 +55,9 @@ test('leaves signing unknown for dev builds, other platforms, and unreadable con
   const mac = resolveDesktopBuildInfo({
     platform: 'darwin',
     isPackaged: true,
-    readAppUpdateConfig: () => UNSIGNED_APP_UPDATE_YML,
+    readAppUpdateConfig: () => {
+      throw new Error('macOS must not read the Windows signing config');
+    },
   });
   expect(mac).toEqual({ platform: 'darwin', codeSigned: null });
 
@@ -65,17 +67,4 @@ test('leaves signing unknown for dev builds, other platforms, and unreadable con
     readAppUpdateConfig: () => null,
   });
   expect(unreadable).toEqual({ platform: 'win32', codeSigned: null });
-});
-
-test('does not read the update config when it cannot matter', () => {
-  let reads = 0;
-  resolveDesktopBuildInfo({
-    platform: 'darwin',
-    isPackaged: true,
-    readAppUpdateConfig: () => {
-      reads += 1;
-      return UNSIGNED_APP_UPDATE_YML;
-    },
-  });
-  expect(reads).toBe(0);
 });

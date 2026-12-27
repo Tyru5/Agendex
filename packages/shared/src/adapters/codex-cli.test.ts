@@ -52,25 +52,6 @@ test('matches rollout jsonl session files only', () => {
   expect(codexCliAdapter.matches('/tmp/rollout-2026-01-01-abc.json')).toBe(false);
 });
 
-test('ignores low-value final-answer transcripts without proposed_plan blocks', async () => {
-  const { dir, path } = await writeRollout([
-    sessionMeta('sess-commit'),
-    message('user', '<task>Write a commit message for the staged changes below.</task>'),
-    message(
-      'assistant',
-      'chore: add grok updater\n\nAdd grok to the agent tool list and update it via `grok update`.',
-      'final_answer',
-    ),
-  ]);
-
-  try {
-    const plans = await codexCliAdapter.parse(path);
-    expect(plans).toEqual([]);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 const PLAN_BODY = `# Mobile Optimization Plan
 
 ## Context
@@ -150,6 +131,7 @@ test('indexes plan-mode final answers without proposed_plan wrappers', async () 
 test('skips plain final answers that only have planning prose without structure', async () => {
   const { dir, path } = await writeRollout([
     sessionMeta('sess-prose-only'),
+    planModeContext(),
     message('user', 'Please run this migration on the ITG database.'),
     message(
       'assistant',
@@ -186,6 +168,7 @@ test('returns empty for empty or unreadable rollouts', async () => {
 test('skips recommended_plugins envelopes and progress-style final answers', async () => {
   const { dir, path } = await writeRollout([
     sessionMeta('sess-progress'),
+    planModeContext(),
     message(
       'user',
       `<recommended_plugins>
@@ -228,6 +211,7 @@ The immediate regression is fixed, but the broader contract is not yet complete.
 test('skips multi-segment Codex progress narrations without proposed_plan', async () => {
   const { dir, path } = await writeRollout([
     sessionMeta('sess-ci-narration'),
+    planModeContext(),
     message('user', 'the ci/cd for this PR failed. investigate and resolve the root issues.'),
     message(
       'assistant',
@@ -332,7 +316,7 @@ test('skips subagent rollouts detected only via parent_thread_id', async () => {
       type: 'session_meta',
       payload: {
         id: 'child-only-parent-field',
-        session_id: 'parent-only-parent-field',
+        session_id: 'child-only-parent-field',
         parent_thread_id: 'parent-only-parent-field',
         timestamp: '2026-07-08T20:37:11.533Z',
         cwd: '/Users/tiru5/Documents/dotfiles',
@@ -340,6 +324,7 @@ test('skips subagent rollouts detected only via parent_thread_id', async () => {
         source: 'cli',
       },
     },
+    planModeContext(),
     message('user', 'Okay we are going back to the drawing board...'),
     message('assistant', PLAN_BODY, 'final_answer'),
   ]);

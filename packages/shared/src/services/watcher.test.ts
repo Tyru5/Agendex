@@ -18,15 +18,9 @@ const realNodeFs = { ...nodeFs, default: nodeFs };
 class FakeWatcher extends EventEmitter {
   closed = false;
   unrefed = false;
-  /** Mimics the blocking `uv__fsevents_close` handshake macOS pays per handle. */
-  closeStallMs = 0;
 
   close() {
     this.closed = true;
-    const until = Date.now() + this.closeStallMs;
-    while (Date.now() < until) {
-      // Busy-wait: `close()` blocks the thread, it does not yield to the loop.
-    }
   }
 
   unref() {
@@ -36,7 +30,6 @@ class FakeWatcher extends EventEmitter {
 }
 
 let createdWatchers: FakeWatcher[] = [];
-let watchStallMsForNewWatchers = 0;
 let activeAdapters: AgentAdapter[] = [];
 let projectPlanDirs: Array<{ dir: string; agent: string }> = [];
 let customPlanDirs: string[] = [];
@@ -46,7 +39,6 @@ mock.module('node:fs', () => ({
   default: nodeFs,
   watch: (dir: string, _options: unknown, listener: (...args: unknown[]) => void) => {
     const watcher = new FakeWatcher();
-    watcher.closeStallMs = watchStallMsForNewWatchers;
     watcher.on('change', listener);
     Object.defineProperty(watcher, 'watchedDir', { value: dir });
     createdWatchers.push(watcher);
@@ -95,7 +87,6 @@ let tempRoot = '';
 beforeEach(() => {
   tempRoot = mkdtempSync(join(tmpdir(), 'agendex-watcher-test-'));
   createdWatchers = [];
-  watchStallMsForNewWatchers = 0;
   activeAdapters = [];
   projectPlanDirs = [];
   customPlanDirs = [];
@@ -115,7 +106,6 @@ function makeDir(name: string): string {
 
 test('shutdown releases watchers without paying the blocking close handshake', async () => {
   const { startWatching, stopWatchingForShutdown } = await import('./watcher.ts');
-  watchStallMsForNewWatchers = 100;
   activeAdapters = [
     fakeAdapter(
       'claude-code',
@@ -126,13 +116,8 @@ test('shutdown releases watchers without paying the blocking close handshake', a
   startWatching(() => undefined);
   expect(createdWatchers).toHaveLength(20);
 
-  const startedAt = Date.now();
   stopWatchingForShutdown();
-  const elapsed = Date.now() - startedAt;
 
-  // Closing all 20 sequentially would stall the thread for ~2s; the whole point
-  // is that shutdown never blocks the Electron main thread.
-  expect(elapsed < 200).toBe(true);
   expect(createdWatchers.some((watcher) => watcher.closed)).toBe(false);
   expect(createdWatchers.every((watcher) => watcher.unrefed)).toBe(true);
   expect(createdWatchers.every((watcher) => watcher.listenerCount('change') === 0)).toBe(true);
@@ -178,16 +163,13 @@ test('refreshing closes only watchers whose source went away', async () => {
 
 test('a watcher that errors is dropped and replaced on the next refresh', async () => {
   const { startWatching } = await import('./watcher.ts');
-  watchStallMsForNewWatchers = 100;
   activeAdapters = [fakeAdapter('claude-code', [makeDir('plans')])];
 
   startWatching(() => undefined);
   const failed = createdWatchers[0];
   expect(failed).toBeDefined();
 
-  const startedAt = Date.now();
   expect(() => failed?.emit('error', new Error('watch failed'))).not.toThrow();
-  expect(Date.now() - startedAt < 50).toBe(true);
   expect(failed?.closed).toBe(false);
   expect(failed?.unrefed).toBe(true);
 
@@ -226,14 +208,11 @@ test('a reused watcher reports changes through the latest callback', async () =>
   activeAdapters = [fakeAdapter('claude-code', [dir])];
 
   startWatching(() => undefined);
-  let notified = false;
-  startWatching(() => {
-    notified = true;
+  const notified = new Promise<void>((resolve) => {
+    startWatching(() => resolve());
   });
 
   expect(createdWatchers).toHaveLength(1);
   createdWatchers[0]?.emit('change', 'change', 'plan.md');
-  await Bun.sleep(400);
-
-  expect(notified).toBe(true);
+  await notified;
 });

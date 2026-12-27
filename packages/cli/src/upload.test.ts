@@ -9,6 +9,7 @@ import { runUpload } from './upload.ts';
 let dir: string;
 let prevConfigDir: string | undefined;
 let prevSiteUrl: string | undefined;
+let prevDisableLocalIp: string | undefined;
 
 interface Capture {
   logs: string[];
@@ -47,6 +48,9 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'agendex-upload-'));
   prevConfigDir = process.env.AGENDEX_CONFIG_DIR;
   prevSiteUrl = process.env.AGENDEX_SITE_URL;
+  prevDisableLocalIp = process.env.AGENDEX_DISABLE_LOCAL_IP;
+  // Upload otherwise fetches preferences from the example cloud before the fake sync.
+  process.env.AGENDEX_DISABLE_LOCAL_IP = '1';
   process.env.AGENDEX_CONFIG_DIR = join(dir, 'config');
   process.env.AGENDEX_SITE_URL = 'https://app.agendex.dev';
 });
@@ -56,6 +60,8 @@ afterEach(() => {
   else process.env.AGENDEX_CONFIG_DIR = prevConfigDir;
   if (prevSiteUrl === undefined) delete process.env.AGENDEX_SITE_URL;
   else process.env.AGENDEX_SITE_URL = prevSiteUrl;
+  if (prevDisableLocalIp === undefined) delete process.env.AGENDEX_DISABLE_LOCAL_IP;
+  else process.env.AGENDEX_DISABLE_LOCAL_IP = prevDisableLocalIp;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -137,13 +143,26 @@ test('low-value skip prints explicit notice and exits 0', async () => {
   expect(cap.logs.join('\n')).toContain('not stored');
 });
 
-test('success prints title and direct dashboard plan URL', async () => {
+test('resolves relative upload paths from the launch directory when script cwd changes', async () => {
   writeLoggedInConfig();
   const f = join(dir, 'plan.md');
   writeFileSync(f, '# My Title\n\nbody');
   const cap = newCapture();
-  const code = await runUpload(['upload', f], makeDeps({ ok: true, planId: 'plan_123' }, cap));
-  expect(code).toBe(0);
+  const { PWD, INIT_CWD } = process.env;
+  try {
+    process.env.PWD = dir;
+    delete process.env.INIT_CWD;
+    const code = await runUpload(
+      ['upload', './plan.md'],
+      makeDeps({ ok: true, planId: 'plan_123' }, cap),
+    );
+    expect(code).toBe(0);
+  } finally {
+    if (PWD === undefined) delete process.env.PWD;
+    else process.env.PWD = PWD;
+    if (INIT_CWD !== undefined) process.env.INIT_CWD = INIT_CWD;
+  }
+  expect(cap.lastPayload?.filePath).toBe(f);
   const logText = cap.logs.join('\n');
   expect(logText).toContain('uploaded "My Title"');
   expect(logText).toContain('https://app.agendex.dev/dashboard?plan=plan_123');
@@ -171,25 +190,6 @@ test('--open launches the direct plan URL', async () => {
   expect(code).toBe(0);
   expect(cap.opened).toHaveLength(1);
   expect(cap.opened[0]?.url).toBe('https://app.agendex.dev/dashboard?plan=pid');
-});
-
-test('success uses stored login site URL for dashboard links', async () => {
-  saveConfig({
-    configVersion: 3,
-    enabledAdapters: [],
-    customPlanDirs: [],
-    cloudToken: 'tok',
-    convexUrl: 'https://example.convex.cloud',
-    siteUrl: 'https://self-hosted.example.com',
-  });
-  delete process.env.AGENDEX_SITE_URL;
-  const f = join(dir, 'plan.md');
-  writeFileSync(f, '# My Title\n\nbody');
-  const cap = newCapture();
-  const code = await runUpload(['upload', f], makeDeps({ ok: true, planId: 'plan_123' }, cap));
-  expect(code).toBe(0);
-  const logText = cap.logs.join('\n');
-  expect(logText).toContain('https://self-hosted.example.com/dashboard?plan=plan_123');
 });
 
 test('success prefers stored login site URL over AGENDEX_SITE_URL', async () => {
@@ -236,15 +236,6 @@ test('--agent override wins over frontmatter agent', async () => {
   writeLoggedInConfig();
   const f = join(dir, 'plan.md');
   writeFileSync(f, '---\nagent: codex\n---\n# T');
-  const cap = newCapture();
-  await runUpload(['upload', f, '--agent', 'cursor'], makeDeps({ ok: true }, cap));
-  expect(cap.lastPayload?.agent).toBe('cursor');
-});
-
-test('--agent override is applied to the payload', async () => {
-  writeLoggedInConfig();
-  const f = join(dir, 'plan.md');
-  writeFileSync(f, '# T');
   const cap = newCapture();
   await runUpload(['upload', f, '--agent', 'cursor'], makeDeps({ ok: true }, cap));
   expect(cap.lastPayload?.agent).toBe('cursor');

@@ -100,14 +100,13 @@ test('launchOpenCommand does not wait out a handler that stays in the foreground
 });
 
 test('launchOpenCommand surfaces a late non-zero exit instead of ignoring it', async () => {
-  let lateCode: number | null | undefined;
+  const lateExit = Promise.withResolvers<number | null>();
   const ok = await launchOpenCommand(
     process.execPath,
-    ['-e', 'setTimeout(() => process.exit(7), 300)'],
+    ['-e', 'setTimeout(() => process.exit(7), 100)'],
     {},
-    { graceMs: 50, onLateFailure: (code) => (lateCode = code) },
+    { graceMs: 10, onLateFailure: lateExit.resolve },
   );
   expect(ok).toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  expect(lateCode).toBe(7);
+  expect(await lateExit.promise).toBe(7);
 });

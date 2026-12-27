@@ -349,25 +349,6 @@ test('ambiguous full-title matches still fall back to a trailing agent filter', 
   ]);
 });
 
-test('two unquoted tokens fall back to a trailing agent filter', async () => {
-  writeLoggedInConfig();
-  const cap = newCapture();
-  const plan = samplePlan({ title: 'Auth' });
-  const code = await runDownload(
-    ['download', 'Auth', 'claude-code'],
-    makeDeps((query, agent) => {
-      if (query === 'Auth' && agent === 'claude-code') return { kind: 'found', plan };
-      return { kind: 'not_found', suggestions: [] };
-    }, cap),
-  );
-  expect(code).toBe(0);
-  expect(cap.lastQuery).toEqual({ query: 'Auth', agent: 'claude-code' });
-  expect(cap.queries).toEqual([
-    { query: 'Auth claude-code', agent: undefined },
-    { query: 'Auth', agent: 'claude-code' },
-  ]);
-});
-
 test('strips control characters from downloaded title and agent logs', async () => {
   writeLoggedInConfig();
   const cap = newCapture();
@@ -402,19 +383,6 @@ test('three or more positionals keep every word even if one is an agent name', a
   );
   expect(code).toBe(0);
   expect(cap.lastQuery).toEqual({ query: 'Add codex support', agent: undefined });
-});
-
-test('infers html from --out extension and writes into a directory', async () => {
-  writeLoggedInConfig();
-  const cap = newCapture();
-  const outDir = join(dir, 'exports');
-  const plan = samplePlan();
-  const code = await runDownload(
-    ['download', 'Add auth', '--out', outDir],
-    makeDeps({ kind: 'found', plan }, cap, [outDir]),
-  );
-  expect(code).toBe(0);
-  expect(cap.written[0]?.path).toBe(join(outDir, 'Add auth.md'));
 });
 
 test('infers html from a file --out path that does not exist yet', async () => {

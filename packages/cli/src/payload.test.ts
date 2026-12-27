@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { clearGitContextCache, computeContentHash, hashPath, type Plan } from '@agendex/shared';
@@ -15,13 +15,20 @@ function git(cwd: string, ...args: string[]): void {
 beforeAll(() => {
   gitRepoDir = mkdtempSync(join(tmpdir(), 'agendex-payload-git-'));
   git(gitRepoDir, 'init', '--initial-branch=feat/linked');
-  git(gitRepoDir, 'config', 'user.email', 'test@example.com');
-  git(gitRepoDir, 'config', 'user.name', 'Test');
   // Host chosen so global insteadOf rewrites (e.g. CI github.com token injection) never apply.
   git(gitRepoDir, 'remote', 'add', 'origin', 'https://gitforge.example.test/acme/widgets.git');
-  writeFileSync(join(gitRepoDir, 'README.md'), 'hi\n');
-  git(gitRepoDir, 'add', '.');
-  git(gitRepoDir, 'commit', '-m', 'init', '--no-gpg-sign');
+  git(
+    gitRepoDir,
+    '-c',
+    'user.email=test@example.com',
+    '-c',
+    'user.name=Test',
+    'commit',
+    '--allow-empty',
+    '-m',
+    'init',
+    '--no-gpg-sign',
+  );
   mkdirSync(join(gitRepoDir, 'plans'), { recursive: true });
   clearGitContextCache();
 });

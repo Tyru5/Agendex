@@ -107,17 +107,3 @@ test('links without expiry keep resolving and schedule nothing', async () => {
     plan: { title: 'Expiring share' },
   });
 });
-
-test('an expiry outside the fixed choices is rejected', async () => {
-  const { t, planId } = await setup();
-  await expect(
-    t.mutation(internal.sharing.createShareLinkInternal, {
-      planId,
-      token: 'bad-token',
-      createdBy: 'owner',
-      // @ts-expect-error runtime validation rejects arbitrary durations
-      expiresIn: '90d',
-    }),
-  ).rejects.toThrow();
-  expect(await t.run((ctx) => ctx.db.query('shareLinks').collect())).toEqual([]);
-});

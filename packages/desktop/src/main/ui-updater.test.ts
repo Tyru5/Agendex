@@ -170,17 +170,6 @@ test('is unsupported when no signing key is baked in', () => {
   expect(makeUpdater({ enabled: false }).isSupported).toBe(false);
 });
 
-test('downloads a newer bundle and prompts before applying it', async () => {
-  const updater = makeUpdater();
-  await updater.checkForUpdates();
-
-  expect(prompts).toBe(1);
-  expect(updater.getState().status).toBe('ready');
-  // Declining leaves the current UI in place; it applies on the next launch.
-  expect(store.resolveActiveDir()).toBe(shippedDir);
-  expect(reloads).toBe(0);
-});
-
 test('accepting the prompt activates the bundle and reloads', async () => {
   promptAnswer = true;
   const updater = makeUpdater();
@@ -432,6 +421,9 @@ test('"Later" neither re-downloads nor re-prompts on the next hourly check', asy
   const updater = makeUpdater();
   await updater.checkForUpdates();
   expect(prompts).toBe(1);
+  expect(updater.getState().status).toBe('ready');
+  expect(store.resolveActiveDir()).toBe(shippedDir);
+  expect(reloads).toBe(0);
   expect(bundleDownloads).toBe(1);
   expect(store.readState().deferredRevision).toBe(SHIPPED_REVISION + 100);
 

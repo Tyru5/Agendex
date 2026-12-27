@@ -66,6 +66,39 @@ test('concurrent first syncs of one local plan converge on a single row', async 
   expect(plans[0]).toMatchObject({ content: '# Second', version: 2 });
 });
 
+test('download by ID finds the synced plan, but even a one-row last title page stays ambiguous', async () => {
+  const t = await subscribedT();
+  const ids = [];
+  for (let i = 0; i < 9; i++) {
+    ids.push(
+      await t.mutation(internal.cli.upsertPlan, {
+        ownerId: 'owner',
+        localPlanId: `local-${i}`,
+        agent: 'claude',
+        format: 'markdown',
+        title: 'Release plan',
+        content: `# Release ${i}`,
+        metadata: { planValueOverride: 'manual' },
+      }),
+    );
+  }
+  const lookup = (query: string, titleCursor?: string | null) =>
+    t.query(internal.cli.lookupPlanForDownload, { userId: 'owner', query, titleCursor });
+  expect(await lookup(String(ids[0]))).toMatchObject({
+    status: 'found',
+    plan: { content: '# Release 0' },
+  });
+  const first = await lookup('RELEASE plan');
+  if (first.status !== 'ambiguous') throw new Error(`Unexpected lookup: ${first.status}`);
+  expect(first.matches).toHaveLength(8);
+  expect(first.pagination.hasMore).toBe(true);
+  expect(await lookup('RELEASE plan', first.pagination.nextCursor)).toMatchObject({
+    status: 'ambiguous',
+    matches: [{ id: ids[0] }],
+    pagination: { hasMore: false, nextCursor: null },
+  });
+});
+
 test('an older first sync that loses the race does not overwrite newer content', async () => {
   const t = await subscribedT();
   const base = { ownerId: 'owner', localPlanId: 'local-2', agent: 'claude', format: 'markdown' };

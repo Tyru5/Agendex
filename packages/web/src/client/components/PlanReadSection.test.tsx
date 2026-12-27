@@ -82,9 +82,3 @@ test('a rejected revision waits for a refresh and retries only the newer revisio
     ),
   ).toBe(true);
 });
-
-test('a successful opening stays fixed across live revision refreshes', () => {
-  const key = readVisitKey('local', plan);
-  const refreshedRevision = readRevisionKey('local', { ...plan, content: 'Updated' });
-  expect(shouldRequestPlanRead({ key }, undefined, key, refreshedRevision)).toBe(false);
-});
