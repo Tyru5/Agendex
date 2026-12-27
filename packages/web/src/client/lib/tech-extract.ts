@@ -398,6 +398,11 @@ for (const entry of TECH_DICTIONARY) {
   }
 }
 
+// Markdown can separate words (GitHub**Actions**) but preserves runs of ASCII letters.
+// Probe just the first run per alias; digits, underscores and hyphens can all be boundaries.
+const aliasWords = Array.from(aliasMap.keys(), (alias) => alias.match(/[a-z]+/)?.[0]);
+const aliasProbe = new RegExp(`(?:^|[^a-z])(?:${aliasWords.join('|')})(?![a-z])`, 'i');
+
 // Build word-boundary regex map for prose matching
 const wordBoundaryRegexMap = new Map<string, { regex: RegExp; entry: TechEntry }>();
 for (const entry of TECH_DICTIONARY) {
@@ -500,6 +505,9 @@ function matchWordBoundary(text: string): Array<{ entry: TechEntry; matchedText:
 }
 
 export function extractTechnologies(markdown: string): DetectedTech[] {
+  // Parse possible code blocks (even unknown packages count), escapes, entities and K → k.
+  if (!aliasProbe.test(markdown) && !/```|~~~| {4}|[\t\\K]|&[#\w]/.test(markdown)) return [];
+
   const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown);
 
   let paragraphIndex = 0;
