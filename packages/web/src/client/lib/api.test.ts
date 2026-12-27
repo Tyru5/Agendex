@@ -131,6 +131,26 @@ test('getUsage requests summary data for both initial loads and refreshes', asyn
   ]);
 });
 
+test('only the hidden count requests a single row and excludes restored plans', async () => {
+  const requested: string[] = [];
+  Object.defineProperty(globalThis, 'fetch', {
+    value: async (url: string) => {
+      requested.push(url);
+      return Response.json({ plans: [{ restored: true }], total: 51, hiddenCount: 50 });
+    },
+    configurable: true,
+  });
+
+  expect(await api.getHiddenPlanCount()).toBe(50);
+  await api.getHiddenPlans();
+  await api.getHiddenPlans('123:plan');
+  expect(requested).toEqual([
+    '/api/v1/hidden-plans?limit=1',
+    '/api/v1/hidden-plans',
+    '/api/v1/hidden-plans?cursor=123%3Aplan',
+  ]);
+});
+
 test('the dashboard takes over prefetched plan and agent responses instead of refetching', async () => {
   localStorage.setItem('agendex_token', 'token-1');
   const requested: string[] = [];

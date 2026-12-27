@@ -328,6 +328,8 @@ export const api = {
     return request<UsageSummary>(`/usage?${params}`);
   },
 
+  getHiddenPlanCount: async () =>
+    (await get<{ hiddenCount: number }>('/hidden-plans?limit=1')).hiddenCount,
   getHiddenPlans: (cursor?: string) =>
     get<{
       plans: HiddenPlanSummary[];
