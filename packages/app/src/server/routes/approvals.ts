@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { ApprovalError, ApprovalSessions } from '../approval-sessions.ts';
+import { conditionalJson } from '../conditional-json.ts';
 
 async function readBody(c: Context): Promise<Record<string, unknown>> {
   const body: unknown = await c.req.json();
@@ -17,7 +18,7 @@ export function createApprovalRoutes(store = new ApprovalSessions()) {
     console.error('[agendex] review route failed:', error);
     return c.json({ error: 'Internal error' }, 500);
   });
-  app.get('/review-sessions', (c) => c.json({ sessions: store.list() }));
+  app.get('/review-sessions', (c) => conditionalJson(c, { sessions: store.list() }));
   app.post('/review-sessions', async (c) => c.json(store.create(await readBody(c)), 201));
   app.post('/review-sessions/:id/heartbeat', async (c) => {
     const body = await readBody(c);
