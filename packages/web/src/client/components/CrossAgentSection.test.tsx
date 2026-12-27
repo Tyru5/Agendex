@@ -5,7 +5,7 @@ import type { Plan } from '../lib/api.ts';
 const plan: Plan = {
   id: 'a',
   agent: 'codex',
-  title: 'Handoff',
+  title: '<script>bad()</script>',
   content: 'Actual plan',
   filePath: '/tmp/a.md',
   format: 'md',
@@ -20,6 +20,7 @@ test('initial handoff UI exposes manual export and safe unavailable-workspace st
   expect(html).toContain('Download handoff Markdown');
   expect(html).toContain('POSIX shell');
   expect(html).not.toContain('&&');
+  expect(html).not.toContain('<script>');
 });
 test('search waits for the plan list to finish loading', () => {
   const html = renderToStaticMarkup(

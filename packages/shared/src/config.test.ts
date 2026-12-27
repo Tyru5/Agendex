@@ -271,6 +271,23 @@ test('Given a malformed stored entry When removing another source Then the malfo
   expect(removeCustomPlanDir(dirs, '/tmp/a')).toEqual(['', '/tmp/b']);
 });
 
+test('removeCustomPlanDir matches via realpath when given a symlink to a stored dir', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agendex-remove-'));
+  try {
+    const real = join(root, 'real');
+    const link = join(root, 'link');
+    await mkdir(real);
+    await symlink(real, link);
+
+    const stored = [resolveCustomPlanDirPath(real)];
+    const updated = removeCustomPlanDir(stored, link);
+
+    expect(updated).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('removeCustomPlanDir removes a stored symlink alias when removing the real path', async () => {
   const root = await mkdtemp(join(tmpdir(), 'agendex-remove-alias-'));
   try {
