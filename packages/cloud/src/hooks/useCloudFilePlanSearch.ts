@@ -5,8 +5,9 @@ import { useEffect, useMemo, useState } from 'react';
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 const PAGE_SIZE = 100;
-// Only discard the first page for a file with at most a quarter as many mentions.
-const RESTART_LIMIT = PAGE_SIZE / 4;
+// A common alternative costs at most nine mention reads, including the overflow row.
+const RESTART_LIMIT = 8;
+const SAMPLE_TIMEOUT_MS = 100;
 
 /** Reactive subscriptions switch atomically on workspace/query changes; all pages are walked. */
 export function useCloudFilePlanSearch(query: string, workspace?: string, enabled = true) {
@@ -38,13 +39,13 @@ export function useCloudFilePlanSearch(query: string, workspace?: string, enable
   const sampling = deciding && canLoadMore && lookup.data.length <= RESTART_LIMIT;
   const counts = useQuery_experimental({
     query: api.filePlanMentions.counts,
-    args: sampling ? { paths: files.slice(1), workspace } : 'skip',
+    args: sampling ? { paths: files.slice(1), workspace, limit: RESTART_LIMIT } : 'skip',
   });
   const estimates = counts.status === 'success' ? counts.data : undefined;
   useEffect(() => {
     if (!deciding) return;
     if (sampling && counts.status === 'pending') {
-      const timer = setTimeout(() => setSettled({ key, first: null }), 200);
+      const timer = setTimeout(() => setSettled({ key, first: null }), SAMPLE_TIMEOUT_MS);
       return () => clearTimeout(timer);
     }
     // Changing the query args starts a fresh Convex pagination, never a continuation.
