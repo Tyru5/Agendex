@@ -2,6 +2,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { errorCode, isMissingSourceError } from '../adapters/adapter-utils.ts';
+import { commandCodeAdapter } from '../adapters/file-artifact-adapters.ts';
 import { openCodeAdapter } from '../adapters/opencode.ts';
 import { getParseCacheDependencies } from '../adapters/parse-cache.ts';
 import { getActiveAdapters } from '../adapters/registry.ts';
@@ -641,10 +642,11 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
     const coveredPaths = new Set<string>();
     for (const adapter of adapters) {
       const seenSources = new Set<string>();
+      // Both adapters match only direct children. Skip OpenCode storage and Command Code history.
+      const rootOnly = adapter === openCodeAdapter || adapter === commandCodeAdapter;
       for (const searchPath of adapter.getSearchPaths()) {
         coveredPaths.add(canonicalPath(searchPath));
-        // Only the root opencode.db and its WAL/SHM can match, never the legacy storage tree.
-        const files = await walkDir(searchPath, adapter === openCodeAdapter ? 0 : MAX_DEPTH);
+        const files = await walkDir(searchPath, rootOnly ? 0 : MAX_DEPTH);
         for (const file of files) {
           if (!adapter.matches(file, searchPath)) continue;
           const sourcePath = adapter.getSourcePath?.(file) ?? file;

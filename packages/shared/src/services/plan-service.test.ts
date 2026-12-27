@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
+import { commandCodeAdapter, droidAdapter } from '../adapters/file-artifact-adapters.ts';
 import { openCodeAdapter } from '../adapters/opencode.ts';
 import { getActiveAdapters, setActiveAdapters } from '../adapters/registry.ts';
 import { getConfigDir, loadConfig, saveConfig } from '../config.ts';
@@ -22,8 +23,10 @@ import {
 const originalAdapters = getActiveAdapters();
 const originalCwd = process.cwd();
 const originalEnv: Record<string, string | undefined> = {
+  AGENDEX_COMMAND_CODE_PLAN_DIRS: process.env.AGENDEX_COMMAND_CODE_PLAN_DIRS,
   AGENDEX_CONFIG_DIR: process.env.AGENDEX_CONFIG_DIR,
   AGENDEX_DEV: process.env.AGENDEX_DEV,
+  AGENDEX_DROID_PLAN_DIRS: process.env.AGENDEX_DROID_PLAN_DIRS,
   HOME: process.env.HOME,
   USERPROFILE: process.env.USERPROFILE,
   HOMEDRIVE: process.env.HOMEDRIVE,
@@ -43,8 +46,10 @@ afterEach(async () => {
   setActiveAdapters(originalAdapters);
   setOnPlansChanged(() => {});
   process.chdir(originalCwd);
+  restoreEnv('AGENDEX_COMMAND_CODE_PLAN_DIRS');
   restoreEnv('AGENDEX_CONFIG_DIR');
   restoreEnv('AGENDEX_DEV');
+  restoreEnv('AGENDEX_DROID_PLAN_DIRS');
   restoreEnv('HOME');
   restoreEnv('USERPROFILE');
   restoreEnv('HOMEDRIVE');
@@ -990,6 +995,36 @@ test('OpenCode scans only root files and deduplicates the database and its sidec
   } finally {
     matches.mockRestore();
     parseSource.mockRestore();
+  }
+});
+
+test('Command Code scans each configured root once without descending into plan history', async () => {
+  const home = await useTempHome('agendex-commandcode-scan-');
+  const root = join(home, '.commandcode', 'plans');
+  const nested = join(root, 'team');
+  process.env.AGENDEX_COMMAND_CODE_PLAN_DIRS = nested;
+  delete process.env.AGENDEX_DROID_PLAN_DIRS;
+  const live = join(root, 'live.md');
+  const team = join(nested, 'team.md');
+  const droid = join(home, '.factory', 'docs', 'versions', 'droid.md');
+  for (const file of [live, team, join(root, 'versions', 'old.md'), droid]) {
+    await mkdir(join(file, '..'), { recursive: true });
+    await writeFile(file, '# Plan\n\n- [ ] Implement the change\n- [ ] Run tests\n');
+  }
+  if (process.platform !== 'win32') await symlink(live, join(root, 'linked.md'));
+
+  setActiveAdapters([commandCodeAdapter, droidAdapter]);
+  const matches = spyOn(commandCodeAdapter, 'matches');
+  try {
+    await scan();
+    expect(matches.mock.calls).toEqual([
+      [live, root],
+      [team, nested],
+    ]);
+    const indexed = getAll().map((plan) => plan.filePath);
+    expect(indexed.sort()).toEqual([live, team, droid].sort());
+  } finally {
+    matches.mockRestore();
   }
 });
 
