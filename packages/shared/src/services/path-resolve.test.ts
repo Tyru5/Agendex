@@ -187,7 +187,9 @@ describe('resolveCodeFile', () => {
       [join(packages, 'web'), 'src/unique.ts'],
     ] as const;
     for (const [root, relative] of [...cases, ...cases]) {
-      expect(await resolveCodeFile('UNIQUE.ts', root)).toMatchObject({ status: 'found', relative });
+      const scanned = await resolveCodeFile('UNIQUE.ts', root);
+      expect(scanned).toMatchObject({ status: 'found', relative });
+      expect(await resolveCodeFile('unique.ts', root)).toEqual(scanned);
     }
   });
 

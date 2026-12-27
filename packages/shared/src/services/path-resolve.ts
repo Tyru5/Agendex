@@ -48,7 +48,7 @@ interface FileListEntry {
 
 const fileListCache = new Map<string, FileListEntry>();
 
-// Keep only the last two indexes built. Weak keys let invalidated lists go away.
+// Two FIFO slots, weakly keyed so invalidating a list can release its index.
 type BasenameIndex = Map<string, string | string[]>;
 let newestIndex = new WeakMap<string[], BasenameIndex>();
 let previousIndex = new WeakMap<string[], BasenameIndex>();
@@ -154,20 +154,28 @@ function toPosix(path: string): string {
   return sep === '/' ? path : path.split(sep).join('/');
 }
 
+function lowerBasename(file: string): string {
+  return file.slice(file.lastIndexOf(sep) + 1).toLowerCase();
+}
+
 function basenameMatches(files: string[], lowerName: string): string[] {
   let index = newestIndex.get(files) ?? previousIndex.get(files);
   if (!index) {
+    // Scan once before indexing so one-off lookups across workspaces stay cheap.
     index = new Map<string, string | string[]>();
+    previousIndex = newestIndex;
+    newestIndex = new WeakMap([[files, index]]);
+    return files.filter((file) => lowerBasename(file) === lowerName);
+  }
+  if (index.size === 0) {
     for (const file of files) {
-      const name = file.slice(file.lastIndexOf(sep) + 1).toLowerCase();
+      const name = lowerBasename(file);
       const matches = index.get(name);
       // Only allocate an array for duplicate basenames.
       if (matches === undefined) index.set(name, file);
       else if (typeof matches === 'string') index.set(name, [matches, file]);
       else matches.push(file);
     }
-    previousIndex = newestIndex;
-    newestIndex = new WeakMap([[files, index]]);
   }
   const matches = index.get(lowerName);
   return typeof matches === 'string' ? [matches] : (matches ?? []);
