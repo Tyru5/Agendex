@@ -6,12 +6,15 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { devNull } from 'node:os';
+import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { CommitRecord, RepoHistory } from './attribution.ts';
 
 const GIT_TIMEOUT_MS = 15_000;
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+const MAX_CACHED_HISTORY_CHARS = 1024 * 1024;
 const DEFAULT_BRANCH_CANDIDATES = ['main', 'master', 'trunk'];
 const ORIGIN_HEAD_REF = 'refs/remotes/origin/HEAD';
 const execFileAsync = promisify(execFile);
@@ -37,6 +40,8 @@ async function runGit(repoRoot: string, args: string[]): Promise<string> {
 export interface RepoState {
   /** Changes whenever HEAD, any branch/remote ref, or the working tree changes. */
   key: string;
+  /** Inputs to log and rev-list, independent of the index and working tree. */
+  historyKey: string;
   /** Whether HEAD resolves to a commit (false in a repository without commits). */
   hasHead: boolean;
   /** Full ref name → object id, for `refs/heads` and `refs/remotes`. */
@@ -64,41 +69,57 @@ function parseStatus(output: string): Set<string> {
   return paths;
 }
 
-/** Fingerprint and working-tree snapshot. Throws when git fails. */
-export async function readRepoState(repoRoot: string): Promise<RepoState> {
-  const [head, refsOutput, statusOutput] = await Promise.all([
-    // Fails in a repository without commits; that is still a readable state.
-    runGit(repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => ''),
+async function readRevisions(repoRoot: string) {
+  const [headOutput, refsOutput] = await Promise.all([
+    // --revs-only omits HEAD in an unborn repository without hiding Git failures.
+    runGit(repoRoot, ['rev-parse', '--git-common-dir', '--revs-only', 'HEAD']),
     runGit(repoRoot, [
       'for-each-ref',
       '--format=%(objectname) %(refname) %(symref)',
       'refs/heads',
       'refs/remotes',
+      'refs/replace',
     ]),
-    runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
   ]);
 
+  const [commonDir, head] = headOutput.split('\n');
+  if (!commonDir) throw new Error('Missing Git common directory');
+  const hash = createHash('sha1').update(headOutput).update('\0').update(refsOutput);
+  // Deepening a shallow clone or changing grafts can alter history without moving a ref.
+  for (const file of ['shallow', 'info/grafts', 'config']) {
+    const stat = statSync(resolve(repoRoot, commonDir, file), {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    hash.update('\0');
+    if (stat) hash.update(`${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`);
+  }
   const refs = new Map<string, string>();
   let originHead: string | undefined;
   for (const line of refsOutput.split('\n')) {
     const [sha, name, symref] = line.split(' ');
-    if (!sha || !name) continue;
+    if (!sha || !name || name.startsWith('refs/replace/')) continue;
     refs.set(name, sha);
     if (name === ORIGIN_HEAD_REF && symref) originHead = symref;
   }
 
-  const key = createHash('sha1')
-    .update(head)
-    .update('\0')
-    .update(refsOutput)
-    .update('\0')
-    .update(statusOutput)
-    .digest('hex');
   return {
-    key,
-    hasHead: head.trim() !== '',
+    historyKey: hash.digest('hex'),
+    hasHead: Boolean(head),
     refs,
     ...(originHead && { originHead }),
+  };
+}
+
+/** Fingerprint and working-tree snapshot. Throws when git fails. */
+export async function readRepoState(repoRoot: string): Promise<RepoState> {
+  const [revisions, statusOutput] = await Promise.all([
+    readRevisions(repoRoot),
+    runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
+  ]);
+  return {
+    ...revisions,
+    key: createHash('sha1').update(revisions.historyKey).update(statusOutput).digest('hex'),
     workingTree: parseStatus(statusOutput),
   };
 }
@@ -178,7 +199,7 @@ export async function readRepoHistory(
   repoRoot: string,
   state: RepoState,
   sinceMs: number,
-): Promise<RepoHistory> {
+): Promise<{ history: Omit<RepoHistory, 'workingTree'>; stable: boolean; cacheable: boolean }> {
   const since = `--since=@${Math.max(0, Math.floor(sinceMs / 1000))}`;
   const defaultBranch = detectDefaultBranch(state);
   const revisions = [
@@ -203,11 +224,16 @@ export async function readRepoHistory(
     ]),
     defaultBranch ? runGit(repoRoot, ['rev-list', since, ...defaultBranch.refs, '--']) : '',
   ]);
-  const landed = new Set(landedOutput.split('\n').filter(Boolean));
+  // The two commands read live refs, possibly seconds after the initial fingerprint.
+  const current = await readRevisions(repoRoot).catch(() => null);
+  const stable = current?.historyKey === state.historyKey;
   return {
-    commits: parseLog(logOutput),
-    landed,
-    workingTree: state.workingTree,
-    ...(defaultBranch && { defaultBranch: defaultBranch.label }),
+    stable,
+    cacheable: stable && logOutput.length + landedOutput.length <= MAX_CACHED_HISTORY_CHARS,
+    history: {
+      commits: parseLog(logOutput),
+      landed: new Set(landedOutput.split('\n').filter(Boolean)),
+      ...(defaultBranch && { defaultBranch: defaultBranch.label }),
+    },
   };
 }
