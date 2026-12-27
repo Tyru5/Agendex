@@ -198,7 +198,16 @@ export const ohMyOpencodeAdapter: AgentAdapter = {
     return isPlanMarkdown(filePath, scanRoot) || isSessionFile(filePath);
   },
 
-  async parse(filePath, scanRoot, scanCache) {
+  createScanParser(scanRoot) {
+    if (scanRoot !== opencodeSessionDir()) return;
+    const scanCache = new Map<string, Plan[]>();
+    return (filePath) =>
+      isSessionFile(filePath)
+        ? parseSessionFile(filePath, scanCache)
+        : this.parse(filePath, scanRoot);
+  },
+
+  async parse(filePath, scanRoot) {
     if (isPlanMarkdown(filePath, scanRoot)) {
       return parsePlanFile(filePath, workspaceFromPlanPath(filePath), {
         source: 'plan-file',
@@ -206,7 +215,7 @@ export const ohMyOpencodeAdapter: AgentAdapter = {
     }
 
     if (isSessionFile(filePath)) {
-      return parseSessionFile(filePath, scanCache);
+      return parseSessionFile(filePath);
     }
 
     return [];

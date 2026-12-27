@@ -98,8 +98,9 @@ export interface AgentAdapter {
   getCreatePath?(slug: string, timestamp: number): string;
   getSourcePath?(filePath: string): string;
   matches(filePath: string, scanRoot?: string): boolean;
-  /** A full scan shares a cache within one search root. Watcher parses always read fresh. */
-  parse(filePath: string, scanRoot?: string, scanCache?: Map<string, Plan[]>): Promise<Plan[]>;
+  parse(filePath: string, scanRoot?: string): Promise<Plan[]>;
+  /** Optional parser scoped to one search root in a full scan. Watchers always use parse. */
+  createScanParser?(scanRoot: string): AgentAdapter['parse'] | undefined;
   write(plan: Plan, newContent: string): Promise<boolean>;
   requestChanges?(plan: Plan, payload: PlannotatorWritebackPayload): Promise<boolean>;
   readonly writable: boolean;
