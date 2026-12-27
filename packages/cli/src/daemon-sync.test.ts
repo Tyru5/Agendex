@@ -4,7 +4,7 @@ import { computePayloadHash } from './sync-cache.ts';
 import {
   attemptPlanSync,
   createSyncPayloadOrder,
-  dedupeSyncPayloads,
+  createSyncQueue,
   filterPayloadsNeedingSync,
   nextRetryDelayMs,
   parseEnvMs,
@@ -22,14 +22,45 @@ function payload(overrides: Partial<SyncPlanPayload> = {}): SyncPlanPayload {
   };
 }
 
-test('dedupeSyncPayloads keeps the latest payload per localPlanId', () => {
-  const first = payload({ content: '# v1' });
-  const second = payload({ content: '# v2' });
-  const third = payload({ localPlanId: 'plan-2', content: '# other' });
+test('sync queue keeps first insertion order and drains only the newest edit per plan', () => {
+  const queue = createSyncQueue(createSyncPayloadOrder());
+  const other = payload({ localPlanId: 'plan-2', content: '# edited' });
+  const newest = payload({ updatedAt: 102 });
+  queue.push(payload({ updatedAt: 100 }));
+  queue.push(payload({ localPlanId: 'plan-2' }));
+  queue.push(other);
+  queue.push(newest);
+  queue.push(payload({ updatedAt: 101 }));
 
-  const deduped = dedupeSyncPayloads([first, second, third]);
-  expect(deduped).toHaveLength(2);
-  expect(deduped.find((p) => p.localPlanId === 'plan-1')?.content).toBe('# v2');
+  expect(queue.size).toBe(2);
+  expect(queue.drain()).toEqual([newest, other]);
+  expect(queue.size).toBe(0);
+});
+
+test('an equal-timestamp retry cannot replace a newer metadata edit in the next batch', () => {
+  const queue = createSyncQueue(createSyncPayloadOrder());
+  const failed = payload({ updatedAt: 100 });
+  const restored = payload({ updatedAt: 100, metadata: { planValueOverride: 'manual' } });
+  queue.push(failed);
+  const inFlight = queue.drain();
+
+  queue.push(payload({ updatedAt: 100 }));
+  queue.push(restored);
+  queue.push(failed);
+  expect(inFlight).toEqual([failed]);
+  expect(queue.drain()).toEqual([restored]);
+});
+
+test('clearing the sync queue discards pending work without changing the in-flight batch', () => {
+  const queue = createSyncQueue(createSyncPayloadOrder());
+  const first = payload();
+  queue.push(first);
+  const inFlight = queue.drain();
+  queue.push(payload({ content: '# pending' }));
+  queue.clear();
+
+  expect(queue.drain()).toEqual([]);
+  expect(inFlight).toEqual([first]);
 });
 
 test('filterPayloadsNeedingSync skips unchanged hashes', () => {

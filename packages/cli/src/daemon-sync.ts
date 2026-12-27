@@ -45,13 +45,37 @@ export function createSyncPayloadOrder() {
   };
 }
 
-/** Keep the latest payload per localPlanId (last write wins). */
-export function dedupeSyncPayloads(payloads: SyncPlanPayload[]): SyncPlanPayload[] {
-  const byId = new Map<string, SyncPlanPayload>();
-  for (const payload of payloads) {
-    byId.set(payload.localPlanId, payload);
-  }
-  return [...byId.values()];
+/** Replacing a pending plan keeps its first position in the batch. */
+export function createSyncQueue(order: ReturnType<typeof createSyncPayloadOrder>) {
+  const pending = new Map<string, SyncPlanPayload>();
+  return {
+    get size() {
+      return pending.size;
+    },
+    push(payload: SyncPlanPayload) {
+      // Stamp on first sight so delayed retries keep their original build order.
+      order.sequenceOf(payload);
+      const existing = pending.get(payload.localPlanId);
+      if (
+        existing &&
+        order.isSuperseded(payload, {
+          updatedAt: existing.updatedAt,
+          sequence: order.sequenceOf(existing),
+        })
+      ) {
+        return;
+      }
+      pending.set(payload.localPlanId, payload);
+    },
+    drain() {
+      const batch = [...pending.values()];
+      pending.clear();
+      return batch;
+    },
+    clear() {
+      pending.clear();
+    },
+  };
 }
 
 export function payloadNeedsSync(payload: SyncPlanPayload, cache: Record<string, string>): boolean {
