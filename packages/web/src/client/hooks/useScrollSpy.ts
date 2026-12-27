@@ -2,18 +2,21 @@ import { useEffect, useState } from 'react';
 import { getVerticalScrollContainer, isViewportScrollContainer } from '../lib/scroll-container.ts';
 
 export function resolveHeadingTargets(root: ParentNode, headingIds: string[]): Element[] {
-  // Index the first match of each kind in one pass. Anchors outrank even earlier IDs.
+  // Only anchors need a scan. The browser already indexes IDs, including unrelated ones.
   const anchors = new Map<string, Element>();
-  const ids = new Map<string, Element>();
-  for (const el of root.querySelectorAll('[data-agendex-anchor], [id]')) {
+  for (const el of root.querySelectorAll('[data-agendex-anchor]')) {
     const anchor = el.getAttribute('data-agendex-anchor');
     if (anchor !== null && !anchors.has(anchor)) anchors.set(anchor, el);
-    if (el.id && !ids.has(el.id)) ids.set(el.id, el);
   }
 
+  const doc = root.ownerDocument ?? document;
   const targets: Element[] = [];
   for (const id of headingIds) {
-    const target = anchors.get(id) ?? ids.get(id);
+    let target = anchors.get(id) ?? doc.getElementById(id);
+    // An earlier duplicate can be the scroll root itself or in another pane.
+    if (target && (target === root || !root.contains(target))) {
+      target = root.querySelector(`#${CSS.escape(id)}`);
+    }
     if (target) targets.push(target);
   }
   return targets;
