@@ -52,7 +52,7 @@ import { runDownload } from './download.ts';
 import { runUpgrade } from './upgrade.ts';
 import { runUpload } from './upload.ts';
 import { runWhyCommand } from './why.ts';
-import { CLI_VERSION, checkForUpdate } from './version.ts';
+import { CLI_VERSION, fetchUpdate, readCachedUpdate, type UpdateResult } from './version.ts';
 import { openAgendexWeb, openSharedPlan } from './web.ts';
 
 const args = process.argv.slice(2);
@@ -88,6 +88,12 @@ const DAEMON_START_TIMEOUT_MS = 30_000;
 const DAEMON_ORPHAN_DRAIN_TIMEOUT_MS = 3_000;
 const DAEMON_START_CLEANUP_TIMEOUT_MS = 4_000;
 const DAEMON_START_FORCE_KILL_TIMEOUT_MS = 2_000;
+
+function showUpdateNotice({ checked, updateAvailable, current, latest }: UpdateResult): void {
+  if (!checked || !updateAvailable) return;
+  writeStderr(`[agendex] update available: v${current} → v${latest}`);
+  writeStderr(`[agendex] run: agendex upgrade`);
+}
 
 async function main(): Promise<number> {
   const isInternal = args.includes('--daemon') || args.includes('--worker');
@@ -126,13 +132,16 @@ async function main(): Promise<number> {
     '-h',
   ].includes(command);
 
+  let refreshedUpdate: UpdateResult | undefined;
   if (!isInternal && !isPassthrough) {
-    const { checked, updateAvailable, current, latest } = await checkForUpdate();
-    if (checked && updateAvailable) {
-      // Intentionally advisory: old clients can still run unless a specific command hits
-      // an explicit server/client compatibility failure.
-      writeStderr(`[agendex] update available: v${current} → v${latest}`);
-      writeStderr(`[agendex] run: agendex upgrade`);
+    const cached = readCachedUpdate();
+    if (!cached && command === 'configure') {
+      // Refresh during selection, but never write over the interactive picker.
+      void fetchUpdate().then((result) => {
+        refreshedUpdate = result;
+      });
+    } else {
+      showUpdateNotice(cached ?? (await fetchUpdate()));
     }
   }
 
@@ -268,6 +277,7 @@ async function main(): Promise<number> {
     case 'configure': {
       const config = await loadOrInitConfig({ configureAdapters: true });
       writeStdout(`[agendex] adapters updated: ${config.enabledAdapters.join(', ')}`);
+      if (refreshedUpdate) showUpdateNotice(refreshedUpdate);
       return 0;
     }
 
@@ -870,8 +880,9 @@ const exitCode = await main().catch((err) => {
 
 await Promise.all([flushStream(process.stdout), flushStream(process.stderr)]);
 
-// `mcp` leaves abandoned watcher handles open by design; exit explicitly once it's done.
-if (exitCode !== 0 || command === 'mcp') {
+// Don't wait for abandoned MCP watchers or a pending registry connection after configure.
+// Even aborting fetch can leave a TCP connection attempt alive in Node.
+if (exitCode !== 0 || command === 'mcp' || command === 'configure') {
   process.exit(exitCode);
 }
 

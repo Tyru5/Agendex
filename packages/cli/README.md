@@ -287,11 +287,11 @@ Requires login. In non-TTY environments without `--stale`, the command exits wit
 
 ## Auto-Update Check
 
-Before running `start`, `configure`, or `sync`, the CLI checks for a newer published version. If an update is required the command is blocked and you are prompted to upgrade:
+`start` and `sync` check for a newer version before running. `configure` shows a cached notice before opening the adapter picker. If a refresh is needed, it runs during selection and the CLI shows the notice after you save if the result is ready. Updates are optional:
 
 ```
-[agendex] update required: v0.1.0 → v0.2.0
-[agendex] run: npm i -g agendex-cli
+[agendex] update available: v0.1.0 → v0.2.0
+[agendex] run: agendex upgrade
 ```
 
 The check is skipped for `stop`, `status`, `login`, `logout`, `open`, `cleanup`, `download`, `upload`, and `help`.

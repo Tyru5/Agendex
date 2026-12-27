@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CLI_VERSION, checkForUpdate, isNewer } from './version.ts';
+import { CLI_VERSION, fetchUpdate, isNewer } from './version.ts';
 
 type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun' | 'deno';
 
@@ -296,9 +296,7 @@ export async function runUpgrade(opts: RunUpgradeOptions): Promise<number> {
   }
 
   // Force-refresh the version cache so we report accurate "already up to date" status.
-  const { checked, updateAvailable, current, latest } = await checkForUpdate({
-    forceRefresh: true,
-  });
+  const { checked, updateAvailable, current, latest } = await fetchUpdate();
 
   // Deno installs come from JSR, which publishes after npm and can trail it,
   // so JSR decides for Deno; npm's answer is only the fallback. Deno also
