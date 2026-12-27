@@ -16,7 +16,7 @@ import {
 import { api } from '@convex/_generated/api';
 import { useAction, useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { ConvexError } from 'convex/values';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useHotkey } from '@tanstack/react-hotkeys';
 import Markdown from 'react-markdown';
 import { planGitLinkUrl, shortCommit } from '@agendex/shared/git-forge';
@@ -29,6 +29,9 @@ import { useLocation } from 'wouter';
 
 const DASHBOARD_PATH = '/dashboard';
 const MARKETING_PRICING_PATH = '/#pricing';
+
+// Palette keystrokes shouldn't reparse the unchanged plan.
+const SharedMarkdown = memo(Markdown);
 
 function timeAgo(date: string | number): string {
   const diff = Date.now() - new Date(date).getTime();
@@ -427,13 +430,13 @@ function SharedPlanViewInner({
             {renderMode === 'markdown' ? (
               <article className="plan-markdown">
                 <div id="plan-top" aria-hidden="true" />
-                <Markdown
+                <SharedMarkdown
                   remarkPlugins={planMarkdownRemarkPlugins}
                   rehypePlugins={planMarkdownRehypePlugins}
                   components={planMarkdownComponents}
                 >
                   {renderContent}
-                </Markdown>
+                </SharedMarkdown>
               </article>
             ) : (
               <>
