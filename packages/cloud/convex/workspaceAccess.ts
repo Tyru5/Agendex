@@ -1,7 +1,7 @@
 import { v } from 'convex/values';
 import { query } from './_generated/server';
 import { authComponent } from './auth';
-import { type DbCtx, hasActiveSubscription, hasActiveSubscriptionForUserId } from './subscriptions';
+import { type DbCtx, hasActiveSubscriptionForUserId } from './subscriptions';
 
 export interface WorkspaceContext {
   role: 'owner' | 'member' | 'none';
@@ -13,7 +13,7 @@ export async function resolveWorkspaceContext(ctx: DbCtx): Promise<WorkspaceCont
   const user = await authComponent.safeGetAuthUser(ctx);
   if (!user) return { role: 'none', workspaceOwnerId: null, canAccessCloud: false };
 
-  const ownActive = await hasActiveSubscription(ctx);
+  const ownActive = await hasActiveSubscriptionForUserId(ctx, user._id);
   if (ownActive) {
     return {
       role: 'owner',
