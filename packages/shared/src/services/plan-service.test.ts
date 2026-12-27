@@ -2,20 +2,24 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
+import { plannotatorAdapter } from '../adapters/plannotator.ts';
 import { getActiveAdapters, setActiveAdapters } from '../adapters/registry.ts';
 import { getConfigDir, loadConfig, saveConfig } from '../config.ts';
 import { hashPath } from '../hash.ts';
 import type { AgentAdapter, Plan } from '../types.ts';
 import {
+  create,
   discoverProjectPlanDirs,
   getAgentStats,
   getAll,
   getIndexableById,
   getIndexablePlans,
+  requestChanges,
   rescanFile,
   scan,
   setOnPlansChanged,
   setPlanValueOverride,
+  update,
 } from './plan-service.ts';
 
 const originalAdapters = getActiveAdapters();
@@ -67,6 +71,29 @@ async function useTempHome(prefix: string): Promise<string> {
 
   return tempHome;
 }
+
+test('a daemon writeback updates the plan without silencing other store notifications', async () => {
+  await useTempHome('agendex-writeback-');
+  setActiveAdapters([{ ...plannotatorAdapter, requestChanges: async () => true }]);
+  await scan();
+  const plan = await create('plannotator', 'Review', 'Initial draft');
+  plan.metadata.plannotator = { kind: 'live-session', status: 'pending' };
+  const snapshots: Plan[][] = [];
+  setOnPlansChanged((plans) => snapshots.push(plans));
+
+  const approval = { action: 'approve', feedback: '' } as const;
+  expect(await requestChanges(plan.id, approval, { notifyStore: false })).toBe(true);
+  expect(plan.metadata.plannotator).toMatchObject({
+    status: 'approved',
+    lastWritebackStatus: 'sent',
+  });
+  expect(snapshots).toHaveLength(0);
+
+  expect(await requestChanges(plan.id, { feedback: 'Please revise' })).toBe(true);
+  expect(snapshots).toEqual([[plan]]);
+  expect(await update(plan.id, 'Revised draft')).toBe(true);
+  expect(snapshots).toEqual([[plan], [plan]]);
+});
 
 // Adding a plan source during a scan should be indexed before the mutating request returns.
 test('overlapping scan requests queue one serialized follow-up traversal', async () => {

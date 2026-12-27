@@ -505,15 +505,20 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     }
 
     if (!writebackScopeIsCurrent(expectedScope)) return;
-    const ok = await requestChanges(job.localPlanId, {
-      action: job.action,
-      feedback: job.feedback,
-      revisedContent: job.revisedContent,
-      annotations: job.annotations,
-      source: job.source,
-      writebackId: job._id,
-      requestedAt: Date.now(),
-    });
+    // We queue the updated plan below. A store notification would hash every plan again.
+    const ok = await requestChanges(
+      job.localPlanId,
+      {
+        action: job.action,
+        feedback: job.feedback,
+        revisedContent: job.revisedContent,
+        annotations: job.annotations,
+        source: job.source,
+        writebackId: job._id,
+        requestedAt: Date.now(),
+      },
+      { notifyStore: false },
+    );
     if (!writebackScopeIsCurrent(expectedScope)) return;
 
     if (ok) {
@@ -534,9 +539,10 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       }
       pendingWritebackReports.set(job._id, 'sent');
       persistPendingWritebackReports(expectedScope);
-      await reportPendingWriteback(job._id, expectedScope);
       if (!writebackScopeIsCurrent(expectedScope)) return;
+      // A slow or dropped status report must not stall the plan upload.
       processSyncQueue();
+      await reportPendingWriteback(job._id, expectedScope);
       return;
     }
 
