@@ -154,6 +154,33 @@ test('getRelatedPlans falls back to workspace agent day or branch when session m
   expect(lineage.peers.every((e) => e.confidence === 'workspace-fallback')).toBe(true);
 });
 
+test('workspace fallback compares both timestamps by normalized UTC day and ignores invalid dates', () => {
+  const current = makePlan({
+    id: 'current',
+    workspace: '/repo',
+    createdAt: '2026-03-02T00:00:00.000Z',
+    updatedAt: '2026-05-01T00:00:00.000Z',
+  });
+  const peer = (id: string, createdAt: string, updatedAt = createdAt) =>
+    makePlan({ id, workspace: '/repo', createdAt, updatedAt });
+  const invalid = peer('invalid', '2026-03-02T25:00:00.000Z');
+  const lineage = getRelatedPlans(current, [
+    peer('rollover', '2026-02-30T08:00:00.000Z'),
+    peer('midnight', '2026-03-01T24:00:00.000Z'),
+    peer('offset', '2026-05-02T01:00:00+02:00'),
+    peer('updated', '2026-04-30T08:00:00.000Z', '2026-04-31T12:00:00.000Z'),
+    peer('outside', '2026-03-02T01:00:00+02:00'),
+    invalid,
+  ]);
+  expect(lineage.peers.map((e) => e.plan.id)).toEqual([
+    'midnight',
+    'rollover',
+    'updated',
+    'offset',
+  ]);
+  expect(getRelatedPlans(invalid, [peer('other', 'invalid')]).hasRelated).toBe(false);
+});
+
 test('getRelatedPlans returns no related when nothing matches', () => {
   const plan = makePlan({ id: 'solo', metadata: { sessionId: 'only-me' } });
   const other = makePlan({ id: 'other', metadata: { sessionId: 'different' } });
