@@ -35,7 +35,7 @@ async function runGit(repoRoot: string, args: string[]): Promise<string> {
 }
 
 export interface RepoState {
-  /** Changes whenever HEAD, any branch/remote ref, or the working tree changes. */
+  /** Fingerprint of HEAD, local branches, the default branch and working-tree status. */
   key: string;
   /** Whether HEAD resolves to a commit (false in a repository without commits). */
   hasHead: boolean;
@@ -78,24 +78,28 @@ export async function readRepoState(repoRoot: string): Promise<RepoState> {
     runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
   ]);
 
+  const hash = createHash('sha1').update(head).update('\0');
   const refs = new Map<string, string>();
   let originHead: string | undefined;
   for (const line of refsOutput.split('\n')) {
     const [sha, name, symref] = line.split(' ');
     if (!sha || !name) continue;
     refs.set(name, sha);
+    if (name.startsWith('refs/heads/')) hash.update(line).update('\n');
     if (name === ORIGIN_HEAD_REF && symref) originHead = symref;
   }
 
-  const key = createHash('sha1')
-    .update(head)
+  // readRepoHistory uses only the default branch beyond --branches and HEAD.
+  const defaultBranch = detectDefaultBranch({ refs, originHead });
+  hash
     .update('\0')
-    .update(refsOutput)
-    .update('\0')
-    .update(statusOutput)
-    .digest('hex');
+    .update(originHead ?? '')
+    .update('\0');
+  for (const ref of defaultBranch?.refs ?? []) {
+    hash.update(`${ref} ${refs.get(ref)}\n`);
+  }
   return {
-    key,
+    key: hash.update('\0').update(statusOutput).digest('hex'),
     hasHead: head.trim() !== '',
     refs,
     ...(originHead && { originHead }),
