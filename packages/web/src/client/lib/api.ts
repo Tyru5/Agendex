@@ -49,22 +49,23 @@ async function getErrorMessage(res: Response): Promise<string> {
   }
 }
 
-async function request<T>(
+async function fetchResponse(
   path: string,
+  token: string | null,
   init?: RequestInit,
-  options: { expireSessionOnUnauthorized?: boolean } = {},
-): Promise<T> {
-  const token = getToken();
+  options: { expireSessionOnUnauthorized?: boolean; ifNoneMatch?: string } = {},
+): Promise<Response> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: {
       ...init?.headers,
+      ...(options.ifNoneMatch && { 'If-None-Match': options.ifNoneMatch }),
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
   });
   if (res.status === 401) {
-    if (options.expireSessionOnUnauthorized === false) {
+    if (options.expireSessionOnUnauthorized === false || token !== getToken()) {
       throw new Error('Local Agendex authentication is required.');
     }
     clearToken();
@@ -72,12 +73,22 @@ async function request<T>(
     window.location.reload();
     throw new Error('unauthorized');
   }
+  if (res.status === 304 && options.ifNoneMatch) return res;
   if (!res.ok) throw new Error(await getErrorMessage(res));
+  return res;
+}
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  options?: { expireSessionOnUnauthorized?: boolean },
+): Promise<T> {
+  const res = await fetchResponse(path, getToken(), init, options);
   return res.json();
 }
 
 /** Prefetched GETs that have not been answered yet, by path. */
-const inFlight = new Map<string, Promise<unknown>>();
+const inFlight = new Map<string, { token: string | null; response: Promise<unknown> }>();
 
 /**
  * GETs `path`, taking over a matching `prefetchGet` request that is still in
@@ -85,31 +96,72 @@ const inFlight = new Map<string, Promise<unknown>>();
  * its data may be out of date by the time anything asks for it, and a failure
  * deserves a fresh attempt.
  */
-function get<T>(path: string): Promise<T> {
+function get<T>(path: string, load = () => request<T>(path)): Promise<T> {
   const pending = inFlight.get(path);
-  if (!pending) return request<T>(path);
+  if (!pending || pending.token !== getToken()) return load();
   inFlight.delete(path);
-  return pending as Promise<T>;
+  return pending.response as Promise<T>;
 }
 
-function prefetchGet(path: string) {
-  const response = request(path);
-  inFlight.set(path, response);
+function prefetchGet(path: string, response = request(path)) {
+  inFlight.set(path, { token: getToken(), response });
   // Handling rejections here also keeps an unclaimed failure from surfacing as
   // an unhandled rejection; a claimed one still rejects for its consumer.
   const drop = () => {
-    if (inFlight.get(path) === response) inFlight.delete(path);
+    if (inFlight.get(path)?.response === response) inFlight.delete(path);
   };
   response.then(drop, drop);
 }
 
-function plansPath(params?: { agent?: string; q?: string; sort?: string }): string {
+type PlanFilters = { agent?: string; q?: string; sort?: string };
+
+function plansPath(params?: PlanFilters): string {
   const qs = new URLSearchParams();
   if (params?.agent) qs.set('agent', params.agent);
   if (params?.q) qs.set('q', params.q);
   if (params?.sort) qs.set('sort', params.sort);
   qs.set('limit', '10000');
   return `/plans?${qs.toString()}`;
+}
+
+interface ListSnapshot<T> {
+  path: string;
+  token: string | null;
+  etag: string | null;
+  data: T;
+}
+
+export type PlanListSnapshot = ListSnapshot<PlansResponse>;
+export type ReviewListSnapshot = ListSnapshot<{ sessions: ApprovalSession[] }>;
+
+async function fetchList<T>(path: string, previous?: ListSnapshot<T>): Promise<ListSnapshot<T>> {
+  const token = getToken();
+  const match =
+    token && previous?.token === token && previous.path === path && previous.etag
+      ? previous
+      : undefined;
+  const res = await fetchResponse(
+    path,
+    token,
+    { cache: 'no-store' },
+    { ifNoneMatch: match?.etag ?? undefined },
+  );
+  // A concurrent 200 may already have replaced the list while this request was in flight.
+  const snapshot =
+    res.status === 304 && match
+      ? match
+      : { path, token, etag: res.headers.get('ETag'), data: await res.json() };
+  if (token !== getToken()) throw new Error('Local Agendex session changed.');
+  return snapshot;
+}
+
+export function getPlanList(params?: PlanFilters, previous?: PlanListSnapshot) {
+  const path = plansPath(params);
+  return get<PlanListSnapshot>(path, () => fetchList(path, previous));
+}
+
+export function getReviewList(previous?: ReviewListSnapshot) {
+  return fetchList('/review-sessions', previous);
 }
 
 /**
@@ -120,7 +172,8 @@ function plansPath(params?: { agent?: string; q?: string; sort?: string }): stri
  */
 export function prefetchDashboardData({ sort }: { sort: string }) {
   if (!hasToken()) return;
-  prefetchGet(plansPath({ sort }));
+  const path = plansPath({ sort });
+  prefetchGet(path, fetchList<PlansResponse>(path));
   prefetchGet('/agents');
 }
 
@@ -253,7 +306,7 @@ export interface OpenInAppInfo {
 }
 
 export const api = {
-  getReviewSessions: () => request<{ sessions: ApprovalSession[] }>('/review-sessions'),
+  getReviewSessions: async () => (await getReviewList()).data,
   decideReview: (id: string, revision: string, decision: ApprovalDecision, feedback?: string) =>
     request<ApprovalSession>(`/review-sessions/${id}/decision`, {
       method: 'POST',
@@ -261,8 +314,7 @@ export const api = {
     }),
   cancelReview: (id: string) =>
     request<ApprovalSession>(`/review-sessions/${id}/cancel`, { method: 'POST', body: '{}' }),
-  getPlans: (params?: { agent?: string; q?: string; sort?: string }) =>
-    get<PlansResponse>(plansPath(params)),
+  getPlans: async (params?: PlanFilters) => (await getPlanList(params)).data,
 
   getPlan: (id: string) => request<Plan>(`/plans/${id}`),
 
@@ -277,13 +329,14 @@ export const api = {
   getAgents: () => get<AgentStats[]>('/agents'),
 
   getUsage: (days?: number, refresh?: boolean) => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ summary: '1' });
     if (days) params.set('days', String(days));
     if (refresh) params.set('refresh', '1');
-    const query = params.toString();
-    return request<UsageSummary>(`/usage${query ? `?${query}` : ''}`);
+    return request<UsageSummary>(`/usage?${params}`);
   },
 
+  getHiddenPlanCount: async () =>
+    (await get<{ hiddenCount: number }>('/hidden-plans?limit=1')).hiddenCount,
   getHiddenPlans: (cursor?: string) =>
     get<{
       plans: HiddenPlanSummary[];

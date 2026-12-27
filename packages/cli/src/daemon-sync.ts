@@ -45,13 +45,48 @@ export function createSyncPayloadOrder() {
   };
 }
 
-/** Keep the latest payload per localPlanId (last write wins). */
-export function dedupeSyncPayloads(payloads: SyncPlanPayload[]): SyncPlanPayload[] {
-  const byId = new Map<string, SyncPlanPayload>();
-  for (const payload of payloads) {
-    byId.set(payload.localPlanId, payload);
-  }
-  return [...byId.values()];
+/** Replacing a pending plan keeps its first position in the batch. */
+export function createSyncQueue(order: ReturnType<typeof createSyncPayloadOrder>) {
+  const pending = new Map<string, SyncPlanPayload>();
+  return {
+    get size() {
+      return pending.size;
+    },
+    push(payload: SyncPlanPayload) {
+      // Stamp on first sight so delayed retries keep their original build order.
+      order.sequenceOf(payload);
+      const existing = pending.get(payload.localPlanId);
+      if (
+        existing &&
+        order.isSuperseded(payload, {
+          updatedAt: existing.updatedAt,
+          sequence: order.sequenceOf(existing),
+        })
+      ) {
+        return;
+      }
+      pending.set(payload.localPlanId, payload);
+    },
+    discardAdjacentDuplicate(payload: SyncPlanPayload) {
+      const next = pending.values().next().value;
+      // Wire equality matters: the persistent cache omits Git branch and commit.
+      if (
+        next?.localPlanId !== payload.localPlanId ||
+        JSON.stringify(next) !== JSON.stringify(payload)
+      )
+        return undefined;
+      pending.delete(payload.localPlanId);
+      return next;
+    },
+    drain() {
+      const batch = [...pending.values()];
+      pending.clear();
+      return batch;
+    },
+    clear() {
+      pending.clear();
+    },
+  };
 }
 
 export function payloadNeedsSync(payload: SyncPlanPayload, cache: Record<string, string>): boolean {
@@ -73,6 +108,32 @@ export interface SyncRetryEntry {
 
 export function nextRetryDelayMs(attempt: number): number | undefined {
   return SYNC_RETRY_DELAYS_MS[attempt];
+}
+
+export function createSyncRetry(
+  payload: SyncPlanPayload,
+  attempt: number,
+  now: number,
+  subscriptionRequired = false,
+): SyncRetryEntry | undefined {
+  let delay = nextRetryDelayMs(attempt);
+  const session = payload.metadata?.plannotator;
+  if (
+    subscriptionRequired &&
+    attempt === SYNC_MAX_RETRIES &&
+    session &&
+    typeof session === 'object' &&
+    'kind' in session &&
+    session.kind === 'live-session' &&
+    'liveness' in session &&
+    session.liveness === 'ended'
+  ) {
+    // A rescan cannot rebuild an ending. Give it one final chance without
+    // restarting the retry cycle and retaining every vanished review forever.
+    delay = DEFAULT_SYNC_RESCAN_INTERVAL_MS;
+  }
+  if (delay === undefined) return undefined;
+  return { payload, attempt: attempt + 1, retryAt: now + delay };
 }
 
 /**

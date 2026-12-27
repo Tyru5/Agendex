@@ -47,27 +47,16 @@ export function extractLineageKeys(plan: Pick<Plan, 'metadata'>): {
   };
 }
 
+const UTC_TIMESTAMP =
+  /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/;
+// Let Date.parse normalize short months (including leap years) before comparing UTC days.
+const POSSIBLE_ROLLOVER = /^\d{4}-(?:02-(?:29|30|31)|(?:04|06|09|11)-31)/;
+
 function dayKey(iso: string): string | undefined {
+  if (UTC_TIMESTAMP.test(iso) && !POSSIBLE_ROLLOVER.test(iso)) return iso.slice(0, 10);
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return undefined;
   return new Date(ms).toISOString().slice(0, 10);
-}
-
-function planDays(plan: Plan): Set<string> {
-  const days = new Set<string>();
-  const created = dayKey(plan.createdAt);
-  const updated = dayKey(plan.updatedAt);
-  if (created) days.add(created);
-  if (updated) days.add(updated);
-  return days;
-}
-
-function daysOverlap(a: Plan, b: Plan): boolean {
-  const aDays = planDays(a);
-  for (const day of planDays(b)) {
-    if (aDays.has(day)) return true;
-  }
-  return false;
 }
 
 function sortByCreatedThenUpdated(a: Plan, b: Plan): number {
@@ -184,6 +173,12 @@ export function getRelatedPlans(current: Plan, allPlans: readonly Plan[]): PlanL
     const workspace = current.workspace?.trim();
     if (workspace) {
       const fallbacks: Plan[] = [];
+      const createdDay = dayKey(current.createdAt);
+      const updatedDay = dayKey(current.updatedAt);
+      const matchesDay = (timestamp: string) => {
+        const day = dayKey(timestamp);
+        return day !== undefined && (day === createdDay || day === updatedDay);
+      };
       for (const plan of allPlans) {
         if (plan.id === current.id) continue;
         if (plan.agent !== current.agent) continue;
@@ -192,7 +187,11 @@ export function getRelatedPlans(current: Plan, allPlans: readonly Plan[]): PlanL
         // Skip plans that have their own session identity — they belong elsewhere.
         if (other.sessionId) continue;
         const branchMatch = Boolean(keys.branch && other.branch && keys.branch === other.branch);
-        if (branchMatch || daysOverlap(current, plan)) {
+        if (
+          branchMatch ||
+          matchesDay(plan.createdAt) ||
+          (plan.updatedAt !== plan.createdAt && matchesDay(plan.updatedAt))
+        ) {
           fallbacks.push(plan);
         }
       }

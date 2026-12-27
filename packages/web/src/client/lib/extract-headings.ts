@@ -131,6 +131,9 @@ function extractOutlineEntries(
   markdown: string,
   syntheticHeadingLines: Set<number>,
 ): OutlineEntry[] {
+  // Check only marker endings: lists and quotes can prefix both ATX and setext headings.
+  if (!/#(?:\s|$)|[=-][ \t]*$/m.test(markdown)) return [];
+
   const tree = unified().use(remarkParse).parse(markdown);
   const entries: OutlineEntry[] = [];
   const slugger = new GithubSlugger();

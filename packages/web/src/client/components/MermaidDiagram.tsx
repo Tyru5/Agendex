@@ -1,6 +1,16 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useTheme } from '../hooks/useTheme.ts';
+import { PlanReadContext, type PlanReadSource } from '../lib/plan-read-context.tsx';
 import type { ResolvedTheme } from './ThemeProvider.tsx';
 
 function canvasBackgroundForTheme(resolvedTheme: ResolvedTheme): string {
@@ -21,6 +31,43 @@ function nextMermaidDomId(): string {
   mermaidIdSeq += 1;
   return `agendex-mermaid-${mermaidIdSeq}`;
 }
+
+type DiagramRequest = { source: PlanReadSource | null; definition: string; theme: ResolvedTheme };
+type Diagram = { id: string; svg: string; diagramType: string };
+
+// Only detached SVGs are available. A hit transfers all of Mermaid's IDs to one instance.
+const idleFlowcharts = new WeakMap<PlanReadSource, (Diagram & Omit<DiagramRequest, 'source'>)[]>();
+
+export function takeFlowchart({ source, definition, theme }: DiagramRequest): Diagram | undefined {
+  const entries = source && idleFlowcharts.get(source);
+  if (!entries) return;
+  const index = entries.findIndex(
+    (entry) => entry.definition === definition && entry.theme === theme,
+  );
+  if (index !== -1) return entries.splice(index, 1)[0];
+}
+
+export function releaseFlowchart({ source, definition, theme }: DiagramRequest, diagram: Diagram) {
+  // Skip public/pending viewers, configuration directives, interactive edges and external images.
+  if (
+    !source ||
+    source.scope === 'cloud:pending' ||
+    diagram.diagramType !== 'flowchart-v2' ||
+    !diagram.svg ||
+    definition.length + diagram.svg.length > 128 * 1024 ||
+    !/^\s*(?:flowchart|graph)\s/.test(definition) ||
+    /%%\{|@\{|<|\b(?:click|animate|animation)\b/i.test(definition)
+  )
+    return;
+
+  const entries = idleFlowcharts.get(source) ?? [];
+  if (entries.length === 8) entries.shift();
+  entries.push({ ...diagram, definition, theme });
+  idleFlowcharts.set(source, entries);
+}
+
+// Mermaid queues renders internally, but initialize changes global theme settings immediately.
+let renderQueue = Promise.resolve();
 
 function ExpandIcon() {
   return (
@@ -405,55 +452,74 @@ export const MermaidDiagram = memo(function MermaidDiagram({
   className?: string | undefined;
 }) {
   const { resolvedTheme } = useTheme();
-  const domId = useMemo(() => nextMermaidDomId(), []);
+  const source = useContext(PlanReadContext);
   const definition = code.replace(/\n$/, '');
-  const [svg, setSvg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(true);
+  // Keep the current SVG visible while repainting a theme, never across edits or sessions.
+  const input = useMemo(() => ({ source, definition }), [source, definition]);
+  const [result, setResult] = useState<{
+    input: typeof input;
+    theme: ResolvedTheme;
+    diagram?: Diagram;
+    error?: string;
+  }>();
+  const current = result?.input === input ? result : undefined;
   const [expanded, setExpanded] = useState(false);
-  const prevDefinitionRef = useRef<string | null>(null);
+
+  useEffect(() => setExpanded(false), [input]);
+
+  // Wait for React to remove the committed SVG, including any expanded copy, before reuse.
+  useEffect(() => {
+    return () => {
+      if (current?.diagram && !document.getElementById(current.diagram.id)) {
+        releaseFlowchart({ ...current.input, theme: current.theme }, current.diagram);
+      }
+    };
+  }, [current]);
 
   useEffect(() => {
-    let cancelled = false;
-    const definitionChanged = prevDefinitionRef.current !== definition;
-
-    if (definitionChanged) {
-      setSvg(null);
-      setExpanded(false);
-      setBusy(true);
-      setError(null);
-      prevDefinitionRef.current = definition;
+    const cached = takeFlowchart({ ...input, theme: resolvedTheme });
+    if (cached) {
+      setResult({ input, theme: resolvedTheme, diagram: cached });
+      return;
     }
 
+    let cancelled = false;
     async function run() {
+      if (cancelled) return;
       try {
         const mermaid = (await import('mermaid')).default;
+        if (cancelled) return;
         mermaid.initialize({
           startOnLoad: false,
           theme: resolvedTheme === 'dark' ? 'dark' : 'default',
           securityLevel: 'strict',
+          // Each miss gets a fresh ID, so a retry cannot clean up a failed render's temporary SVG.
+          suppressErrorRendering: true,
         });
-        const { svg: out } = await mermaid.render(domId, definition);
+        const id = nextMermaidDomId();
+        const { svg, diagramType } = await mermaid.render(id, input.definition);
         if (cancelled) return;
-        setSvg(out);
-        setError(null);
+        setResult({ input, theme: resolvedTheme, diagram: { id, svg, diagramType } });
       } catch (e) {
         if (cancelled) return;
-        setSvg(null);
         setExpanded(false);
-        setError(e instanceof Error ? e.message : 'Invalid Mermaid diagram');
-      } finally {
-        if (!cancelled) setBusy(false);
+        setResult({
+          input,
+          theme: resolvedTheme,
+          error: e instanceof Error ? e.message : 'Invalid Mermaid diagram',
+        });
       }
     }
 
-    void run();
+    renderQueue = renderQueue.then(run);
 
     return () => {
       cancelled = true;
     };
-  }, [definition, domId, resolvedTheme]);
+  }, [input, resolvedTheme]);
 
+  const svg = current?.diagram?.svg;
+  const error = current?.error;
   const mergedClassName = [className, 'plan-mermaid-host'].filter(Boolean).join(' ');
   const expandedModal =
     expanded && svg && typeof document !== 'undefined'
@@ -475,7 +541,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
     );
   }
 
-  if (busy && !svg) {
+  if (!svg) {
     return (
       <code className={mergedClassName}>
         <span className="plan-mermaid-loading">Rendering diagram…</span>

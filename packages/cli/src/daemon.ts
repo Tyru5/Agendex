@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { readdir } from 'node:fs/promises';
 import { hostname as osHostname } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,11 +8,14 @@ import {
   collectWatchPaths,
   getAll,
   getById,
+  getPlannotatorSessionsDir,
   isDevMode,
   isIndexablePlan,
+  isLivePlannotatorMetadata,
   isLowValuePlan,
   loadOrInitConfig,
   type Plan,
+  refreshLivePlannotatorSessions,
   requestChanges,
   resolveAdapters,
   scan,
@@ -29,6 +33,7 @@ import {
   refreshCurrentDaemonToken,
   reportPlannotatorWriteback,
   type SyncPlanPayload,
+  type SyncPlanResult,
   sendHeartbeat,
   sendShutdown,
   syncPlan,
@@ -36,18 +41,18 @@ import {
 import {
   attemptPlanSync,
   createSyncPayloadOrder,
-  dedupeSyncPayloads,
+  createSyncQueue,
+  createSyncRetry,
   DEFAULT_LIVE_SESSION_POLL_MS,
   DEFAULT_SYNC_RESCAN_INTERVAL_MS,
   DEFAULT_WATCHER_REFRESH_INTERVAL_MS,
   filterPayloadsNeedingSync,
-  nextRetryDelayMs,
   parseEnvMs,
   type SyncRetryEntry,
   SYNC_MAX_RETRIES,
 } from './daemon-sync.ts';
 import { getLocalIpAddress } from './network.ts';
-import { planToSyncPayload } from './payload.ts';
+import { createRescanFilter, planToSyncPayload } from './payload.ts';
 import { clearDaemonStopRequest, consumeDaemonStopRequest, removePid, writePid } from './pid.ts';
 import { computePayloadHash, loadSyncCache, saveSyncCache } from './sync-cache.ts';
 import { shouldIncludeLocalIpAddressInSync } from './sync-privacy.ts';
@@ -130,12 +135,6 @@ export function isLivePlannotatorPayload(payload: SyncPlanPayload): boolean {
   return isLivePlannotatorMetadata(payload.metadata);
 }
 
-function isLivePlannotatorMetadata(metadata: unknown): boolean {
-  const plannotator = isRecord(metadata) ? metadata.plannotator : undefined;
-  if (!isRecord(plannotator)) return false;
-  return plannotator.kind === 'live-session' && plannotator.writebackCapable === true;
-}
-
 /**
  * Derive an "ended" variant of a previously-live payload: same plan identity and
  * content, but with the Plannotator metadata flipped so cloud clients stop
@@ -158,6 +157,46 @@ export function buildEndedPlannotatorPayload(payload: SyncPlanPayload): SyncPlan
   };
 }
 
+/** A watcher or rescan can queue the same edit while its upload is in flight. */
+export function coalesceSyncSuccess(
+  payload: SyncPlanPayload,
+  result: SyncPlanResult,
+  sequenceOf: (payload: SyncPlanPayload) => number,
+  adjacentQueue?: ReturnType<typeof createSyncQueue>,
+) {
+  let sequence = sequenceOf(payload);
+  if (
+    result.ok &&
+    !result.stale &&
+    !result.skippedLowValue &&
+    !result.deleted &&
+    payload.agent !== 'plannotator' &&
+    payload.metadata?.plannotator === undefined
+  ) {
+    const next = adjacentQueue?.discardAdjacentDuplicate(payload);
+    if (next) sequence = Math.max(sequence, sequenceOf(next));
+  }
+  return { updatedAt: payload.updatedAt, sequence };
+}
+
+export async function canSkipPlannotatorSweep(
+  rescanIntervalMs: number,
+  trackedSessions: number,
+  plans: readonly Pick<Plan, 'metadata'>[],
+): Promise<boolean> {
+  // Keep the full sweep as a fallback for missed watcher events without a timely safety scan.
+  if (rescanIntervalMs <= 0 || rescanIntervalMs > DEFAULT_SYNC_RESCAN_INTERVAL_MS) return false;
+  if (trackedSessions || plans.some((plan) => isLivePlannotatorMetadata(plan.metadata)))
+    return false;
+
+  // The sessions directory may have appeared after watchers were attached.
+  try {
+    return (await readdir(getPlannotatorSessionsDir())).length === 0;
+  } catch (err) {
+    return isRecord(err) && err.code === 'ENOENT';
+  }
+}
+
 export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
   const config = await loadOrInitConfig();
   const hostname = osHostname();
@@ -168,7 +207,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
 
   let syncCacheScope = getDaemonCloudScope() ?? 'unconfigured';
   let syncCache = loadSyncCache(syncCacheScope);
-  const syncQueue: SyncPlanPayload[] = [];
+  const filterRescan = createRescanFilter(config.deviceId, hostname);
   const retryQueue: SyncRetryEntry[] = [];
   const retryAttemptByPlanId = new Map<string, number>();
   // Tracks the updatedAt of the payload last successfully synced per plan, so a
@@ -176,12 +215,15 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
   // since synced and skip re-applying stale content/metadata.
   const lastSyncedOrder = new Map<string, { updatedAt?: number; sequence: number }>();
   const payloadOrder = createSyncPayloadOrder();
+  const syncQueue = createSyncQueue(payloadOrder);
   const pendingWritebackReports = loadPendingWritebackReports();
   // Last-synced payload for each plan id that is currently a live Plannotator
   // session. When such a plan stops being live (process died, session removed),
   // we synthesize an "ended" patch from the remembered payload so the cloud copy
   // stops advertising an open/write-back affordance. Keyed by localPlanId.
   const liveSessions = new Map<string, SyncPlanPayload>();
+  // Bind synthetic endings to their owner across both queues and in-flight requests.
+  const endingScopes = new WeakMap<SyncPlanPayload, string>();
   let syncing = false;
   let cachedIpAddress: string | undefined;
   let includeLocalIpAddress: boolean | undefined;
@@ -216,40 +258,17 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     return true;
   }
 
-  function pushToSyncQueue(...payloads: SyncPlanPayload[]) {
-    for (const payload of payloads) {
-      // Stamp build order on first sight; retries reuse their original stamp.
-      payloadOrder.sequenceOf(payload);
-      const idx = syncQueue.findIndex((p) => p.localPlanId === payload.localPlanId);
-      if (idx >= 0) {
-        const existing = syncQueue[idx];
-        // Never let an older payload (e.g. a delayed retry) clobber a newer one
-        // that's already queued.
-        if (
-          existing &&
-          payloadOrder.isSuperseded(payload, {
-            updatedAt: existing.updatedAt,
-            sequence: payloadOrder.sequenceOf(existing),
-          })
-        ) {
-          continue;
-        }
-        syncQueue[idx] = payload;
-      } else {
-        syncQueue.push(payload);
-      }
-    }
-  }
-
-  function scheduleSyncRetry(payload: SyncPlanPayload, attempt: number) {
-    const delayMs = nextRetryDelayMs(attempt);
-    if (delayMs === undefined) {
+  function scheduleSyncRetry(payload: SyncPlanPayload, now: number, subscriptionRequired = false) {
+    const attempt = retryAttemptByPlanId.get(payload.localPlanId) ?? 0;
+    retryAttemptByPlanId.delete(payload.localPlanId);
+    const entry = createSyncRetry(payload, attempt, now, subscriptionRequired);
+    if (entry) {
+      retryQueue.push(entry);
+    } else if (!subscriptionRequired) {
       console.error(
         `[agendex] sync gave up for "${payload.title}" after ${SYNC_MAX_RETRIES} attempts`,
       );
-      return;
     }
-    retryQueue.push({ payload, attempt: attempt + 1, retryAt: Date.now() + delayMs });
   }
 
   function flushReadyRetries() {
@@ -259,6 +278,8 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       const entry = retryQueue[i];
       if (!entry || entry.retryAt > now) continue;
       retryQueue.splice(i, 1);
+      const endingScope = endingScopes.get(entry.payload);
+      if (endingScope && endingScope !== getDaemonCloudScope()) continue;
 
       // A newer edit may have synced successfully while this retry was waiting.
       // Re-applying the stale payload would overwrite that newer cloud state.
@@ -268,33 +289,41 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
         continue;
       }
 
-      pushToSyncQueue(entry.payload);
+      syncQueue.push(entry.payload);
       retryAttemptByPlanId.set(entry.payload.localPlanId, entry.attempt);
       moved++;
     }
     if (moved > 0) processSyncQueue();
   }
 
-  async function enqueueChangedPlans(plans: Plan[]): Promise<number> {
-    if (plans.length === 0) return 0;
+  async function enqueueChangedPlans(plans: Plan[], fullStore = false): Promise<number> {
+    if (!plans.length && !fullStore) return 0;
     refreshSyncCacheScope();
     const ipAddress = await getSyncIpAddress();
-    const payloads = plans.map((plan) =>
-      planToSyncPayload(plan, config.deviceId, hostname, ipAddress),
-    );
-    const needingSync = filterPayloadsNeedingSync(payloads, syncCache);
+    // Keep the latest live revision even when its upload was already acknowledged.
+    for (const plan of plans) {
+      if (isLivePlannotatorMetadata(plan.metadata) && getById(plan.id) === plan) {
+        liveSessions.set(plan.id, planToSyncPayload(plan, config.deviceId, hostname, ipAddress));
+      }
+    }
+    const needingSync = fullStore
+      ? filterRescan(plans, syncCache, ipAddress)
+      : filterPayloadsNeedingSync(
+          plans.map((plan) => planToSyncPayload(plan, config.deviceId, hostname, ipAddress)),
+          syncCache,
+        );
     if (needingSync.length === 0) return 0;
-    pushToSyncQueue(...needingSync);
+    for (const payload of needingSync) syncQueue.push(payload);
     processSyncQueue();
     return needingSync.length;
   }
 
   async function processSyncQueue() {
-    if (syncing || syncQueue.length === 0) return;
+    if (syncing || syncQueue.size === 0) return;
     refreshSyncCacheScope();
     syncing = true;
 
-    const batch = dedupeSyncPayloads(syncQueue.splice(0));
+    const batch = syncQueue.drain();
     let syncedCount = 0;
     let lowValueSkippedCount = 0;
     let lowValueDeletedCount = 0;
@@ -313,25 +342,27 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
           continue;
         }
 
-        const requestScope = getDaemonCloudScope() ?? 'unconfigured';
+        const endingScope = endingScopes.get(payload);
+        const requestScope = endingScope ?? getDaemonCloudScope() ?? 'unconfigured';
         // Never throws: transport and logged-out errors come back as failures
         // and take the retry backoff below.
         const result = await attemptPlanSync(payload, {
-          syncPlan,
+          syncPlan: endingScope ? (plan) => syncPlan(plan, endingScope) : syncPlan,
           refreshToken: tryRefreshToken,
         });
 
         const responseScope = getDaemonCloudScope() ?? 'unconfigured';
         if (responseScope !== requestScope) {
           refreshSyncCacheScope();
-          pushToSyncQueue(payload);
+          if (endingScope) retryAttemptByPlanId.delete(payload.localPlanId);
+          else syncQueue.push(payload);
           continue;
         }
 
         if (!result.ok) {
           if (result.error?.includes('401')) {
             console.error('[agendex] session expired. Run `agendex login` to re-authenticate.');
-            syncQueue.length = 0;
+            syncQueue.clear();
             retryQueue.length = 0;
             break;
           }
@@ -347,8 +378,15 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
             continue;
           }
           failedCount++;
-          failedPayloads.push(payload);
           console.error(`[agendex] sync failed for "${payload.title}": ${result.error}`);
+          if (result.subscriptionRequired) {
+            // Hosted sync checks the account before reading any plan. Back off
+            // the remaining batch without caching it or delaying new arrivals.
+            const now = Date.now();
+            for (const pending of batch.slice(batchIndex)) scheduleSyncRetry(pending, now, true);
+            break;
+          }
+          failedPayloads.push(payload);
         } else {
           if (result.skippedLowValue) {
             lowValueSkippedCount++;
@@ -358,10 +396,14 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
           }
           syncCache[payload.localPlanId] = computePayloadHash(payload);
           retryAttemptByPlanId.delete(payload.localPlanId);
-          lastSyncedOrder.set(payload.localPlanId, {
-            updatedAt: payload.updatedAt,
-            sequence: payloadOrder.sequenceOf(payload),
-          });
+          const adjacentQueue =
+            batchIndex === batch.length - 1 && responseScope === syncCacheScope
+              ? syncQueue
+              : undefined;
+          lastSyncedOrder.set(
+            payload.localPlanId,
+            coalesceSyncSuccess(payload, result, payloadOrder.sequenceOf, adjacentQueue),
+          );
         }
       }
     } catch (err) {
@@ -373,11 +415,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       syncing = false;
     }
 
-    for (const payload of failedPayloads) {
-      const attempt = retryAttemptByPlanId.get(payload.localPlanId) ?? 0;
-      retryAttemptByPlanId.delete(payload.localPlanId);
-      scheduleSyncRetry(payload, attempt);
-    }
+    for (const payload of failedPayloads) scheduleSyncRetry(payload, Date.now());
 
     if (syncedCount > 0 || lowValueSkippedCount > 0 || failedCount > 0) {
       saveSyncCache(syncCache, { scope: syncCacheScope });
@@ -391,7 +429,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
         `[agendex] sync complete: ${syncedCount} synced${lowValueSuffix}, ${failedCount} failed`,
       );
     }
-    if (syncQueue.length > 0) processSyncQueue();
+    if (syncQueue.size > 0) processSyncQueue();
   }
 
   /**
@@ -414,7 +452,8 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     for (const [planId, lastPayload] of liveSessions) {
       if (livePayloads.has(planId)) continue;
       const endedPayload = buildEndedPlannotatorPayload(lastPayload);
-      pushToSyncQueue(endedPayload);
+      endingScopes.set(endedPayload, syncCacheScope);
+      syncQueue.push(endedPayload);
       liveSessions.delete(planId);
       queued = true;
       console.log(`[agendex] Plannotator session ended: ${endedPayload.title}`);
@@ -505,15 +544,20 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     }
 
     if (!writebackScopeIsCurrent(expectedScope)) return;
-    const ok = await requestChanges(job.localPlanId, {
-      action: job.action,
-      feedback: job.feedback,
-      revisedContent: job.revisedContent,
-      annotations: job.annotations,
-      source: job.source,
-      writebackId: job._id,
-      requestedAt: Date.now(),
-    });
+    // We queue the updated plan below. A store notification would hash every plan again.
+    const ok = await requestChanges(
+      job.localPlanId,
+      {
+        action: job.action,
+        feedback: job.feedback,
+        revisedContent: job.revisedContent,
+        annotations: job.annotations,
+        source: job.source,
+        writebackId: job._id,
+        requestedAt: Date.now(),
+      },
+      { notifyStore: false },
+    );
     if (!writebackScopeIsCurrent(expectedScope)) return;
 
     if (ok) {
@@ -527,16 +571,17 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
           hostname,
           syncIpAddress,
         );
-        pushToSyncQueue(updatedPayload);
+        syncQueue.push(updatedPayload);
         if (isLivePlannotatorPayload(updatedPayload)) {
           liveSessions.set(updatedPayload.localPlanId, updatedPayload);
         }
       }
       pendingWritebackReports.set(job._id, 'sent');
       persistPendingWritebackReports(expectedScope);
-      await reportPendingWriteback(job._id, expectedScope);
       if (!writebackScopeIsCurrent(expectedScope)) return;
+      // A slow or dropped status report must not stall the plan upload.
       processSyncQueue();
+      await reportPendingWriteback(job._id, expectedScope);
       return;
     }
 
@@ -578,10 +623,12 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       console.error('[agendex] failed to queue changed plans:', err);
     });
   };
+  // The batch already includes each file's changes. Don't also sync the whole store per file.
+  const watchPlanFiles = () => startWatching(onPlansFileChange, { notifyStore: false });
 
   options.registerCredentialUpdateHandler?.(() => {
     if (!refreshSyncCacheScope()) return;
-    void enqueueChangedPlans(getAll()).catch((err) => {
+    void enqueueChangedPlans(getAll(), true).catch((err) => {
       console.error('[agendex] failed to resync after cloud credentials changed:', err);
     });
   });
@@ -619,11 +666,11 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
   await scan();
 
   setOnPlansChanged((plans) => {
-    void enqueueChangedPlans(plans as Plan[]).catch((err) => {
+    void enqueueChangedPlans(plans, true).catch((err) => {
       console.error('[agendex] failed to sync plan store changes:', err);
     });
   });
-  startWatching(onPlansFileChange);
+  watchPlanFiles();
   options.onReady?.();
 
   refreshSyncCacheScope();
@@ -649,7 +696,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     } else {
       initialQueuedSyncable++;
     }
-    pushToSyncQueue(payload);
+    syncQueue.push(payload);
   }
 
   // Keep daemon cache bounded by removing plans no longer present locally.
@@ -699,7 +746,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     setInterval(() => {
       void (async () => {
         await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
-        await enqueueChangedPlans(getAll());
+        await enqueueChangedPlans(getAll(), true);
         await reconcileLivePlannotatorSessions(getAll());
       })().catch((err) => {
         console.error('[agendex] safety rescan failed:', err);
@@ -713,7 +760,7 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       if (nextKey === lastWatchPathKey) return;
       lastWatchPathKey = nextKey;
       console.log('[agendex] watch paths changed, refreshing file watchers...');
-      startWatching(onPlansFileChange);
+      watchPlanFiles();
     }, WATCHER_REFRESH_INTERVAL_MS);
   }
 
@@ -726,8 +773,10 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     // drops them once the PID is gone) and publish their "ended" state.
     setInterval(() => {
       void (async () => {
+        if (await canSkipPlannotatorSweep(SYNC_RESCAN_INTERVAL_MS, liveSessions.size, getAll()))
+          return;
         await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
-        await enqueueChangedPlans(getAll());
+        await enqueueChangedPlans(getAll(), true);
         await reconcileLivePlannotatorSessions(getAll());
       })().catch((err) => {
         console.error('[agendex] Plannotator liveness sweep failed:', err);
@@ -739,12 +788,8 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       setInterval(() => {
         if (pollingLiveSessions) return;
         pollingLiveSessions = true;
-        void (async () => {
-          if (!getAll().some((plan) => isLivePlannotatorMetadata(plan.metadata))) return;
-          await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
-          const refreshedLive = getAll().filter((plan) => isLivePlannotatorMetadata(plan.metadata));
-          await enqueueChangedPlans(refreshedLive);
-        })()
+        void refreshLivePlannotatorSessions()
+          .then(enqueueChangedPlans)
           .catch((err) => {
             console.error('[agendex] live session poll failed:', err);
           })
@@ -796,7 +841,7 @@ export async function startSupervisor(): Promise<void> {
   const restartTimes: number[] = [];
 
   while (!stopping) {
-    const workerArgs = [scriptPath, 'start', '--worker'];
+    const workerArgs = [scriptPath, 'start', '--worker', '--agendex-cli'];
     if (isDevMode()) workerArgs.push('--dev');
 
     workerProc = spawn(process.execPath, workerArgs, {

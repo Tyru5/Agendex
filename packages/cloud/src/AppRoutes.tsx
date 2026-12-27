@@ -83,7 +83,7 @@ type RouteChunks = {
   /** Chunks the route renders; awaited before the first paint of a direct visit. */
   render: readonly Chunk[];
   /** Chunks the route will likely need soon; fetched alongside, never awaited. */
-  prefetch?: readonly Chunk[];
+  prefetch?: () => readonly Chunk[];
   /**
    * Routes a visitor is likely to open next, fetched once the page is idle.
    * An in-app navigation to a route that is not loaded yet shows a Suspense
@@ -92,12 +92,23 @@ type RouteChunks = {
   next?: readonly Chunk[];
 };
 
-// Mirrors the <Switch> below. A path missing here still works; its chunks
-// just load on render instead of ahead of it.
 const PLAN_VIEWER: Chunk = { preload: preloadPlanViewer };
 const TO_LANDING: readonly Chunk[] = [LandingRoute];
 const TO_DASHBOARD: readonly Chunk[] = [AuthRuntime, PlanToaster, DashboardRoute];
 
+function shouldPrefetchPlanViewer(): boolean {
+  if (isDesktop() || new URLSearchParams(window.location.search).has('ott')) return true;
+  try {
+    // Better Auth's cross-domain cookie is only a hint. DashboardRoute still
+    // checks the session and starts the viewer on auth if we missed it here.
+    return hasToken() || !!localStorage.getItem('better-auth_cookie')?.includes('.session_token"');
+  } catch {
+    return false;
+  }
+}
+
+// Mirrors the <Switch> below. A path missing here still works; its chunks
+// just load on render instead of ahead of it.
 const ROUTE_CHUNKS: readonly RouteChunks[] = [
   {
     pattern: '/',
@@ -140,7 +151,7 @@ const ROUTE_CHUNKS: readonly RouteChunks[] = [
     authed: true,
     render: [DashboardRoute],
     // Signed-out visitors are redirected straight to the login page.
-    prefetch: [PLAN_VIEWER, AuthPage],
+    prefetch: () => (shouldPrefetchPlanViewer() ? [PLAN_VIEWER, AuthPage] : [AuthPage]),
     next: [SettingsPage],
   },
 ];
@@ -170,7 +181,7 @@ function findRoute(pathname: string): RouteChunks | undefined {
 export function preloadRoute(pathname: string): Promise<unknown> {
   const route = findRoute(pathname);
   if (!route) return Promise.resolve();
-  preloadComponents(route.prefetch ?? []);
+  preloadComponents(route.prefetch?.() ?? []);
   const render = route.authed ? [AuthRuntime, PlanToaster, ...route.render] : route.render;
   return Promise.all(render.map((chunk) => chunk.preload())).catch(() => undefined);
 }

@@ -31,6 +31,7 @@ import {
   type PlanSortBy,
   type PlanState,
   LazyPlanViewer,
+  preloadPlanViewer,
   FilePlanLookupContext,
   localFilePlanCounts,
   filePlanSearchQuery,
@@ -122,6 +123,7 @@ import { useSyncIndicator } from './hooks/useSyncIndicator.ts';
 import { useWorkspaceAccess } from './hooks/useWorkspaceAccess.ts';
 import { buildDashboardTourSteps } from './tour.ts';
 import { normalizeLocalDevUrl } from './lib/auth-client.ts';
+import { sortCloudPlans } from './lib/cloud-plan-sort.ts';
 import { findCloudCustomPlanSource, isConfiguredPlanSourcePath } from './lib/cloud-plan-sources.ts';
 import { planTagMembershipsById } from './lib/plan-tag-memberships.ts';
 import {
@@ -483,11 +485,7 @@ function useDashboardData(
     if (collectionOrder) {
       result = sortPlansByIdOrder(result, collectionOrder.planIds);
     } else if (mode === 'cloud') {
-      result = result.toSorted((a, b) => {
-        if (sortBy === 'title') return a.title.localeCompare(b.title);
-        const field = sortBy === 'createdAt' ? 'createdAt' : 'updatedAt';
-        return new Date(b[field]).getTime() - new Date(a[field]).getTime();
-      });
+      result = sortCloudPlans(result, sortBy);
     }
     return result;
   }, [
@@ -1383,7 +1381,17 @@ function useDashboardMain({
     plansComplete,
     watchRelatedPlanLinks,
   ]);
-  const cloudUsage = useQuery(api.cli.getUsage, mode === 'cloud' ? { days: 30 } : 'skip') as
+  const showCloudUsage =
+    mode === 'cloud' &&
+    !isWorkspaceAccessLoading &&
+    canAccessCloud &&
+    backendStatus !== 'checking' &&
+    backendStatus !== 'offline' &&
+    !briefOpen &&
+    !uploading &&
+    !creating &&
+    !selectedPlan;
+  const cloudUsage = useQuery(api.cli.getUsage, showCloudUsage ? { days: 30 } : 'skip') as
     | UsageSummary
     | null
     | undefined;
@@ -3449,6 +3457,9 @@ export function DashboardRoute() {
     ? desktopHasCloudToken && convexAuth.isAuthenticated
     : isAuthenticated;
   const routeLoading = desktop ? desktopAuthLoading : isLoading;
+  useEffect(() => {
+    if (routeAuthenticated) void preloadPlanViewer();
+  }, [routeAuthenticated]);
   const avatars = useQuery(api.agentAvatars.listMyAgentAvatars, routeAuthenticated ? {} : 'skip');
   const { needsOnboarding, onboardingResolved } = useSubscription({
     enabled: !routeLoading && routeAuthenticated,

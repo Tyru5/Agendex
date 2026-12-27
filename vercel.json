@@ -1,5 +1,5 @@
 {
-  "buildCommand": "cd packages/cloud && bunx convex deploy --cmd 'cd ../.. && bun run build:cloud'",
+  "buildCommand": "cd packages/cloud && bunx convex deploy --cmd 'bunx --bun vite build'",
   "outputDirectory": "packages/cloud/dist",
   "installCommand": "bun install",
   "git": {

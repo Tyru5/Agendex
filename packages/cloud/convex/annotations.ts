@@ -49,7 +49,7 @@ async function requirePlanReadAccess(
   if (!plan) throw new ConvexError('Plan not found');
 
   if (plan.ownerId === user._id) {
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
     return { user, isOwner: true };
   }
 

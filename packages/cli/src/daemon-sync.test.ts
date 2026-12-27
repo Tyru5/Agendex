@@ -4,7 +4,8 @@ import { computePayloadHash } from './sync-cache.ts';
 import {
   attemptPlanSync,
   createSyncPayloadOrder,
-  dedupeSyncPayloads,
+  createSyncQueue,
+  createSyncRetry,
   filterPayloadsNeedingSync,
   nextRetryDelayMs,
   parseEnvMs,
@@ -22,14 +23,45 @@ function payload(overrides: Partial<SyncPlanPayload> = {}): SyncPlanPayload {
   };
 }
 
-test('dedupeSyncPayloads keeps the latest payload per localPlanId', () => {
-  const first = payload({ content: '# v1' });
-  const second = payload({ content: '# v2' });
-  const third = payload({ localPlanId: 'plan-2', content: '# other' });
+test('sync queue keeps first insertion order and drains only the newest edit per plan', () => {
+  const queue = createSyncQueue(createSyncPayloadOrder());
+  const other = payload({ localPlanId: 'plan-2', content: '# edited' });
+  const newest = payload({ updatedAt: 102 });
+  queue.push(payload({ updatedAt: 100 }));
+  queue.push(payload({ localPlanId: 'plan-2' }));
+  queue.push(other);
+  queue.push(newest);
+  queue.push(payload({ updatedAt: 101 }));
 
-  const deduped = dedupeSyncPayloads([first, second, third]);
-  expect(deduped).toHaveLength(2);
-  expect(deduped.find((p) => p.localPlanId === 'plan-1')?.content).toBe('# v2');
+  expect(queue.size).toBe(2);
+  expect(queue.drain()).toEqual([newest, other]);
+  expect(queue.size).toBe(0);
+});
+
+test('an equal-timestamp retry cannot replace a newer metadata edit in the next batch', () => {
+  const queue = createSyncQueue(createSyncPayloadOrder());
+  const failed = payload({ updatedAt: 100 });
+  const restored = payload({ updatedAt: 100, metadata: { planValueOverride: 'manual' } });
+  queue.push(failed);
+  const inFlight = queue.drain();
+
+  queue.push(payload({ updatedAt: 100 }));
+  queue.push(restored);
+  queue.push(failed);
+  expect(inFlight).toEqual([failed]);
+  expect(queue.drain()).toEqual([restored]);
+});
+
+test('clearing the sync queue discards pending work without changing the in-flight batch', () => {
+  const queue = createSyncQueue(createSyncPayloadOrder());
+  const first = payload();
+  queue.push(first);
+  const inFlight = queue.drain();
+  queue.push(payload({ content: '# pending' }));
+  queue.clear();
+
+  expect(queue.drain()).toEqual([]);
+  expect(inFlight).toEqual([first]);
 });
 
 test('filterPayloadsNeedingSync skips unchanged hashes', () => {
@@ -71,6 +103,33 @@ test('nextRetryDelayMs returns backoff steps then undefined', () => {
   expect(nextRetryDelayMs(3)).toBeUndefined();
 });
 
+test('a subscription denial keeps each plan on its own retry step', () => {
+  const plan = payload();
+  for (const [attempt, delay] of [2000, 8000, 30000].entries()) {
+    expect(createSyncRetry(plan, attempt, 100, true)).toEqual({
+      payload: plan,
+      attempt: attempt + 1,
+      retryAt: 100 + delay,
+    });
+  }
+  expect(createSyncRetry(plan, 3, 100, true)).toBeUndefined();
+});
+
+test('an ended session gets just one extra subscription retry, never another retry cycle', () => {
+  const ended = payload({
+    metadata: { plannotator: { kind: 'live-session', liveness: 'ended', endedAt: 20 } },
+  });
+  expect(createSyncRetry(ended, 3, 100)).toBeUndefined();
+  const last = createSyncRetry(ended, 3, 100, true);
+  expect(last).toEqual({
+    payload: ended,
+    attempt: 4,
+    retryAt: 60100,
+  });
+  if (!last) throw new Error('Missing final retry');
+  expect(createSyncRetry(ended, last.attempt, last.retryAt, true)).toBeUndefined();
+});
+
 test('sync order lets metadata-only changes with the same updatedAt supersede older payloads', () => {
   const order = createSyncPayloadOrder();
   const synced = payload({ updatedAt: 100, metadata: { planValue: 'low' } });
@@ -110,8 +169,6 @@ test('attemptPlanSync reports a throwing sync as a failure so it takes the retry
     }),
   ).resolves.toMatchObject({ ok: false, error: expect.stringContaining('Not logged in') });
   expect(refreshes).toBe(0);
-  // The backoff schedule those failures enter is bounded, never immediate.
-  expect(nextRetryDelayMs(0)).toBeGreaterThan(0);
 });
 
 test('attemptPlanSync refreshes once on 401 and retries', async () => {

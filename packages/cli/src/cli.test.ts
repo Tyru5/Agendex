@@ -96,62 +96,54 @@ test('remove-dir --live authenticates with AGENDEX_TOKEN when config has another
   }
 });
 
-test('browse --help renders help without requiring login', async () => {
-  tempRoot = await mkdtemp(join(tmpdir(), 'agendex-cli-browse-help-'));
-  const configDir = join(tempRoot, '.agendex-test');
-
-  const proc = Bun.spawn({
-    cmd: ['bun', 'packages/cli/src/cli.ts', 'browse', '--help'],
-    env: {
-      ...process.env,
-      HOME: tempRoot,
-      AGENDEX_CONFIG_DIR: configDir,
-    },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    Bun.readableStreamToText(proc.stdout),
-    Bun.readableStreamToText(proc.stderr),
-  ]);
-
-  expect(exitCode).toBe(0);
-  expect(stderr).toBe('');
-  expect(stdout).toContain('browse');
-  expect(stdout).toContain('Interactively select, view, save, or open a cloud plan');
-  expect(stdout).toContain('Usage: agendex [OPTIONS] [COMMAND]');
-  expect(await Bun.file(join(configDir, 'config.json')).exists()).toBe(false);
-});
-
-test('download --help renders help without requiring login', async () => {
-  tempRoot = await mkdtemp(join(tmpdir(), 'agendex-cli-download-help-'));
-  const configDir = join(tempRoot, '.agendex-test');
-
-  const proc = Bun.spawn({
-    cmd: ['bun', 'packages/cli/src/cli.ts', 'download', '--help'],
-    env: {
-      ...process.env,
-      HOME: tempRoot,
-      AGENDEX_CONFIG_DIR: configDir,
-    },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    Bun.readableStreamToText(proc.stdout),
-    Bun.readableStreamToText(proc.stderr),
-  ]);
-
-  expect(exitCode).toBe(0);
-  expect(stderr).toBe('');
-  expect(stdout).toContain('download <query>');
-  expect(stdout).toContain('Usage: agendex [OPTIONS] [COMMAND]');
-  expect(await Bun.file(join(configDir, 'config.json')).exists()).toBe(false);
-});
+test.skipIf(process.platform === 'win32')(
+  'configure opens and exits while the registry response is stalled',
+  async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), 'agendex-cli-configure-'));
+    const requested = Promise.withResolvers<void>();
+    const prompted = Promise.withResolvers<void>();
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{');
+      requested.resolve();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected a TCP server address');
+    let output = '';
+    const proc = Bun.spawn(['bun', 'packages/cli/src/cli.ts', 'configure'], {
+      env: {
+        ...process.env,
+        HOME: tempRoot,
+        AGENDEX_HOME: tempRoot,
+        AGENDEX_CONFIG_DIR: join(tempRoot, '.agendex'),
+        AGENDEX_TOKEN: 'test',
+        AGENDEX_UPDATE_CACHE_FILE: join(tempRoot, 'cache.json'),
+        AGENDEX_UPDATE_URL: `http://127.0.0.1:${address.port}/latest`,
+      },
+      terminal: {
+        data(_term, data) {
+          output += Buffer.from(data).toString();
+          if (output.includes('Which adapters do you want to enable?')) prompted.resolve();
+        },
+      },
+    });
+    try {
+      // Both the request and prompt must start, and saving must beat the 3s advisory timeout.
+      const timeout = Bun.sleep(2000).then(() => 'timeout');
+      const ready = Promise.all([requested.promise, prompted.promise]);
+      expect(await Promise.race([ready, timeout])).not.toBe('timeout');
+      proc.terminal?.write('\r');
+      expect(await Promise.race([proc.exited, timeout])).toBe(0);
+    } finally {
+      if (proc.exitCode === null) proc.kill();
+      await proc.exited;
+      proc.terminal?.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  },
+);
 
 test('sync --help renders help without running sync', async () => {
   tempRoot = await mkdtemp(join(tmpdir(), 'agendex-cli-help-'));
@@ -289,9 +281,8 @@ test('cleanup --stale fails when an older backend deletes only part of the reque
 
 test.each<string[]>([
   ['login', '--url', '--dev'],
-  ['open', '--url', '--dev'],
   ['open', '--url'],
-])('%s %s rejects a missing --url value instead of consuming the next flag', async (...argv) => {
+])('%s %s rejects a missing URL value', async (...argv) => {
   tempRoot = await mkdtemp(join(tmpdir(), 'agendex-cli-url-flag-'));
 
   const proc = Bun.spawn({

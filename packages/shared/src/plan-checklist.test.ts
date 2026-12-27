@@ -17,6 +17,41 @@ test('extractPlanChecklist reads markdown tasks and cleans the next step', () =>
   });
 });
 
+test('links are not tasks, and checked-only plans still count toward progress', () => {
+  const prose = 'See [release notes](./notes.md)';
+  expect(extractPlanChecklist(prose)).toStrictEqual({
+    total: 0,
+    completed: 0,
+    remaining: 0,
+    nextStep: undefined,
+  });
+  expect(extractPlanChecklist(`- [X] ${prose}`).completed).toBe(1);
+  expect(uncheckedPlanTasks(`- [X] ${prose}`)).toEqual([]);
+});
+
+test('tasks allow cross-line separators but trim labels at each line ending', () => {
+  const content =
+    '# Plan\n\n\u00a01)\r\n[ ]\r\n Check `src`  \r+ [x] ok\u2028* [X] ready\u2029- [ ] later\t';
+  expect(extractPlanChecklist(content)).toEqual({
+    total: 4,
+    completed: 2,
+    remaining: 2,
+    nextStep: 'Check src',
+  });
+  expect(uncheckedPlanTasks(content)).toEqual(['Check `src`', 'later']);
+});
+
+test('only unchecked task extraction skips fenced examples', () => {
+  const content = '~~~md\n- [ ] example\n~~~\n- [x] done';
+  expect(extractPlanChecklist(content)).toEqual({
+    total: 2,
+    completed: 1,
+    remaining: 1,
+    nextStep: 'example',
+  });
+  expect(uncheckedPlanTasks(content)).toEqual([]);
+});
+
 test('uncheckedPlanTasks keeps task Markdown and skips fenced examples', () => {
   expect(
     uncheckedPlanTasks(`

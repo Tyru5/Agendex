@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import * as fs from 'node:fs/promises';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,7 +59,7 @@ test('Continue indexes only explicit Plan-mode assistant output', async () => {
   expect(plans[0]?.metadata.planRevisionCount).toBe(2);
 });
 
-test('Continue rejects ordinary transcripts without plan evidence', async () => {
+test('Continue skips the session index for ordinary transcripts', async () => {
   tempRoot = await mkdtemp(join(tmpdir(), 'agendex-continue-non-plan-'));
   process.env.HOME = tempRoot;
   const sessionsDir = join(tempRoot, '.continue', 'sessions');
@@ -69,7 +70,33 @@ test('Continue rejects ordinary transcripts without plan evidence', async () => 
     JSON.stringify({ history: [{ role: 'assistant', content: '# Looks plan-like' }] }),
   );
 
-  expect(await continueIdeAdapter.parse(sessionPath)).toEqual([]);
+  const reads = spyOn(fs, 'readFile');
+  try {
+    expect(await continueIdeAdapter.parse(sessionPath)).toEqual([]);
+    expect(reads.mock.calls.map(([path]) => path)).toEqual([sessionPath]);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+test('Continue refreshes metadata for an unchanged direct plan', async () => {
+  tempRoot = await mkdtemp(join(tmpdir(), 'agendex-continue-metadata-'));
+  process.env.HOME = tempRoot;
+  const sessionsDir = join(tempRoot, '.continue', 'sessions');
+  await mkdir(sessionsDir, { recursive: true });
+  const sessionPath = join(sessionsDir, 'session-1.json');
+  await writeFile(sessionPath, JSON.stringify({ plan: '# Ship' }));
+
+  for (const title of ['Draft', 'Ready']) {
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify([{ sessionId: 'session-1', title, workspaceDirectory: `/work/${title}` }]),
+    );
+    const [plan] = await continueIdeAdapter.parse(sessionPath);
+    expect(plan?.content).toBe('# Ship');
+    expect(plan?.title).toBe(title);
+    expect(plan?.workspace).toBe(`/work/${title}`);
+  }
 });
 
 test('OpenCode indexes the latest assistant text emitted by the Plan agent', async () => {
@@ -155,6 +182,7 @@ test('OpenCode filters plan text in SQLite and tolerates malformed rows', async 
     CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
       time_created INTEGER NOT NULL, data TEXT NOT NULL);
     CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE INDEX part_message_id_id_idx ON part(message_id, id);
   `);
   const insertSession = database.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?)');
   const insertMessage = database.prepare('INSERT INTO message VALUES (?, ?, ?, ?)');
@@ -168,6 +196,8 @@ test('OpenCode filters plan text in SQLite and tolerates malformed rows', async 
   insertPart.run('p3', 'm1', JSON.stringify({ type: 'text', text: 'skipped', ignored: true }));
   insertPart.run('p4', 'm1', JSON.stringify({ type: 'text', text: 42 }));
   insertPart.run('p5', 'm1', '{not json');
+  // A newer message without parts must not displace the last complete plan.
+  insertMessage.run('pending', 's1', 1750, JSON.stringify({ role: 'assistant', agent: 'plan' }));
   // A malformed message and a huge tool output must not break or bloat the parse.
   insertMessage.run('m2', 's2', 1500, '{not json');
   insertPart.run('p6', 'm2', JSON.stringify({ type: 'text', text: 'orphan' }));

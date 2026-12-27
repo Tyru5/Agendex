@@ -2,9 +2,9 @@ import { existsSync, type FSWatcher, watch } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { getActiveAdapters } from '../adapters/registry.ts';
 import {
-  discoverProjectPlanDirs,
   getCustomPlanDirs,
   pathsOverlapFilesystemTree,
+  projectPlanDirsForAdapters,
   rescanFile,
 } from './plan-service.ts';
 
@@ -28,7 +28,7 @@ const activeWatchers = new Map<string, FSWatcher>();
 // Watchers survive a refresh, so their listener resolves the matcher through
 // this map rather than capturing one adapter instance for its whole lifetime.
 const activeTargets = new Map<string, WatchTarget>();
-let notifyPlansChanged: ChangeCallback | undefined;
+let subscription: { onChange: ChangeCallback; notifyStore: boolean } | undefined;
 
 function clearPendingRescan() {
   if (debounceTimer) {
@@ -96,10 +96,15 @@ function flushPendingRescan() {
   void (async () => {
     let allPlans: unknown[] = [];
     for (const file of files) {
-      const plans = await rescanFile(file);
-      allPlans = allPlans.concat(plans);
+      try {
+        const plans = await rescanFile(file, { notifyStore: subscription?.notifyStore });
+        allPlans = allPlans.concat(plans);
+      } catch (err) {
+        // A failed source must not prevent delivery of the other changes in this batch.
+        console.error(`[agendex] failed to rescan ${file}:`, err);
+      }
     }
-    notifyPlansChanged?.(allPlans);
+    subscription?.onChange(allPlans);
   })().catch((err) => {
     console.error('[agendex] failed to rescan changed plan files:', err);
   });
@@ -159,7 +164,8 @@ function collectWatchTargets(refreshDiscovered: boolean): WatchTarget[] {
     }
   }
 
-  for (const { dir, agent } of discoverProjectPlanDirs({ useCache: !refreshDiscovered })) {
+  const discovered = projectPlanDirsForAdapters(adapters, { useCache: !refreshDiscovered });
+  for (const { dir, agent } of discovered) {
     if (watchedPaths.has(resolve(dir))) continue;
     const adapter = adapters.find((a) => a.agent === agent);
     if (!adapter) continue;
@@ -198,9 +204,10 @@ function collectWatchTargets(refreshDiscovered: boolean): WatchTarget[] {
  * Attaches watchers for the current plan sources. Safe to call repeatedly:
  * watchers for unchanged sources are reused so a refresh does not pay the
  * per-watcher teardown cost described in closeWatcher.
+ * Consumers handling the batch themselves can skip per-file store snapshots.
  */
-export function startWatching(onChange?: ChangeCallback) {
-  notifyPlansChanged = onChange;
+export function startWatching(onChange?: ChangeCallback, { notifyStore = true } = {}) {
+  subscription = onChange ? { onChange, notifyStore } : undefined;
   const targets = collectWatchTargets(true);
   const desired = new Map(targets.map((target) => [target.key, target]));
 
@@ -230,7 +237,7 @@ export function startWatching(onChange?: ChangeCallback) {
  */
 export function stopWatchingForShutdown() {
   clearPendingRescan();
-  notifyPlansChanged = undefined;
+  subscription = undefined;
   for (const [key, watcher] of activeWatchers) {
     abandonWatcher(watcher, activeTargets.get(key)?.dir ?? key);
   }

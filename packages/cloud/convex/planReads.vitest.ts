@@ -344,7 +344,7 @@ test('CLI sync after a rename uses the live version even with a stale caller cou
     format: 'markdown',
     existingId: planId,
     existingVersion: 1,
-    updatedAt: 4000,
+    updatedAt: Date.now() + 1000,
   });
   expect((await t.run((ctx) => ctx.db.get(planId)))?.version).toBe(3);
   const versions = await t.run((ctx) =>

@@ -248,11 +248,19 @@ export function createMcpToolHandlers(providers: McpToolProviders): McpToolHandl
     );
   }
 
-  function filterPlans(plans: readonly Plan[], scope: McpScope, agent: string | undefined): Plan[] {
+  function filterPlans(
+    plans: readonly Plan[],
+    scope: McpScope,
+    agent: string | undefined,
+    sinceMs?: number,
+  ): Plan[] {
     const requestedAgent = agent?.trim();
+    // Skip repo and path lookups for plans already excluded by the request.
     return plans.filter(
       (plan) =>
-        inScope(plan, scope) && (!requestedAgent || planAgentsMatch(plan.agent, requestedAgent)),
+        (sinceMs === undefined || plan.updatedAt.getTime() >= sinceMs) &&
+        (!requestedAgent || planAgentsMatch(plan.agent, requestedAgent)) &&
+        inScope(plan, scope),
     );
   }
 
@@ -362,9 +370,9 @@ export function createMcpToolHandlers(providers: McpToolProviders): McpToolHandl
         }
       }
       const scope = resolveScope(input.workspace);
-      const plans = filterPlans(await providers.plans(), scope, input.agent)
-        .filter((plan) => sinceMs === undefined || plan.updatedAt.getTime() >= sinceMs)
-        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+      const plans = filterPlans(await providers.plans(), scope, input.agent, sinceMs).sort(
+        (a, b) => b.updatedAt.getTime() - a.updatedAt.getTime(),
+      );
       const page = plans.slice(0, clampLimit(input.limit));
       const receipts = await receiptsFor(page);
       return toolResult({

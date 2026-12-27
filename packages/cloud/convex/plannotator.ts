@@ -16,7 +16,7 @@ import {
   createPlanReadBudget,
   takeLiveByContinuityKeys,
   takeNewestByContinuityKeys,
-  takeNewestOwnerPlansFromBudget,
+  takeOwnerPlansForLiveFallback,
 } from './ownerPlanScan';
 import { requireSubscription } from './entitlements';
 import { plannotatorWritebackValidator } from './validators';
@@ -199,17 +199,17 @@ async function findCurrentLivePlannotatorPlan(
 
   // Last resort: when nothing was found via pointers or the continuity-key index,
   // scan the owner's recent plans for a live row that shares any candidate key.
-  // The index only stores each row's canonical key, so a replacement indexed
+  // The continuity index only stores the canonical key, so a replacement indexed
   // under `source:` is invisible to a lookup by an ended row's `path:` key — the
   // scan recovers that link.
   if (deepScan && liveCandidates.length === 0) {
-    const ownerPlans = await takeNewestOwnerPlansFromBudget(ctx, ownerId, budget);
+    const couldAddMatch = (row: Doc<'plans'>) =>
+      !seen.has(row._id) &&
+      planHasLivePlannotatorMetadata(row) &&
+      plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey));
+    const ownerPlans = await takeOwnerPlansForLiveFallback(ctx, ownerId, budget, couldAddMatch);
     for (const row of ownerPlans) {
-      if (seen.has(row._id)) continue;
-      seen.add(row._id);
-      if (!planHasLivePlannotatorMetadata(row)) continue;
-      if (!plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey))) continue;
-      liveCandidates.push(row);
+      if (couldAddMatch(row)) liveCandidates.push(row);
     }
   }
 
@@ -556,6 +556,7 @@ export const pollPendingWritebacks = internalQuery({
 
 export const markExpiredWritebacks = internalMutation({
   args: { ownerId: v.string(), now: v.number() },
+  returns: v.object({ expired: v.number(), pendingRowsRead: v.number() }),
   handler: async (ctx, args) => {
     const pending = await ctx.db
       .query('plannotatorWritebacks')
@@ -573,7 +574,7 @@ export const markExpiredWritebacks = internalMutation({
       await reopenWritebackAnnotations(ctx, row.annotationIds, row._id, args.now);
       expired++;
     }
-    return { expired };
+    return { expired, pendingRowsRead: pending.length };
   },
 });
 

@@ -12,6 +12,7 @@ import {
   type PlanDownloadLookupCandidate,
 } from '@agendex/shared/plan-download-lookup';
 import { computePlanSyncIdentity, exactDuplicateKey } from '@agendex/shared/plan-sync-identity';
+import { cliSyncPayloadSizeError } from '@agendex/shared/plan-sync-limits';
 import type { UsageSummary } from '@agendex/shared';
 import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
@@ -40,7 +41,7 @@ import {
   createPlanReadBudget,
   takeLiveByContinuityKeys,
   takeNewestByContinuityKeys,
-  takeNewestOwnerPlansFromBudget,
+  takeOwnerPlansForLiveFallback,
 } from './ownerPlanScan';
 import {
   plannotatorContinuityKey,
@@ -50,6 +51,7 @@ import {
 import { stripLocalIpFromMetadata } from './privacy';
 import { resolvePublishedPlansOwnerId } from './plans';
 import { hasActiveSubscriptionForUserId } from './subscriptions';
+import schema from './schema';
 
 const DAEMON_HEARTBEAT_RETENTION_MS = 7 * 86_400_000;
 const DAEMON_HEARTBEAT_CLEANUP_INTERVAL_MS = 6 * 3_600_000;
@@ -57,11 +59,13 @@ const DAEMON_HEARTBEAT_CLEANUP_INTERVAL_MS = 6 * 3_600_000;
 const DAEMON_HEARTBEAT_CLEANUP_BATCH = 20;
 const MAX_USAGE_SNAPSHOT_BYTES = 512_000;
 const USAGE_WINDOW_KEYS = new Set(['1', '7', '30', '90']);
-// Convex documents are capped at 1 MiB; plans and their version snapshots
-// store content + title + metadata together, so keep the sum well under it.
-export const MAX_SYNC_CONTENT_BYTES = 900_000;
-export const MAX_SYNC_TITLE_LENGTH = 1_000;
-export const MAX_SYNC_METADATA_BYTES = 64_000;
+
+export {
+  cliSyncPayloadSizeError,
+  MAX_SYNC_CONTENT_BYTES,
+  MAX_SYNC_TITLE_LENGTH,
+  MAX_SYNC_METADATA_BYTES,
+} from '@agendex/shared/plan-sync-limits';
 
 const usageAgentValidator = v.union(
   v.literal('claude-code'),
@@ -905,10 +909,7 @@ async function markSupersededPlannotatorSessions(
   // legacy rows synced before that column existed are indexed under
   // `undefined`, and rows whose local identity changed may be indexed under a
   // different fallback key (e.g. `path:` before a stable `source:` existed).
-  // A newest-first owner scan covers those; live sessions being superseded are
-  // recent, so its cap only excludes old plans. Both reads share one byte
-  // budget (every plan doc carries its full content) and run newest first, so
-  // ended sessions piling up under a key cannot hide the live one.
+  // A newest-first owner scan covers those, sharing the keyed reads' budget.
   const budget = createPlanReadBudget();
   const candidates = new Map<Id<'plans'>, Doc<'plans'>>();
   // Rows flagged live come first, so ended rows can never crowd them out.
@@ -918,22 +919,27 @@ async function markSupersededPlannotatorSessions(
   for (const plan of await takeNewestByContinuityKeys(ctx, ownerId, candidateKeys, budget)) {
     candidates.set(plan._id, plan);
   }
-  // If the indexed rows used up the budget, the fallback is skipped: rows under
-  // a legacy or empty key are then left for a later sync to supersede.
-  for (const plan of await takeNewestOwnerPlansFromBudget(ctx, ownerId, budget)) {
-    candidates.set(plan._id, plan);
-  }
-
-  for (const plan of candidates.values()) {
-    if (plan._id === canonicalPlanId || plan.localPlanId === canonicalLocalPlanId) continue;
-    if (!isLivePlannotatorMetadata(plan.metadata)) continue;
+  const shouldSupersede = (plan: Doc<'plans'>): boolean => {
+    if (plan._id === canonicalPlanId || plan.localPlanId === canonicalLocalPlanId) return false;
+    if (!isLivePlannotatorMetadata(plan.metadata)) return false;
     // Supersede when the two rows share ANY continuity identifier, not just when
     // the scanned row's canonical key is in the new candidate set. This catches
     // a session whose local identity changed across an upgrade (e.g. the old row
     // is `source:`/`path:`-keyed and the new row only shares a `path:`/`source:`
     // fallback) without requiring both rows to agree on the top-priority key.
     const planKeys = plannotatorContinuityKeys(plan.metadata, plan.filePath);
-    if (!planKeys.some((planKey) => candidateKeys.has(planKey))) continue;
+    return planKeys.some((planKey) => candidateKeys.has(planKey));
+  };
+  const fallback = await takeOwnerPlansForLiveFallback(
+    ctx,
+    ownerId,
+    budget,
+    (plan) => !candidates.has(plan._id) && shouldSupersede(plan),
+  );
+  for (const plan of fallback) candidates.set(plan._id, plan);
+
+  for (const plan of candidates.values()) {
+    if (!shouldSupersede(plan)) continue;
 
     const planMetadata = isRecord(plan.metadata) ? plan.metadata : {};
     const plannotator = getPlannotatorMetadata(plan.metadata) ?? {};
@@ -1009,20 +1015,12 @@ interface HeartbeatDevice {
   platform: string | null;
 }
 
-function collectDevices(
-  heartbeats: Array<{
-    _id: Id<'daemonHeartbeats'>;
-    lastSeenAt: number;
-    deviceId?: string;
-    hostname?: string;
-    ipAddress?: string;
-    startedAtMs?: number;
-    pid?: number;
-    launcher?: 'cli' | 'desktop';
-    platform?: string;
-  }>,
-): HeartbeatDevice[] {
+async function collectDevices(
+  ctx: Pick<QueryCtx, 'db'>,
+  ownerId: string,
+): Promise<HeartbeatDevice[]> {
   const cutoff = Date.now() - DAEMON_HEARTBEAT_RETENTION_MS;
+  const heartbeats = await readRecentHeartbeats(ctx, ownerId, cutoff);
   return heartbeats
     .filter((hb) => hb.lastSeenAt >= cutoff)
     .map((hb) => ({
@@ -1038,51 +1036,74 @@ function collectDevices(
     }));
 }
 
-export const findPlanByOwnerAndLocalId = internalQuery({
-  args: { ownerId: v.string(), localPlanId: v.string() },
+export const lookupPlanForSync = internalQuery({
+  args: {
+    ownerId: v.string(),
+    localPlanId: v.string(),
+    syncIdentityKey: v.optional(v.string()),
+    plannotatorContinuityKey: v.optional(v.string()),
+    agent: v.string(),
+    title: v.string(),
+    contentHash: v.string(),
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      ...schema.tables.plans.validator.fields,
+      _id: v.id('plans'),
+      _creationTime: v.number(),
+    }),
+  ),
   handler: async (ctx, args) => {
-    return await ctx.db
+    const localMatch = await ctx.db
       .query('plans')
       .withIndex('by_owner_localPlanId', (q) =>
         q.eq('ownerId', args.ownerId).eq('localPlanId', args.localPlanId),
       )
       .first();
-  },
-});
+    if (localMatch) return localMatch;
 
-export const findPlanByOwnerAndSyncIdentityKey = internalQuery({
-  args: { ownerId: v.string(), syncIdentityKey: v.string() },
-  handler: async (ctx, args) => {
-    return await ctx.db
-      .query('plans')
-      .withIndex('by_owner_syncIdentityKey', (q) =>
-        q.eq('ownerId', args.ownerId).eq('syncIdentityKey', args.syncIdentityKey),
-      )
-      .first();
-  },
-});
+    if (args.syncIdentityKey) {
+      const identityMatch = await ctx.db
+        .query('plans')
+        .withIndex('by_owner_syncIdentityKey', (q) =>
+          q.eq('ownerId', args.ownerId).eq('syncIdentityKey', args.syncIdentityKey),
+        )
+        .first();
+      if (identityMatch) return identityMatch;
+    }
 
-export const findPlanByOwnerAndPlannotatorContinuityKey = internalQuery({
-  args: { ownerId: v.string(), plannotatorContinuityKey: v.string() },
-  handler: async (ctx, args) => {
-    return await ctx.db
-      .query('plans')
-      .withIndex('by_owner_plannotatorContinuityKey', (q) =>
-        q.eq('ownerId', args.ownerId).eq('plannotatorContinuityKey', args.plannotatorContinuityKey),
-      )
-      .first();
-  },
-});
+    if (args.plannotatorContinuityKey) {
+      const continuityMatch = await ctx.db
+        .query('plans')
+        .withIndex('by_owner_plannotatorContinuityKey', (q) =>
+          q
+            .eq('ownerId', args.ownerId)
+            .eq('plannotatorContinuityKey', args.plannotatorContinuityKey),
+        )
+        .first();
+      if (continuityMatch) return continuityMatch;
+    }
 
-export const findPlansByOwnerAndContentHash = internalQuery({
-  args: { ownerId: v.string(), contentHash: v.string() },
-  handler: async (ctx, args) => {
-    return await ctx.db
+    const exactKey = exactDuplicateKey(args);
+    const candidates = await ctx.db
       .query('plans')
       .withIndex('by_owner_contentHash', (q) =>
         q.eq('ownerId', args.ownerId).eq('contentHash', args.contentHash),
       )
+      .order('asc')
       .take(25);
+    return (
+      candidates.find(
+        (candidate) =>
+          candidate.contentHash &&
+          exactDuplicateKey({
+            agent: candidate.agent,
+            title: candidate.title,
+            contentHash: candidate.contentHash,
+          }) === exactKey,
+      ) ?? null
+    );
   },
 });
 
@@ -1108,6 +1129,7 @@ export const patchPlanSyncIdentity = internalMutation({
     }
     const plan = await ctx.db.get(args.planId);
     if (!plan || plan.ownerId !== args.ownerId) return false;
+    if (args.updatedAt !== undefined && args.updatedAt < plan.updatedAt) return false;
 
     await ctx.db.patch(args.planId, {
       ...(plan.localPlanId ? {} : { localPlanId: args.localPlanId }),
@@ -1175,17 +1197,14 @@ export const upsertPlan = internalMutation({
           q.eq('ownerId', args.ownerId).eq('localPlanId', args.localPlanId),
         )
         .first();
-      // The racing request already wrote newer content: keep it, like the
-      // `sync` action's stale check does for rows it found up front.
-      if (raced && args.updatedAt !== undefined && args.updatedAt < raced.updatedAt) {
-        return raced._id;
-      }
       existingId = raced?._id;
     }
 
     if (existingId) {
       const existing = await ctx.db.get(existingId);
       if (!existing || existing.ownerId !== args.ownerId) throw new ConvexError('Plan not found');
+      // The HTTP lookup may predate another upload, even when it found this ID.
+      if (args.updatedAt !== undefined && args.updatedAt < existing.updatedAt) return existingId;
       const contentChanged = planContentChanged(existing, args);
 
       // Non-content field updates (path/workspace/identity) still patch the
@@ -1362,49 +1381,6 @@ export const hasUserSubscription = internalQuery({
   },
 });
 
-/**
- * Returns a client-facing error when a sync payload would not fit in a Convex
- * document, or null when it is within limits. Content and metadata are
- * measured in UTF-8 bytes because that is how Convex sizes documents.
- */
-export function cliSyncPayloadSizeError(body: {
-  title: string;
-  content: string;
-  metadata?: unknown;
-}): { error: string; field: 'content' | 'title' | 'metadata'; limit: number } | null {
-  const encoder = new TextEncoder();
-  if (encoder.encode(body.content).byteLength > MAX_SYNC_CONTENT_BYTES) {
-    return {
-      error: `Plan content exceeds the ${MAX_SYNC_CONTENT_BYTES}-byte sync limit`,
-      field: 'content',
-      limit: MAX_SYNC_CONTENT_BYTES,
-    };
-  }
-  if (body.title.length > MAX_SYNC_TITLE_LENGTH) {
-    return {
-      error: `Plan title exceeds the ${MAX_SYNC_TITLE_LENGTH}-character sync limit`,
-      field: 'title',
-      limit: MAX_SYNC_TITLE_LENGTH,
-    };
-  }
-  if (body.metadata !== undefined) {
-    let metadataBytes: number;
-    try {
-      metadataBytes = encoder.encode(JSON.stringify(body.metadata) ?? '').byteLength;
-    } catch {
-      metadataBytes = Number.POSITIVE_INFINITY;
-    }
-    if (metadataBytes > MAX_SYNC_METADATA_BYTES) {
-      return {
-        error: `Plan metadata exceeds the ${MAX_SYNC_METADATA_BYTES}-byte sync limit`,
-        field: 'metadata',
-        limit: MAX_SYNC_METADATA_BYTES,
-      };
-    }
-  }
-  return null;
-}
-
 export const sync = httpAction(async (ctx, request) => {
   if (request.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed' }, 405);
@@ -1423,9 +1399,6 @@ export const sync = httpAction(async (ctx, request) => {
     }
 
     const body = await request.json();
-    const privacyPreferences = await ctx.runQuery(internal.account.getPrivacyPreferencesForOwner, {
-      ownerId,
-    });
 
     if (
       typeof body.localPlanId !== 'string' ||
@@ -1459,10 +1432,19 @@ export const sync = httpAction(async (ctx, request) => {
       return jsonResponse({ ...sizeError, code: 'payload_too_large' }, 413);
     }
 
-    const incomingMetadata =
-      privacyPreferences.collectLocalIpAddress === false
-        ? stripLocalIpFromMetadata(body.metadata).metadata
-        : body.metadata;
+    let incomingMetadata = body.metadata;
+    const strippedMetadata = stripLocalIpFromMetadata(body.metadata);
+    if (strippedMetadata.changed) {
+      const privacyPreferences = await ctx.runQuery(
+        internal.account.getPrivacyPreferencesForOwner,
+        {
+          ownerId,
+        },
+      );
+      if (privacyPreferences.collectLocalIpAddress === false) {
+        incomingMetadata = strippedMetadata.metadata;
+      }
+    }
 
     const incomingIdentity = computePlanSyncIdentity({
       agent: body.agent,
@@ -1476,50 +1458,17 @@ export const sync = httpAction(async (ctx, request) => {
     const incomingContinuityKey = plannotatorContinuityKey(incomingMetadata, body.filePath);
     const incomingUpdatedAt = body.updatedAt ?? Date.now();
 
-    let existing = await ctx.runQuery(internal.cli.findPlanByOwnerAndLocalId, {
+    const existing: Doc<'plans'> | null = await ctx.runQuery(internal.cli.lookupPlanForSync, {
       ownerId,
       localPlanId: body.localPlanId,
+      syncIdentityKey: isIndexedIdentityStrength(incomingIdentity.identityStrength)
+        ? incomingIdentity.syncIdentityKey
+        : undefined,
+      plannotatorContinuityKey: incomingContinuityKey,
+      agent: body.agent,
+      title: body.title,
+      contentHash: incomingIdentity.contentHash,
     });
-
-    if (
-      !existing &&
-      incomingIdentity.syncIdentityKey &&
-      isIndexedIdentityStrength(incomingIdentity.identityStrength)
-    ) {
-      existing = await ctx.runQuery(internal.cli.findPlanByOwnerAndSyncIdentityKey, {
-        ownerId,
-        syncIdentityKey: incomingIdentity.syncIdentityKey,
-      });
-    }
-
-    if (!existing && incomingContinuityKey) {
-      existing = await ctx.runQuery(internal.cli.findPlanByOwnerAndPlannotatorContinuityKey, {
-        ownerId,
-        plannotatorContinuityKey: incomingContinuityKey,
-      });
-    }
-
-    if (!existing) {
-      const exactKey = exactDuplicateKey({
-        agent: body.agent,
-        title: body.title,
-        contentHash: incomingIdentity.contentHash,
-      });
-      const candidates = await ctx.runQuery(internal.cli.findPlansByOwnerAndContentHash, {
-        ownerId,
-        contentHash: incomingIdentity.contentHash,
-      });
-      existing =
-        candidates.find(
-          (candidate) =>
-            candidate.contentHash &&
-            exactDuplicateKey({
-              agent: candidate.agent,
-              title: candidate.title,
-              contentHash: candidate.contentHash,
-            }) === exactKey,
-        ) ?? null;
-    }
 
     const metadata = mergePlanMetadata(existing?.metadata, incomingMetadata);
     const classifiedMetadata = metadataWithPlanValueAssessment(metadata, {
@@ -1824,10 +1773,14 @@ const DAEMON_HEARTBEAT_READ_LIMIT = 24;
 async function readRecentHeartbeats(
   ctx: Pick<QueryCtx, 'db'>,
   ownerId: string,
+  cutoff?: number,
 ): Promise<Doc<'daemonHeartbeats'>[]> {
   return ctx.db
     .query('daemonHeartbeats')
-    .withIndex('by_owner_lastSeenAt', (q) => q.eq('ownerId', ownerId))
+    .withIndex('by_owner_lastSeenAt', (q) => {
+      const owner = q.eq('ownerId', ownerId);
+      return cutoff === undefined ? owner : owner.gte('lastSeenAt', cutoff);
+    })
     .order('desc')
     .take(DAEMON_HEARTBEAT_READ_LIMIT);
 }
@@ -1838,9 +1791,7 @@ export const getDaemonStatus = query({
   handler: async (ctx) => {
     const user = await authComponent.safeGetAuthUser(ctx);
     if (!user) return { devices: [] as HeartbeatDevice[] };
-    const ownerId: string = String(user._id);
-    const heartbeats = await readRecentHeartbeats(ctx, ownerId);
-    return { devices: collectDevices(heartbeats) };
+    return { devices: await collectDevices(ctx, String(user._id)) };
   },
 });
 
@@ -1853,6 +1804,7 @@ export const getUsage = query({
     const user = await authComponent.safeGetAuthUser(ctx);
     if (!user) return null;
 
+    // A device outside the status window can still have historical usage until cleanup.
     const heartbeats = await readRecentHeartbeats(ctx, String(user._id));
 
     const windowSummaries: Array<Record<string, unknown>> = [];
@@ -1903,10 +1855,6 @@ export const heartbeat = httpAction(async (ctx, request) => {
     // Old CLIs send no body — tolerate gracefully
   }
 
-  const privacyPreferences = await ctx.runQuery(internal.account.getPrivacyPreferencesForOwner, {
-    ownerId,
-  });
-
   const deviceId = typeof body.deviceId === 'string' ? body.deviceId : undefined;
   const hostname = typeof body.hostname === 'string' ? body.hostname : undefined;
   const rawIpAddress =
@@ -1915,7 +1863,13 @@ export const heartbeat = httpAction(async (ctx, request) => {
       : body.ipAddress === null
         ? null
         : undefined;
-  const ipAddress = privacyPreferences.collectLocalIpAddress === false ? null : rawIpAddress;
+  let ipAddress = rawIpAddress;
+  if (rawIpAddress !== null) {
+    const privacyPreferences = await ctx.runQuery(internal.account.getPrivacyPreferencesForOwner, {
+      ownerId,
+    });
+    if (privacyPreferences.collectLocalIpAddress === false) ipAddress = null;
+  }
   const startedAtMs = typeof body.startedAtMs === 'number' ? body.startedAtMs : undefined;
   const pid = typeof body.pid === 'number' ? body.pid : undefined;
   const launcher =
@@ -1967,8 +1921,7 @@ export const devices = httpAction(async (ctx, request) => {
 export const getDaemonHeartbeats = internalQuery({
   args: { ownerId: v.string() },
   handler: async (ctx, args) => {
-    const heartbeats = await readRecentHeartbeats(ctx, args.ownerId);
-    return collectDevices(heartbeats);
+    return collectDevices(ctx, args.ownerId);
   },
 });
 
@@ -1991,10 +1944,11 @@ export const plannotatorWritebacks = httpAction(async (ctx, request) => {
   const rawLimit = Number.parseInt(url.searchParams.get('limit') ?? '10', 10);
   const limit = Number.isFinite(rawLimit) ? rawLimit : 10;
 
-  await ctx.runMutation(internal.plannotator.markExpiredWritebacks, {
+  const { pendingRowsRead } = await ctx.runMutation(internal.plannotator.markExpiredWritebacks, {
     ownerId,
     now: Date.now(),
   });
+  if (pendingRowsRead === 0) return jsonResponse({ writebacks: [] });
 
   const writebacks = await ctx.runQuery(internal.plannotator.pollPendingWritebacks, {
     ownerId,

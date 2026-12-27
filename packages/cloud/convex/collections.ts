@@ -1,15 +1,9 @@
 import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
-import {
-  internalMutation,
-  type MutationCtx,
-  mutation,
-  type QueryCtx,
-  query,
-} from './_generated/server';
+import { internalMutation, mutation, type QueryCtx, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireSubscription } from './entitlements';
+import { requireSubscription, requireSubscriptionForUserId } from './entitlements';
 import { collectionValidator } from './validators';
 
 const MAX_COLLECTION_RESULTS = 1000;
@@ -87,11 +81,21 @@ async function loadCollectionOrder(
   return { listed, unlisted };
 }
 
-/** Rewrites positions to 0..n-1 in the given order, patching only rows whose position changes. */
-async function writeCollectionOrder(ctx: MutationCtx, rows: readonly Doc<'collectionPlans'>[]) {
-  for (const [position, row] of rows.entries()) {
-    if (row.position !== position) await ctx.db.patch(row._id, { position });
+/** Only reuse strictly increasing slots with room for a tail move and subsequent appends. */
+function reusablePositions(rows: readonly Doc<'collectionPlans'>[]): number[] | undefined {
+  const positions: number[] = [];
+  for (const { position } of rows) {
+    if (
+      position === undefined ||
+      !Number.isSafeInteger(position) ||
+      position <= (positions.at(-1) ?? -1) ||
+      position > Number.MAX_SAFE_INTEGER - MAX_COLLECTION_MEMBERSHIPS
+    ) {
+      return undefined;
+    }
+    positions.push(position);
   }
+  return positions;
 }
 
 export const listMyCollections = query({
@@ -101,7 +105,7 @@ export const listMyCollections = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     return await ctx.db
       .query('collections')
@@ -291,7 +295,7 @@ export const getCollectionsForPlan = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
     requireOwnedPlan(await ctx.db.get(args.planId), user._id);
 
     const rows = await ctx.db
@@ -319,7 +323,7 @@ export const getPlansInCollection = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
     requireOwnedCollection(await ctx.db.get(args.collectionId), user._id);
 
     const { listed } = await loadCollectionOrder(ctx, user._id, args.collectionId);
@@ -351,9 +355,30 @@ export const moveCollectionPlan = mutation({
       throw new ConvexError('Position out of range');
     }
 
+    const positions = unlisted.length === 0 ? reusablePositions(listed) : undefined;
     listed.splice(fromIndex, 1);
+    if (positions) {
+      if (fromIndex === args.toIndex) return null;
+      // Appending needs one patch. Moving up displaces rows only until the first gap.
+      let position = (listed[args.toIndex - 1]?.position ?? -1) + 1;
+      if (fromIndex > args.toIndex || position < (listed[args.toIndex]?.position ?? Infinity)) {
+        await ctx.db.patch(row._id, { position });
+        for (const displaced of listed.slice(args.toIndex, fromIndex)) {
+          if (displaced.position !== position) break;
+          position++;
+          await ctx.db.patch(displaced._id, { position });
+        }
+        return null;
+      }
+    }
+
+    // Reuse the original slots so gaps don't force unrelated writes on the next move.
+    // Legacy, invalid or stale memberships still get dense positions, unlisted rows last.
     listed.splice(args.toIndex, 0, row);
-    await writeCollectionOrder(ctx, [...listed, ...unlisted]);
+    for (const [index, membership] of [...listed, ...unlisted].entries()) {
+      const position = positions?.[index] ?? index;
+      if (membership.position !== position) await ctx.db.patch(membership._id, { position });
+    }
     return null;
   },
 });

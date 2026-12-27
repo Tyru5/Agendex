@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs';
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { getHomeDir } from '../home-dir.ts';
@@ -83,15 +84,32 @@ async function planFilesForSource(filePath: string): Promise<string[]> {
   }
 }
 
-/**
- * Read the session title slot and header from the first lines of the session
- * JSONL file. Entries are append-only, so the header is always near the top.
- */
+/** Count LF-delimited lines, including blank or malformed ones, without waiting for a sixth. */
+async function* sessionHeaderLines(path: string) {
+  const stream = createReadStream(path, { encoding: 'utf8', highWaterMark: 4096 });
+  let pending = '';
+  let count = 0;
+  try {
+    for await (const chunk of stream) {
+      const lines: string[] = chunk.split('\n');
+      const tail = lines.pop() ?? '';
+      for (const line of lines) {
+        yield pending + line;
+        if (++count === 5) return;
+        pending = '';
+      }
+      pending += tail;
+    }
+    if (pending) yield pending;
+  } finally {
+    stream.destroy();
+  }
+}
+
 async function readSessionMeta(planPath: string): Promise<OmpSessionMeta> {
   const meta: OmpSessionMeta = {};
   try {
-    const raw = await readFile(sessionFileForPlan(planPath), 'utf-8');
-    for (const line of raw.split('\n').slice(0, 5)) {
+    for await (const line of sessionHeaderLines(sessionFileForPlan(planPath))) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       let parsed: unknown;

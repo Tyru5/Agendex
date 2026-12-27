@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, onTestFinished, test } from 'bun:test';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
@@ -42,6 +42,7 @@ beforeAll(async () => {
     join(dir, 'visible.md'),
     '# Visible plan\n## Steps\n1. Add handler.\n2. Run tests.',
   );
+  await utimes(join(dir, 'visible.md'), 1_750_000_000, 1_750_000_000);
   saveConfig({ configVersion: 7, enabledAdapters: [], customPlanDirs: [dir] });
   setActiveAdapters([]);
   setOnPlansChanged(() => {
@@ -78,6 +79,45 @@ function call(path: string, init: RequestInit = {}) {
     },
   });
 }
+
+test('only an authenticated, unchanged plan page can be reused', async () => {
+  const first = await call('/plans');
+  expect(first.status).toBe(200);
+  expect(first.headers.get('content-type')).toBe('application/json');
+  expect(first.headers.get('cache-control')).toContain('no-store');
+  const etag = first.headers.get('etag');
+  if (!etag) throw new Error('missing plan list validator');
+  const headers = { 'If-None-Match': etag };
+  const unauthorized = await authenticated.request('/api/v1/plans', { headers });
+  expect(unauthorized.status).toBe(401);
+  expect(unauthorized.headers.has('etag')).toBe(false);
+
+  for (const condition of [etag, `"old", W/${etag}`, '*']) {
+    const same = await call('/plans', { headers: { 'If-None-Match': condition } });
+    expect(same.status).toBe(304);
+    expect(same.headers.get('etag')).toBe(etag);
+    expect(same.headers.get('cache-control')).toContain('no-store');
+    expect(await same.text()).toBe('');
+  }
+  // The same rows with different pagination metadata are a different response.
+  expect((await call('/plans?limit=1', { headers })).status).toBe(200);
+  expect((await call('/plans?agent=missing', { headers })).status).toBe(200);
+
+  const [visible] = (await first.json()).plans;
+  const path = join(root, 'plans', 'visible.md');
+  const edited = visible.content.replace('Add handler', 'Fix handler');
+  await writeFile(path, edited);
+  const mtime = new Date(visible.updatedAt);
+  await utimes(path, mtime, mtime);
+  await rescanFile(path);
+  const changed = await call('/plans', { headers });
+  expect(changed.status).toBe(200);
+  expect(changed.headers.get('etag')).not.toBe(etag);
+  expect((await changed.json()).plans[0]).toMatchObject({
+    content: edited,
+    updatedAt: visible.updatedAt,
+  });
+});
 
 test('hidden list/detail/recovery require auth and normal endpoints retain hiding', async () => {
   for (const path of [

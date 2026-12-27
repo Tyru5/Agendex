@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
-import { CURRENT_CONFIG_VERSION, saveConfig } from '@agendex/shared';
-import type { SyncPlanPayload } from './api.ts';
+import { CURRENT_CONFIG_VERSION, saveConfig, updateConfig } from '@agendex/shared';
+import { AuthExpiredError, getDaemonCloudScope, type SyncPlanPayload } from './api.ts';
+import { loadSyncCache, saveSyncCache } from './sync-cache.ts';
 import { syncAll } from './sync.ts';
 
 const originalEnv: Record<string, string | undefined> = {
@@ -41,12 +42,23 @@ async function useTempHome() {
   return tempHome;
 }
 
-function startSyncApi() {
+function startSyncApi(
+  failure?: (request: number) => 'disconnect' | 401 | 403 | 503 | undefined,
+  refreshStatus: 200 | 401 | 503 = 401,
+) {
   const requests: SyncPlanPayload[] = [];
+  let token = 'token';
   server = createServer((req, res) => {
-    if (req.headers.authorization !== 'Bearer token') {
+    if (req.headers.authorization !== `Bearer ${token}`) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
+
+    if (req.url === '/api/cli/refresh' && req.method === 'POST') {
+      if (refreshStatus === 200) token = 'renewed';
+      res.writeHead(refreshStatus, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(refreshStatus === 200 ? { token, accountId: 'account' } : {}));
       return;
     }
 
@@ -65,6 +77,13 @@ function startSyncApi() {
           return;
         }
         requests.push(payload);
+        const fault = failure?.(requests.length);
+        if (fault === 'disconnect') return res.destroy();
+        if (fault) {
+          res.writeHead(fault);
+          res.end(fault === 403 ? 'subscription required, reference 401' : 'failed');
+          return;
+        }
         const lowValue = payload.metadata?.lowValue === true;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, skippedLowValue: lowValue, deleted: lowValue }));
@@ -127,6 +146,137 @@ test('syncAll sends low-value local plans only as prune payloads and caches them
   expect(cloud.requests).toHaveLength(4);
   expect(cloud.requests.filter((payload) => payload.metadata?.lowValue === true)).toHaveLength(2);
 });
+
+async function prepareSync(...args: Parameters<typeof startSyncApi>) {
+  const customDir = join(await useTempHome(), 'custom-plans');
+  await mkdir(customDir);
+  for (let i = 0; i < 4; i++) {
+    await writeFile(
+      join(customDir, `plan-${i}.md`),
+      `# Plan ${i}\n\n## Approach\nAdd validation.\n\n## Steps\n- [ ] Implement helper\n- [ ] Add tests\n`,
+    );
+  }
+  const cloud = await startSyncApi(...args);
+  saveConfig({
+    configVersion: CURRENT_CONFIG_VERSION,
+    cloudToken: 'token',
+    cloudAccountId: 'account',
+    convexUrl: cloud.url,
+    enabledAdapters: ['antigravity'],
+    customPlanDirs: [customDir],
+  });
+  const scope = getDaemonCloudScope();
+  if (!scope) throw new Error('Missing fixture credentials');
+  return { scope, requests: cloud.requests };
+}
+
+test('syncAll continues after refreshing a token and retrying the same plan', async () => {
+  const { requests, scope } = await prepareSync((n) => (n === 1 ? 401 : undefined), 200);
+  await syncAll();
+  expect(requests).toHaveLength(5);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(Object.keys(loadSyncCache(scope))).toHaveLength(4);
+});
+
+test('unavailable refresh and subscription errors remain per-plan failures', async () => {
+  const { requests } = await prepareSync((n) => (n === 1 ? 401 : n === 2 ? 403 : undefined), 503);
+  await syncAll();
+  expect(requests).toHaveLength(4);
+  await syncAll();
+  expect(requests).toHaveLength(6);
+  expect(requests.slice(4)).toEqual(expect.arrayContaining(requests.slice(0, 2)));
+});
+
+test('401 after refresh stops --force without overwriting concurrent or unvisited entries', async () => {
+  const { scope, requests } = await prepareSync((n) => {
+    if (n === 5) return 401;
+    if (n !== 6) return;
+    saveSyncCache({ concurrent: 'newer' }, { scope });
+    return 401;
+  }, 200);
+  await syncAll();
+  const before = loadSyncCache(scope);
+  await expect(syncAll(true)).rejects.toThrow(AuthExpiredError);
+  expect(requests).toHaveLength(6);
+  expect(requests[5]).toEqual(requests[4]);
+  for (const plan of requests.slice(4)) delete before[plan.localPlanId];
+  expect(loadSyncCache(scope)).toEqual({ ...before, concurrent: 'newer' });
+});
+
+const interruptions = ['disconnect', 401] as const;
+
+test.each(interruptions)(
+  'syncAll aborts on %p and retries only unacknowledged plans',
+  async (fault) => {
+    const { requests, scope } = await prepareSync((n) => (n === 3 ? fault : undefined));
+    saveSyncCache({ absent: 'keep-until-complete' }, { scope });
+    await expect(syncAll()).rejects.toThrow(fault === 401 ? AuthExpiredError : undefined);
+    expect(requests).toHaveLength(3);
+    const acknowledged = requests.slice(0, 2).map((p) => p.localPlanId);
+    expect(Object.keys(loadSyncCache(scope)).sort()).toEqual(['absent', ...acknowledged].sort());
+
+    await syncAll();
+    const retried = requests.slice(3);
+    expect(retried).toHaveLength(2);
+    expect(retried.some((p) => p.localPlanId === requests[2]?.localPlanId)).toBe(true);
+    for (const plan of retried) expect(acknowledged).not.toContain(plan.localPlanId);
+    expect(loadSyncCache(scope).absent).toBeUndefined();
+  },
+);
+
+test('interrupted force sync invalidates failed attempts but keeps unvisited entries', async () => {
+  const { requests } = await prepareSync((n) =>
+    n === 6 ? 503 : n === 7 ? 'disconnect' : undefined,
+  );
+  await syncAll();
+  await expect(syncAll(true)).rejects.toThrow();
+  expect(requests).toHaveLength(7);
+  const failedIds = requests.slice(5).map((p) => p.localPlanId);
+  await syncAll();
+  expect(
+    requests
+      .slice(7)
+      .map((p) => p.localPlanId)
+      .sort(),
+  ).toEqual(failedIds.sort());
+});
+
+test.each([false, true])(
+  'interrupted sync preserves concurrent cache updates (force=%s)',
+  async (force) => {
+    const newer: Record<string, string> = {};
+    const { scope, requests } = await prepareSync((n) => {
+      if (n !== 3) return;
+      // Another sync finished these plans while the third request was in flight.
+      for (const plan of requests) newer[plan.localPlanId] = 'newer-hash';
+      saveSyncCache(newer, { scope });
+      return 'disconnect';
+    });
+    await expect(syncAll(force)).rejects.toThrow();
+    expect(requests).toHaveLength(3);
+    expect(loadSyncCache(scope)).toEqual(newer);
+  },
+);
+
+test.each(interruptions)(
+  '%p after an account switch does not checkpoint either account',
+  async (fault) => {
+    const { scope } = await prepareSync((n) => {
+      if (n !== 2) return;
+      updateConfig((config) =>
+        config ? { ...config, cloudToken: 'another', cloudAccountId: 'other' } : null,
+      );
+      return fault;
+    });
+    await expect(syncAll()).rejects.toThrow(
+      fault === 401 ? 'Cloud credentials changed' : undefined,
+    );
+    const nextScope = getDaemonCloudScope();
+    if (!nextScope || nextScope === scope) throw new Error('Account switch failed');
+    expect(loadSyncCache(scope)).toEqual({});
+    expect(loadSyncCache(nextScope)).toEqual({});
+  },
+);
 
 afterEach(async () => {
   if (server) {

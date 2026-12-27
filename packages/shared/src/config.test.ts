@@ -144,7 +144,6 @@ test('concurrent config updates preserve both process changes', async () => {
 test('v4 migration auto-enables grok on pre-existing enabledAdapters lists', () => {
   const migrated = applyAdapterEnableMigrations(3, ['claude-code', 'codex', 'cursor'] as never);
   expect(migrated.version).toBe(CURRENT_CONFIG_VERSION);
-  expect(migrated.adapters).toContain('grok');
   expectToContainAll(migrated.adapters, ['claude-code', 'codex', 'cursor', 'grok']);
 });
 
@@ -164,7 +163,6 @@ test('v5 migration adds file adapters without re-enabling grok', () => {
 test('v6 migration enables Command Code without re-enabling earlier adapters', () => {
   const migrated = applyAdapterEnableMigrations(5, ['claude-code', 'cursor'] as never);
   expect(migrated.version).toBe(CURRENT_CONFIG_VERSION);
-  expect(migrated.adapters).toContain('commandcode');
   expect(migrated.adapters).not.toContain('grok');
   expect(migrated.adapters).not.toContain('antigravity');
   expectToContainAll(migrated.adapters, ['claude-code', 'cursor', 'commandcode']);
@@ -173,7 +171,6 @@ test('v6 migration enables Command Code without re-enabling earlier adapters', (
 test('v8 migration enables T3 Code without re-enabling earlier adapters', () => {
   const migrated = applyAdapterEnableMigrations(7, ['claude-code', 'cursor'] as never);
   expect(migrated.version).toBe(CURRENT_CONFIG_VERSION);
-  expect(migrated.adapters).toContain('t3-code');
   expect(migrated.adapters).not.toContain('grok');
   expect(migrated.adapters).not.toContain('omp');
   expectToContainAll(migrated.adapters, ['claude-code', 'cursor', 't3-code']);

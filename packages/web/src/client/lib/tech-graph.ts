@@ -101,14 +101,19 @@ export function buildTechGraph(techs: DetectedTech[]): TechGraph {
   let allCooccurEdges: TechEdge[] = [];
   const edges: TechEdge[] = [];
 
-  // Co-occurrence edges (collect all, then prune)
-  for (let i = 0; i < filtered.length; i++) {
-    for (let j = i + 1; j < filtered.length; j++) {
-      const a = filtered[i];
-      const b = filtered[j];
+  // The extractor records each paragraph once, so neither endpoint can share more than its count.
+  const shouldPrune = filtered.length > 15;
+  const minWeight = shouldPrune ? MIN_COOCCUR_WEIGHT : 1;
+  const candidates = shouldPrune
+    ? filtered.filter((t) => t.paragraphIndices.length >= minWeight)
+    : filtered;
+  for (let i = 0; i < candidates.length; i++) {
+    for (let j = i + 1; j < candidates.length; j++) {
+      const a = candidates[i];
+      const b = candidates[j];
       if (!a || !b) continue;
       const sharedParagraphs = a.paragraphIndices.filter((p) => b.paragraphIndices.includes(p));
-      if (sharedParagraphs.length === 0) continue;
+      if (sharedParagraphs.length < minWeight) continue;
 
       const [src, tgt] = [a.canonical, b.canonical].sort() as [string, string];
       const edgeId = `cooccur-${src}-${tgt}`;
@@ -127,16 +132,12 @@ export function buildTechGraph(techs: DetectedTech[]): TechGraph {
     }
   }
 
-  // Prune co-occurrence edges: threshold + top-K per node
-  const shouldPrune = filtered.length > 15;
   if (shouldPrune) {
-    allCooccurEdges = allCooccurEdges.filter((e) => (e.data?.weight ?? 0) >= MIN_COOCCUR_WEIGHT);
-
     // Top-K: for each node keep only its K strongest co-occur edges
     const keptEdgeIds = new Set<string>();
-    for (const node of nodes) {
+    for (const { canonical } of candidates) {
       const incident = allCooccurEdges
-        .filter((e) => e.source === node.id || e.target === node.id)
+        .filter((e) => e.source === canonical || e.target === canonical)
         .sort((a, b) => (b.data?.weight ?? 0) - (a.data?.weight ?? 0))
         .slice(0, TOP_K_EDGES_PER_NODE);
       for (const e of incident) keptEdgeIds.add(e.id);

@@ -96,7 +96,6 @@ describe('desktop page zoom shortcuts', () => {
       input({ ...platformModifier, key: '+', code: 'Equal' }),
     );
     expect(zoomLevel).toBe(0.5);
-    expect(factor).toBeCloseTo(1.2 ** 0.5);
     expect(prevented).toBe(1);
     expect(messages).toEqual([['agendex:page-zoom', 1.2 ** 0.5]]);
 

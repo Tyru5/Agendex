@@ -122,6 +122,7 @@ fi
 if [[ "$RUN_ACT" == true ]]; then
 	require_command act
 	require_command docker
+	require_command tar
 	if ! docker info >/dev/null 2>&1; then
 		echo "error: Docker must be running to execute the local act workflow" >&2
 		exit 1
@@ -215,10 +216,8 @@ if [[ "$MODE" == "full" ]]; then
 	step "Check CLI release surfaces"
 	bun run check:cli:release
 
-	step "Build the dashboard client"
-	bun run build
-
-	step "Build and package the desktop app for this host"
+	# desktop:build builds and stamps the same dashboard used by the UI dry run.
+	step "Build the dashboard and package the desktop app for this host"
 	bun run build-test:desktop
 
 	step "Build the Node-compatible CLI release artifact"
@@ -241,13 +240,15 @@ fi
 if [[ "$RUN_ACT" == true ]]; then
 	step "Snapshot the current worktree for act"
 	ACT_WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/agendex-act-workspace.XXXXXX")"
-	while IFS= read -r -d '' path; do
-		if [[ ! -e "$path" && ! -L "$path" ]]; then
-			continue
-		fi
-		mkdir -p "$(dirname "$ACT_WORKSPACE/$path")"
-		cp -pP -- "$path" "$ACT_WORKSPACE/$path"
-	done < <(git ls-files --cached --others --exclude-standard -z)
+	# Skip deleted paths and never recurse into directories outside Git's file list.
+	git ls-files --cached --others --exclude-standard -z |
+		while IFS= read -r -d '' path; do
+			if [[ -f "$path" || -L "$path" ]]; then
+				printf '%s\0' "$path"
+			fi
+		done |
+		tar -cf - --no-recursion --null -T - |
+		tar -xpf - -C "$ACT_WORKSPACE"
 
 	# Give tools inside the container normal Git metadata without exposing the
 	# host repository or ignored local files such as credentials and build output.

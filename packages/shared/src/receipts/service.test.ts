@@ -1,11 +1,22 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import * as gitHistory from './git-history.ts';
 import { clearPathResolveCache } from '../services/path-resolve.ts';
-import { getFilePlanHistory } from '../services/file-plan-history.ts';
+import { getFilePlanCounts, getFilePlanHistory } from '../services/file-plan-history.ts';
+import * as planService from '../services/plan-service.ts';
 import type { Plan } from '../types.ts';
+import { readRepoState } from './git-history.ts';
 import {
   clearPlanReceiptCache,
   findPlansForFile,
@@ -289,6 +300,68 @@ describe('getPlanReceipt on a real repository', () => {
     expect(receipt.files.untouched).toEqual(['src/a.ts']);
   });
 
+  test('reuses receipts after teammate fetches but follows origin/HEAD and its tip', async () => {
+    const start = Date.now() - DAY;
+    write('src/a.ts');
+    const base = commitAll('initial', start - HOUR);
+    git(repo, ['checkout', '-q', '--detach']);
+    write('src/a.ts', 'changed\n');
+    const change = commitAll('Implement a', start + HOUR);
+    git(repo, ['checkout', '-q', 'main']);
+    for (const name of ['main', 'release', 'teammate']) {
+      git(repo, ['update-ref', `refs/remotes/origin/${name}`, base]);
+    }
+    git(repo, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main']);
+    const plan = makePlan('p', 'Change `src/a.ts`.', start);
+    const first = await getPlanReceipt(plan);
+    expect(first).toMatchObject({ status: 'planned', defaultBranch: 'origin/main' });
+
+    const refresh = () => {
+      setSystemTime(new Date(Date.now() + 6_000)); // Past the fingerprint TTL.
+      return getPlanReceipt(plan);
+    };
+    try {
+      git(repo, ['update-ref', 'refs/remotes/origin/teammate', change]);
+      expect((await refresh()).computedAt).toBe(first.computedAt);
+      git(repo, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/release']);
+      expect((await refresh()).defaultBranch).toBe('origin/release');
+      git(repo, ['update-ref', 'refs/remotes/origin/release', change]);
+      expect((await refresh()).status).toBe('landed');
+      git(repo, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD']);
+      expect(await refresh()).toMatchObject({ status: 'planned', defaultBranch: 'main' });
+      git(repo, ['update-ref', 'refs/remotes/origin/main', change]);
+      expect((await refresh()).status).toBe('landed');
+      git(repo, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main']);
+      expect((await refresh()).defaultBranch).toBe('origin/main');
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test('fingerprints detached HEAD, local branches and only the selected fallback remote', async () => {
+    write('src/a.ts');
+    const base = commitAll('initial', Date.now() - DAY);
+    write('src/a.ts', 'changed\n');
+    const tip = commitAll('change', Date.now() - HOUR);
+    git(repo, ['branch', '-m', 'trunk']);
+    const initial = await readRepoState(repo);
+    git(repo, ['update-ref', 'refs/remotes/origin/master', base]);
+    const fallback = await readRepoState(repo);
+    expect(fallback.key).not.toBe(initial.key);
+    git(repo, ['update-ref', 'refs/remotes/origin/trunk', tip]);
+    const ignored = await readRepoState(repo);
+    expect(ignored.refs.get('refs/remotes/origin/trunk')).toBe(tip);
+    expect(ignored.key).toBe(fallback.key);
+    git(repo, ['branch', 'feature', base]);
+    const local = await readRepoState(repo);
+    expect(local.key).not.toBe(ignored.key);
+    git(repo, ['branch', '-f', 'feature', tip]);
+    const moved = await readRepoState(repo);
+    expect(moved.key).not.toBe(local.key);
+    git(repo, ['checkout', '-q', '--detach', base]);
+    expect((await readRepoState(repo)).key).not.toBe(moved.key);
+  });
+
   test('landing is detected through origin/HEAD without a local default branch', async () => {
     const start = Date.now() - DAY;
     const origin = join(baseDir, 'origin.git');
@@ -466,6 +539,104 @@ describe('getPlanReceipt on a real repository', () => {
   });
 });
 
+describe('receipt history reuse', () => {
+  afterEach(() => setSystemTime());
+
+  function refresh(plan: Plan) {
+    setSystemTime(new Date(Date.now() + 6_000));
+    return getPlanReceipt(plan);
+  }
+
+  test('refreshes mentions and attribution but only rereads history for a new window or state', async () => {
+    const start = Date.now() - DAY;
+    write('src/a.ts');
+    commitAll('initial', start - HOUR);
+    write('src/a.ts', 'implemented\n');
+    commitAll('change a', start + HOUR);
+    const plan = makePlan('p', 'Add `Button.tsx`.', start);
+    const reads = spyOn(gitHistory, 'readRepoHistory');
+    try {
+      expect((await getPlanReceipt(plan)).files.missing).toEqual(['Button.tsx']);
+      write('src/Button.tsx');
+      expect((await refresh(plan)).files.uncommitted).toEqual(['src/Button.tsx']);
+      unlinkSync(join(repo, 'src/Button.tsx'));
+      expect((await refresh(plan)).status).toBe('planned');
+      plan.content = 'Change `src/a.ts`.';
+      expect((await getPlanReceipt(plan)).status).toBe('landed');
+      expect(reads).toHaveBeenCalledTimes(1);
+
+      plan.createdAt = new Date(start + 1);
+      await getPlanReceipt(plan);
+      expect(reads).toHaveBeenCalledTimes(2);
+      plan.createdAt = new Date(start + 2 * HOUR);
+      expect((await getPlanReceipt(plan)).status).toBe('planned');
+      write('src/a.ts', 'revised\n');
+      commitAll('change again', start + 3 * HOUR);
+      expect((await refresh(plan)).status).toBe('landed');
+      expect(reads).toHaveBeenCalledTimes(4);
+      clearPlanReceiptCache();
+      await Promise.all([getPlanReceipt(plan), getPlanReceipt(plan)]);
+      expect(reads).toHaveBeenCalledTimes(5);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  test('deepening and replacing commits change attribution without moving HEAD or branches', async () => {
+    const start = Date.now() - DAY;
+    write('src/a.ts');
+    commitAll('initial', start - HOUR);
+    write('src/b.ts');
+    const middle = commitAll('add b', start + HOUR);
+    write('src/c.ts');
+    commitAll('add c', start + 2 * HOUR);
+    const clone = join(baseDir, 'shallow');
+    git(baseDir, ['clone', '-q', '--no-local', '--depth=1', repo, clone]);
+    const plan = makePlan('p', 'Change `src/a.ts`.', start, clone);
+    // Git treats the shallow boundary commit as introducing every file in its tree.
+    expect((await getPlanReceipt(plan)).commits[0]?.subject).toBe('add c');
+    git(clone, ['fetch', '-q', '--deepen=1']);
+    expect((await refresh(plan)).commits[0]?.subject).toBe('add b');
+    git(clone, ['fetch', '-q', '--unshallow']);
+    expect((await refresh(plan)).status).toBe('planned');
+    git(clone, ['replace', '--graft', middle]);
+    expect((await refresh(plan)).commits[0]?.subject).toBe('add b');
+    git(clone, ['replace', '-d', middle]);
+    expect((await refresh(plan)).status).toBe('planned');
+  });
+
+  test('does not retain failed reads or history read across a ref change', async () => {
+    const start = Date.now() - DAY;
+    write('src/a.ts');
+    commitAll('initial', start - HOUR);
+    const plan = makePlan('p', 'Change `src/a.ts`.', start);
+    const read = gitHistory.readRepoHistory;
+    const reads = spyOn(gitHistory, 'readRepoHistory');
+    try {
+      reads.mockRejectedValueOnce(new Error('Git unavailable'));
+      expect((await getPlanReceipt(plan)).unavailableReason).toBe('git-unavailable');
+      setSystemTime(new Date(Date.now() + 31_000));
+      reads.mockImplementationOnce((...args) => {
+        git(repo, ['branch', 'temporary']);
+        return read(...args);
+      });
+      expect((await getPlanReceipt(plan)).status).toBe('planned');
+      git(repo, ['branch', '-D', 'temporary']);
+      reads.mockImplementationOnce((...args) => {
+        const pending = read(...args);
+        clearPlanReceiptCache();
+        return pending;
+      });
+      await getPlanReceipt(plan);
+      expect(reads).toHaveBeenCalledTimes(3);
+      await getPlanReceipt(plan);
+      expect(reads).toHaveBeenCalledTimes(4);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+});
+
 describe('findPlansForFile', () => {
   async function setupTwoPlans(): Promise<Plan[]> {
     const start = Date.now() - 2 * DAY;
@@ -511,6 +682,45 @@ describe('findPlansForFile', () => {
   test('files outside any repository match nothing', async () => {
     const plans = await setupTwoPlans();
     expect(await findPlansForFile(join(baseDir, 'elsewhere.ts'), { plans })).toEqual([]);
+  });
+
+  test('a batch reads indexed peers once and only counts the requested plans', async () => {
+    const plans = await setupTwoPlans();
+    const peer = makePlan('peer', 'Touch `src/a.ts`.', Date.now() - 2 * DAY + HOUR / 2);
+    const index = spyOn(planService, 'getIndexablePlans').mockReturnValue([...plans, peer]);
+    try {
+      const paths = ['A.ts', 'docs/x.md', 'src/b.ts'];
+      const options = { cwd: repo, plans: plans.slice(0, 1) };
+      const counts = await getFilePlanCounts(paths, options);
+      // The peer supersedes the older plan before its commit adds docs/x.md.
+      expect(counts.map(({ count }) => count)).toEqual([1, 0, 0]);
+      expect(index).toHaveBeenCalledTimes(1);
+      index.mockReturnValue(plans);
+      expect((await getFilePlanCounts(paths, options)).map(({ count }) => count)).toEqual([
+        1, 1, 0,
+      ]);
+    } finally {
+      index.mockRestore();
+    }
+  });
+
+  test('mixed batches resolve nested repos and aliases without double-counting plans', async () => {
+    const plans = await setupTwoPlans();
+    const nested = join(repo, 'nested');
+    write('nested/src/a.ts');
+    git(nested, ['init', '-q', '-b', 'main']);
+    const alias = join(baseDir, 'alias');
+    symlinkSync(repo, alias, 'junction');
+    plans.push(makePlan('nested', 'Touch `src/a.ts`.', Date.now(), nested));
+    plans.push(makePlan('alias', 'Touch `src/a.ts`.', Date.now(), alias));
+    const absolute = join(alias, 'src/a.ts');
+    const paths = ['src/a.ts', 'nested/src/a.ts', absolute, ' A.ts ', 'src/a.ts'];
+    expect(await getFilePlanCounts(paths, { plans, allWorkspaces: true })).toEqual([
+      { path: 'src/a.ts', count: 4, exact: true },
+      { path: 'nested/src/a.ts', count: 1, exact: true },
+      { path: absolute, count: 3, exact: true },
+      { path: ' A.ts ', count: 4, exact: true },
+    ]);
   });
 
   test('file history pages across agents with receipt summaries and no plan content', async () => {

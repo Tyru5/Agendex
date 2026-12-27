@@ -42,7 +42,7 @@ async function validatePlanLinkReadAccess(
 
   const user = await authComponent.safeGetAuthUser(ctx);
   if (user && plan.ownerId === user._id) {
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
     return;
   }
 
@@ -61,7 +61,7 @@ async function validatePlanLinkReadAccess(
 
   if (!token) throw new ConvexError('Share token required');
   await requireSharedPlanAccess(ctx, {
-    planId,
+    plan,
     token,
     ...(accessProof ? { accessProof } : {}),
   });

@@ -706,12 +706,11 @@ export function assessPlanValue(input: AssessPlanValueInput): PlanValueAssessmen
 }
 
 export function annotatePlanValueMetadata(plan: Plan): Plan {
+  return applyPlanValueAssessment(plan, assessPlanValue(plan));
+}
+
+export function applyPlanValueAssessment(plan: Plan, assessment: PlanValueAssessment): Plan {
   const baseMetadata = withoutLowValueMetadata(plan.metadata);
-  const assessment = assessPlanValue({
-    content: plan.content,
-    title: plan.title,
-    metadata: baseMetadata,
-  });
 
   if (!assessment.lowValue) {
     return {
@@ -725,8 +724,9 @@ export function annotatePlanValueMetadata(plan: Plan): Plan {
     metadata: {
       ...baseMetadata,
       lowValue: true,
-      lowValueReasons: assessment.reasons,
-      lowValueSignals: assessment.signals,
+      // Indexed metadata is mutable; never expose the cached assessment's arrays.
+      lowValueReasons: [...assessment.reasons],
+      lowValueSignals: [...assessment.signals],
     },
   };
 }

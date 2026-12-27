@@ -99,6 +99,8 @@ export interface AgentAdapter {
   getSourcePath?(filePath: string): string;
   matches(filePath: string, scanRoot?: string): boolean;
   parse(filePath: string, scanRoot?: string): Promise<Plan[]>;
+  /** Optional parser scoped to one search root in a full scan. Watchers always use parse. */
+  createScanParser?(scanRoot: string): AgentAdapter['parse'] | undefined;
   write(plan: Plan, newContent: string): Promise<boolean>;
   requestChanges?(plan: Plan, payload: PlannotatorWritebackPayload): Promise<boolean>;
   readonly writable: boolean;

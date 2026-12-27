@@ -51,7 +51,7 @@ async function insertSubscription(t: TestConvex, userId: string, status: 'active
 async function insertPlan(
   t: TestConvex,
   ownerId: string,
-  metadata?: Record<string, unknown>,
+  metadata?: unknown,
 ): Promise<Id<'plans'>> {
   return t.run(async (ctx) => {
     const now = Date.now();
@@ -64,7 +64,7 @@ async function insertPlan(
       version: 1,
       createdAt: now,
       updatedAt: now,
-      ...(metadata ? { metadata } : {}),
+      ...(metadata !== undefined ? { metadata } : {}),
     });
   });
 }
@@ -91,6 +91,36 @@ async function setupLapsedOwner() {
   await t.run((ctx) => ctx.db.patch(subscriptionId, { status: 'canceled' }));
   return { t, subscriptionId, planId, commentId, owner: t.withIdentity({ subject: 'owner' }) };
 }
+
+test('workspace access falls back to membership when a personal subscription lapses', async () => {
+  const t = make();
+  const personal = await insertSubscription(t, 'caller', 'active');
+  const workspace = await insertSubscription(t, 'owner', 'active');
+  await t.run((ctx) =>
+    ctx.db.insert('workspaceMembers', {
+      workspaceOwnerId: 'owner',
+      memberId: 'caller',
+      email: 'caller@example.com',
+      emailLc: 'caller@example.com',
+      role: 'member',
+      addedAt: Date.now(),
+    }),
+  );
+  const caller = t.withIdentity({ subject: 'caller' });
+  const context = () => caller.query(api.workspaceAccess.getWorkspaceContext, {});
+  expect(await context()).toEqual({
+    role: 'owner',
+    workspaceOwnerId: 'caller',
+    canAccessCloud: true,
+  });
+
+  await t.run((ctx) => ctx.db.patch(personal, { status: 'canceled' }));
+  const membership = { role: 'member', workspaceOwnerId: 'owner' };
+  expect(await context()).toEqual({ ...membership, canAccessCloud: true });
+
+  await t.run((ctx) => ctx.db.patch(workspace, { status: 'canceled' }));
+  expect(await context()).toEqual({ ...membership, canAccessCloud: false });
+});
 
 test('a lapsed owner can still list and revoke share links', async () => {
   const { owner, planId } = await setupLapsedOwner();
@@ -139,7 +169,9 @@ test('cleanup still enforces ownership', async () => {
 });
 
 test("a lapsed owner's share links stop serving and resume on resubscribe", async () => {
-  const { t, subscriptionId } = await setupLapsedOwner();
+  const { t, subscriptionId, owner, planId } = await setupLapsedOwner();
+  const [link] = await owner.query(api.sharing.getShareLinks, { planId });
+  if (!link) throw new Error('expected a share link');
   const resolve = () =>
     t.query(internal.sharing.getShareLinkAndPlanInternal, { token: 'share-token' });
 
@@ -150,11 +182,20 @@ test("a lapsed owner's share links stop serving and resume on resubscribe", asyn
   });
 
   await t.run((ctx) => ctx.db.patch(subscriptionId, { status: 'active' }));
-  await expect(resolve()).resolves.toMatchObject({ plan: { title: 'Implement authentication' } });
+  await expect(resolve()).resolves.toStrictEqual({ shareLinkId: link._id });
+  await expect(
+    t.query(api.plans.getPlanByShareToken, { token: 'share-token' }),
+  ).resolves.toMatchObject({
+    _id: planId,
+    title: 'Implement authentication',
+    content: PLAN_CONTENT,
+  });
 });
 
 test('without BILLING_ENABLED, an account without an active subscription keeps every feature', async () => {
   const { t, owner, planId } = await setupLapsedOwner();
+  const [link] = await owner.query(api.sharing.getShareLinks, { planId });
+  if (!link) throw new Error('expected a share link');
   vi.stubEnv('BILLING_ENABLED', '');
   try {
     expect(await owner.query(api.subscriptions.billingEnabled, {})).toBe(false);
@@ -162,7 +203,7 @@ test('without BILLING_ENABLED, an account without an active subscription keeps e
     expect(await owner.query(api.subscriptions.hasCompletedOnboarding, {})).toBe(true);
     await expect(
       t.query(internal.sharing.getShareLinkAndPlanInternal, { token: 'share-token' }),
-    ).resolves.toMatchObject({ plan: { title: 'Implement authentication' } });
+    ).resolves.toStrictEqual({ shareLinkId: link._id });
     await owner.mutation(api.comments.addComment, { planId, body: 'new' });
   } finally {
     vi.unstubAllEnvs();
@@ -207,6 +248,50 @@ test('deleteMyPlansBySource works without a subscription and resumes from its cu
   expect(deleted).toBe(matching.length);
   const remaining = await t.run((ctx) => ctx.db.query('plans').collect());
   expect(remaining.map((plan) => plan._id).sort()).toEqual([...others].sort());
+});
+
+test('deleteMyPlansBySource skips unrelated metadata without reading it', async () => {
+  const t = convexTest({ schema, modules, transactionLimits: { bytesRead: 64 * 1024 } });
+  const owner = t.withIdentity({ subject: 'owner' });
+  const customDir = 'C:/notes';
+  // Even one unrelated row can exceed the test's read limit.
+  await insertPlan(t, 'owner', { source: 'x'.repeat(900_000), customDir });
+  for (const metadata of [
+    undefined,
+    null,
+    'custom-dir',
+    { source: ['custom-dir'], customDir },
+    { source: { name: 'custom-dir' }, customDir },
+    { source: 'adapter', customDir },
+    { source: 'custom-dir', customDir: 42 },
+  ]) {
+    await insertPlan(t, 'owner', metadata);
+  }
+  const target = { source: 'custom-dir', customDir: 'C:\\notes\\' };
+  const foreign = await insertPlan(t, 'other', target);
+  const match = await insertPlan(t, 'owner', target);
+
+  await expect(
+    owner.mutation(api.plans.deleteMyPlansBySource, { customDir, cursor: 0 }),
+  ).resolves.toEqual({ deleted: 1, done: true });
+  expect(await t.run((ctx) => ctx.db.get(match))).toBeNull();
+  expect(await t.run((ctx) => ctx.db.get(foreign))).not.toBeNull();
+  await expect(owner.mutation(api.plans.deleteMyPlansBySource, { customDir })).resolves.toEqual({
+    deleted: 0,
+    done: true,
+  });
+});
+
+test('retrying an interrupted source removal from zero only deletes the remaining plans', async () => {
+  const t = make();
+  const owner = t.withIdentity({ subject: 'owner' });
+  const customDir = '/plans/a';
+  for (let i = 0; i < 4; i++) await insertPlan(t, 'owner', { source: 'custom-dir', customDir });
+
+  const remove = () => owner.mutation(api.plans.deleteMyPlansBySource, { customDir, cursor: 0 });
+  await expect(remove()).resolves.toMatchObject({ deleted: 3, done: false });
+  await expect(remove()).resolves.toEqual({ deleted: 1, done: true });
+  await expect(remove()).resolves.toEqual({ deleted: 0, done: true });
 });
 
 async function drainDeleteBySource(

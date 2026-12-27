@@ -1,32 +1,47 @@
-import { afterEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import * as fsSync from 'node:fs';
+import * as fs from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
-import { getActiveAdapters, setActiveAdapters } from '../adapters/registry.ts';
+import { cursorAdapter } from '../adapters/cursor.ts';
+import { commandCodeAdapter, droidAdapter } from '../adapters/file-artifact-adapters.ts';
+import { ohMyOpencodeAdapter } from '../adapters/oh-my-opencode.ts';
+import { openCodeAdapter } from '../adapters/opencode.ts';
+import { plannotatorAdapter } from '../adapters/plannotator.ts';
+import { getActiveAdapters, resolveAdapters, setActiveAdapters } from '../adapters/registry.ts';
 import { getConfigDir, loadConfig, saveConfig } from '../config.ts';
 import { hashPath } from '../hash.ts';
 import type { AgentAdapter, Plan } from '../types.ts';
 import {
+  create,
   discoverProjectPlanDirs,
   getAgentStats,
   getAll,
   getIndexableById,
   getIndexablePlans,
+  requestChanges,
   rescanFile,
   scan,
   setOnPlansChanged,
   setPlanValueOverride,
+  update,
 } from './plan-service.ts';
+import * as planValue from './plan-value.ts';
+import { collectWatchPaths, startWatching } from './watcher.ts';
 
 const originalAdapters = getActiveAdapters();
 const originalCwd = process.cwd();
 const originalEnv: Record<string, string | undefined> = {
+  AGENDEX_COMMAND_CODE_PLAN_DIRS: process.env.AGENDEX_COMMAND_CODE_PLAN_DIRS,
   AGENDEX_CONFIG_DIR: process.env.AGENDEX_CONFIG_DIR,
   AGENDEX_DEV: process.env.AGENDEX_DEV,
+  AGENDEX_DROID_PLAN_DIRS: process.env.AGENDEX_DROID_PLAN_DIRS,
   HOME: process.env.HOME,
   USERPROFILE: process.env.USERPROFILE,
   HOMEDRIVE: process.env.HOMEDRIVE,
   HOMEPATH: process.env.HOMEPATH,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME,
 };
 
 let tempHome: string | undefined;
@@ -41,12 +56,15 @@ afterEach(async () => {
   setActiveAdapters(originalAdapters);
   setOnPlansChanged(() => {});
   process.chdir(originalCwd);
+  restoreEnv('AGENDEX_COMMAND_CODE_PLAN_DIRS');
   restoreEnv('AGENDEX_CONFIG_DIR');
   restoreEnv('AGENDEX_DEV');
+  restoreEnv('AGENDEX_DROID_PLAN_DIRS');
   restoreEnv('HOME');
   restoreEnv('USERPROFILE');
   restoreEnv('HOMEDRIVE');
   restoreEnv('HOMEPATH');
+  restoreEnv('XDG_DATA_HOME');
 
   if (tempHome) {
     await rm(tempHome, { recursive: true, force: true });
@@ -67,6 +85,29 @@ async function useTempHome(prefix: string): Promise<string> {
 
   return tempHome;
 }
+
+test('a daemon writeback updates the plan without silencing other store notifications', async () => {
+  await useTempHome('agendex-writeback-');
+  setActiveAdapters([{ ...plannotatorAdapter, requestChanges: async () => true }]);
+  await scan();
+  const plan = await create('plannotator', 'Review', 'Initial draft');
+  plan.metadata.plannotator = { kind: 'live-session', status: 'pending' };
+  const snapshots: Plan[][] = [];
+  setOnPlansChanged((plans) => snapshots.push(plans));
+
+  const approval = { action: 'approve', feedback: '' } as const;
+  expect(await requestChanges(plan.id, approval, { notifyStore: false })).toBe(true);
+  expect(plan.metadata.plannotator).toMatchObject({
+    status: 'approved',
+    lastWritebackStatus: 'sent',
+  });
+  expect(snapshots).toHaveLength(0);
+
+  expect(await requestChanges(plan.id, { feedback: 'Please revise' })).toBe(true);
+  expect(snapshots).toEqual([[plan]]);
+  expect(await update(plan.id, 'Revised draft')).toBe(true);
+  expect(snapshots).toEqual([[plan], [plan]]);
+});
 
 // Adding a plan source during a scan should be indexed before the mutating request returns.
 test('overlapping scan requests queue one serialized follow-up traversal', async () => {
@@ -238,6 +279,76 @@ test('discovers documented project-local plan markers', async () => {
   }
 });
 
+test('home discovery includes project markers at depth four but not deeper', async () => {
+  const home = await useTempHome('agendex-discovery-depth-');
+  process.chdir(home);
+  const repo = join(home, 'dev', 'team', 'repo');
+  const plans = join(repo, 'src', '@plans');
+  await mkdir(plans, { recursive: true });
+  await mkdir(join(repo, 'other', 'nested', '@plans'), { recursive: true });
+
+  expect(discoverProjectPlanDirs()).toEqual([{ dir: await realpath(plans), agent: 'plannotator' }]);
+});
+
+async function setupSisyphus(projectPath: string) {
+  const home = await useTempHome('agendex-sisyphus-');
+  process.chdir(home);
+  const data = join(home, '.data');
+  process.env.XDG_DATA_HOME = data;
+  const project = join(data, 'opencode', 'storage', 'session', projectPath);
+  const workspace = join(home, '.workspace');
+  const plansDir = join(workspace, '.sisyphus', 'plans');
+  const plan = join(plansDir, 'task.md');
+  await mkdir(project, { recursive: true });
+  await mkdir(plansDir, { recursive: true });
+  await writeFile(plan, '# Plan: First');
+  const sessions = ['a', 'b', 'c'].map((id) => join(project, `${id}.json`));
+  for (const path of sessions) {
+    await writeFile(path, JSON.stringify({ id: path, directory: workspace }));
+  }
+  setActiveAdapters([ohMyOpencodeAdapter]);
+  return { project, plansDir, plan, sessions };
+}
+
+test('Sisyphus scans share workspace reads but watcher events parse their own session', async () => {
+  const { plan, sessions } = await setupSisyphus('project');
+  const discovery = spyOn(fsSync, 'readFileSync');
+  const reads = spyOn(fs, 'readFile');
+  try {
+    await scan();
+    expect(getAll()).toMatchObject([{ title: 'First', metadata: { source: 'plan-file' } }]);
+    expect(reads.mock.calls.filter(([file]) => file === plan).length).toBeLessThanOrEqual(2);
+    const jsonReads = discovery.mock.calls.filter(([file]) => sessions.includes(String(file)));
+    expect(jsonReads).toHaveLength(sessions.length);
+  } finally {
+    reads.mockRestore();
+    discovery.mockRestore();
+  }
+
+  await writeFile(plan, '# Plan: Edited');
+  for (const path of sessions) {
+    expect(await rescanFile(path)).toMatchObject([
+      { title: 'Edited', metadata: { source: 'session-index', sessionId: path } },
+    ]);
+  }
+  await scan();
+  expect(getAll()).toMatchObject([{ title: 'Edited', metadata: { source: 'plan-file' } }]);
+});
+
+test('Sisyphus keeps session-only plans when direct discovery misses nested sessions', async () => {
+  const { project, plansDir } = await setupSisyphus(join('project', 'sub'));
+  expect(ohMyOpencodeAdapter.getSearchPaths()).not.toContain(plansDir);
+  const order = await fs.readdir(project, { withFileTypes: true });
+  const sessionId = order.map((entry) => join(project, entry.name)).at(-1);
+  await scan();
+  expect(getAll()).toMatchObject([
+    { title: 'First', metadata: { source: 'session-index', sessionId } },
+  ]);
+  await rm(plansDir, { recursive: true });
+  await scan();
+  expect(getAll()).toEqual([]);
+});
+
 test('scan keeps adapter-parsed plans when a custom dir overlaps a discovered project dir', async () => {
   tempHome = await mkdtemp(join(tmpdir(), 'agendex-plan-service-'));
   const parsedHome = parse(tempHome);
@@ -397,6 +508,8 @@ test('concurrent getAll during scan sees previous snapshot until scan completes'
   };
 
   let parseCalls = 0;
+  const parseStarted = Promise.withResolvers<void>();
+  const parseGate = Promise.withResolvers<void>();
   const adapter: AgentAdapter = {
     agent: 'test-agent',
     writable: false,
@@ -406,9 +519,12 @@ test('concurrent getAll during scan sees previous snapshot until scan completes'
     parse: async (filePath) => {
       parseCalls += 1;
       if (parseCalls > 1) {
-        await new Promise((r) => setTimeout(r, 150));
+        parseStarted.resolve();
+        await parseGate.promise;
       }
-      return filePath === planPath ? [adapterPlan] : [];
+      return filePath === planPath
+        ? [{ ...adapterPlan, title: parseCalls > 1 ? 'Updated' : 'T' }]
+        : [];
     },
     write: async () => false,
   };
@@ -418,10 +534,50 @@ test('concurrent getAll during scan sees previous snapshot until scan completes'
   expect(getAll()).toHaveLength(1);
 
   const second = scan();
-  await new Promise((r) => setTimeout(r, 30));
-  expect(getAll()).toHaveLength(1);
+  await parseStarted.promise;
+  try {
+    expect(getAll().map((plan) => plan.title)).toEqual(['T']);
+  } finally {
+    parseGate.resolve();
+  }
   await second;
-  expect(getAll()).toHaveLength(1);
+  expect(getAll().map((plan) => plan.title)).toEqual(['Updated']);
+});
+
+test('rescanFile skips Cursor workspace discovery for unrelated Droid updates', async () => {
+  const home = await useTempHome('agendex-rescan-droid-');
+  const docs = join(home, '.factory', 'docs');
+  const planPath = join(docs, 'cache.md');
+  await mkdir(docs, { recursive: true });
+  await writeFile(planPath, '# Cache');
+  const getSearchPaths = mock(cursorAdapter.getSearchPaths);
+  setActiveAdapters([{ ...cursorAdapter, getSearchPaths }, droidAdapter]);
+
+  expect((await rescanFile(planPath))[0]?.agent).toBe('droid');
+  expect(getSearchPaths).not.toHaveBeenCalled();
+});
+
+test('rescanFile checks current Cursor workspace trust for plan updates and deletions', async () => {
+  const home = await useTempHome('agendex-rescan-cursor-');
+  const workspacePath = join(home, 'repo');
+  const plans = join(workspacePath, '.cursor', 'plans');
+  const planPath = join(plans, 'cache.plan.md');
+  const project = join(home, '.cursor', 'projects', 'repo');
+  const trust = join(project, '.workspace-trusted');
+  await mkdir(plans, { recursive: true });
+  await mkdir(project, { recursive: true });
+  await writeFile(planPath, '# Cache');
+  setActiveAdapters([cursorAdapter]);
+
+  expect(await rescanFile(planPath)).toEqual([]);
+  await writeFile(trust, JSON.stringify({ workspacePath }));
+  expect((await rescanFile(planPath))[0]?.agent).toBe('cursor');
+  await rm(planPath);
+  expect((await rescanFile(planPath))[0]?.filePath).toBe(planPath);
+  expect(getAll().some((plan) => plan.filePath === planPath)).toBe(false);
+  await rm(trust);
+  await writeFile(planPath, '# Untrusted');
+  expect(await rescanFile(planPath)).toEqual([]);
 });
 
 test('rescanFile continues to later matching adapters when an empty adapter does not own the stored plan', async () => {
@@ -643,6 +799,11 @@ test('scan annotates low-value adapter-derived plans while excluding them from i
   };
 
   setActiveAdapters([adapter]);
+  // An uncached adapter can return the same object with fresh metadata.
+  adapterPlan.metadata.planBlocks = 1;
+  await scan();
+  expect(getIndexableById(adapterPlan.id)?.metadata.planBlocks).toBe(1);
+  delete adapterPlan.metadata.planBlocks;
   await scan();
 
   const plans = getAll();
@@ -805,6 +966,29 @@ test('scan keeps valuable user-created and custom markdown plans indexable', asy
   expect(getAgentStats().reduce((sum, stat) => sum + stat.planCount, 0)).toBe(2);
 });
 
+test('scan skips lstat for unrelated files but checks directories and candidate plans', async () => {
+  const home = await useTempHome('agendex-plan-walk-');
+  const root = join(home, 'custom');
+  const nested = join(root, 'src');
+  const plan = join(nested, 'plan.md');
+  const unrelated = join(nested, 'app.ts');
+  await mkdir(nested, { recursive: true });
+  await writeFile(plan, '# Plan\n\n- [ ] Fix login bug\n');
+  await writeFile(unrelated, 'export default true;');
+  await fs.symlink(plan, join(root, 'alias.md'));
+  await fs.symlink(nested, join(root, 'alias'), 'dir');
+  saveConfig({ configVersion: 3, enabledAdapters: [], customPlanDirs: [root] });
+  setActiveAdapters([]);
+
+  using lstat = spyOn(fs, 'lstat');
+  await scan();
+
+  expect(lstat).not.toHaveBeenCalledWith(unrelated);
+  expect(lstat).toHaveBeenCalledWith(nested);
+  expect(lstat).toHaveBeenCalledWith(plan);
+  expect(getAll().map((p) => p.filePath)).toEqual([plan]);
+});
+
 test('rescanFile annotates user-created and custom markdown plans', async () => {
   const home = await useTempHome('agendex-plan-service-rescan-source-scope-');
   const userPlansDir = join(getConfigDir(), 'plans');
@@ -825,8 +1009,11 @@ test('rescanFile annotates user-created and custom markdown plans', async () => 
   setActiveAdapters([]);
   await scan();
 
+  const snapshots: Plan[][] = [];
+  setOnPlansChanged((plans) => snapshots.push(plans));
   const userPlans = await rescanFile(userPlanPath);
-  const customPlans = await rescanFile(customPlanPath);
+  const customPlans = await rescanFile(customPlanPath, { notifyStore: false });
+  expect(snapshots.map((plans) => plans.length)).toEqual([2]);
 
   expect(userPlans[0]?.metadata.lowValue).toBe(true);
   expect(userPlans[0]?.metadata.lowValueReasons).toContain('heading-only');
@@ -844,7 +1031,9 @@ test('rescanFile annotates user-created and custom markdown plans', async () => 
   await rm(userPlanPath);
   await rm(customPlanPath);
   expect((await rescanFile(userPlanPath)).map((plan) => plan.filePath)).toEqual([userPlanPath]);
-  expect((await rescanFile(customPlanPath)).map((plan) => plan.filePath)).toEqual([customPlanPath]);
+  const removed = await rescanFile(customPlanPath, { notifyStore: false });
+  expect(removed.map((plan) => plan.filePath)).toEqual([customPlanPath]);
+  expect(snapshots.map((plans) => plans.length)).toEqual([2, 1]);
   expect(getAll()).toHaveLength(0);
 });
 
@@ -950,14 +1139,79 @@ test('a rescan that lands while a full scan is in flight survives the index swap
   while (!slowParseStarted) await Bun.sleep(1);
 
   // The file changes after the traversal read it; the watcher rescans it.
+  const snapshots: Plan[][] = [];
+  setOnPlansChanged((plans) => snapshots.push(plans));
   version = 'v2';
-  await rescanFile(changedPath);
+  await rescanFile(changedPath, { notifyStore: false });
   expect(getIndexableById(hashPath(changedPath))?.title).toBe('v2');
+  expect(snapshots).toHaveLength(0);
 
   release?.();
   await inFlight;
+  // The replay and the completed scan still publish full snapshots.
+  expect(snapshots).toEqual([getAll(), getAll()]);
   expect(getIndexableById(hashPath(changedPath))?.title).toBe('v2');
   expect(getIndexableById(hashPath(slowPath))?.title).toBe('slow');
+});
+
+test('OpenCode scans only root files and deduplicates the database and its sidecars', async () => {
+  const home = await useTempHome('agendex-opencode-scan-');
+  process.env.XDG_DATA_HOME = join(home, '.data');
+  const root = join(process.env.XDG_DATA_HOME, 'opencode');
+  const db = join(root, 'opencode.db');
+  const files = [db, `${db}-wal`, `${db}-shm`];
+  await mkdir(join(root, 'storage'), { recursive: true });
+  await writeFile(join(root, 'storage', 'message.json'), '{}');
+  for (const file of files) await writeFile(file, '');
+  if (process.platform !== 'win32') await symlink(db, join(root, 'linked.db'));
+
+  setActiveAdapters([openCodeAdapter]);
+  const matches = spyOn(openCodeAdapter, 'matches');
+  const parseSource = spyOn(openCodeAdapter, 'parse').mockResolvedValue([]);
+  try {
+    await scan();
+    expect(matches.mock.calls.map(([path]) => path).sort()).toEqual(files.sort());
+    expect(parseSource).toHaveBeenCalledTimes(1);
+    expect(parseSource).toHaveBeenCalledWith(db, root);
+    await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
+    expect(parseSource).toHaveBeenCalledTimes(1);
+    await writeFile(`${db}-wal`, 'updated');
+    await scan();
+    expect(parseSource).toHaveBeenCalledTimes(2);
+  } finally {
+    matches.mockRestore();
+    parseSource.mockRestore();
+  }
+});
+
+test('Command Code scans each configured root once without descending into plan history', async () => {
+  const home = await useTempHome('agendex-commandcode-scan-');
+  const root = join(home, '.commandcode', 'plans');
+  const nested = join(root, 'team');
+  process.env.AGENDEX_COMMAND_CODE_PLAN_DIRS = nested;
+  delete process.env.AGENDEX_DROID_PLAN_DIRS;
+  const live = join(root, 'live.md');
+  const team = join(nested, 'team.md');
+  const droid = join(home, '.factory', 'docs', 'versions', 'droid.md');
+  for (const file of [live, team, join(root, 'versions', 'old.md'), droid]) {
+    await mkdir(join(file, '..'), { recursive: true });
+    await writeFile(file, '# Plan\n\n- [ ] Implement the change\n- [ ] Run tests\n');
+  }
+  if (process.platform !== 'win32') await symlink(live, join(root, 'linked.md'));
+
+  setActiveAdapters([commandCodeAdapter, droidAdapter]);
+  const matches = spyOn(commandCodeAdapter, 'matches');
+  try {
+    await scan();
+    expect(matches.mock.calls).toEqual([
+      [live, root],
+      [team, nested],
+    ]);
+    const indexed = getAll().map((plan) => plan.filePath);
+    expect(indexed.sort()).toEqual([live, team, droid].sort());
+  } finally {
+    matches.mockRestore();
+  }
 });
 
 test('full scans reuse unchanged markdown parses and re-read changed files', async () => {
@@ -981,6 +1235,71 @@ test('full scans reuse unchanged markdown parses and re-read changed files', asy
   await rm(planPath);
   await scan();
   expect(getAll()).toHaveLength(0);
+});
+
+test('unchanged scans reuse private assessments but refresh metadata, workspace and overrides', async () => {
+  const home = await useTempHome('agendex-plan-value-cache-');
+  const dir = join(home, 'custom');
+  const file = join(dir, 'draft.md');
+  await mkdir(dir);
+  await writeFile(file, '# Draft\n');
+  saveConfig({ configVersion: 3, enabledAdapters: [], customPlanDirs: [dir] });
+  setActiveAdapters([]);
+
+  const assess = spyOn(planValue, 'assessPlanValue');
+  try {
+    await scan();
+    expect(assess).toHaveBeenCalledTimes(1);
+    const [draft] = getAll();
+    if (!draft) throw new Error('Missing draft');
+    const original = structuredClone(draft.metadata);
+    draft.content = '- [ ] Tampered';
+    draft.metadata.lowValue = false;
+    draft.metadata.planBlocks = 1;
+    for (const list of [draft.metadata.lowValueReasons, draft.metadata.lowValueSignals]) {
+      if (Array.isArray(list)) list.push('tampered');
+    }
+    await mkdir(join(dir, '.git'));
+    await scan();
+    expect(assess).toHaveBeenCalledTimes(1);
+    expect(getAll()[0]).toMatchObject({ content: '# Draft\n', workspace: dir });
+    expect(getAll()[0]?.metadata).toEqual(original);
+    expect(getIndexablePlans()).toHaveLength(0);
+
+    await rm(join(dir, '.git'), { recursive: true });
+    await setPlanValueOverride(draft.id, true);
+    expect(getIndexableById(draft.id)?.metadata.localPlanValueOverride).toBe(true);
+    expect(getIndexableById(draft.id)?.metadata.lowValueReasons).toBeUndefined();
+    expect(getIndexableById(draft.id)?.workspace).toBe(draft.workspace);
+    await setPlanValueOverride(draft.id, false);
+    expect(getAll()[0]?.metadata).toEqual(original);
+
+    await writeFile(file, '# Draft\n- [ ] Add tests\n');
+    await scan();
+    expect(getIndexableById(draft.id)?.title).toBe('Draft');
+  } finally {
+    assess.mockRestore();
+  }
+});
+
+test('a watcher rescan invalidates classification even when size and mtime match', async () => {
+  await useTempHome('agendex-plan-value-watcher-');
+  const dir = join(getConfigDir(), 'plans');
+  const file = join(dir, 'draft.md');
+  await mkdir(dir, { recursive: true });
+  setActiveAdapters([]);
+  const stamp = new Date('2025-01-01T00:00:00Z');
+  await writeFile(file, '# One title\n');
+  await utimes(file, stamp, stamp);
+  await scan();
+  expect(getAll()[0]?.metadata.lowValue).toBe(true);
+
+  await writeFile(file, '- [ ] First\n');
+  await utimes(file, stamp, stamp);
+  await rescanFile(file);
+  expect(getIndexableById(hashPath(file))?.content).toBe('- [ ] First\n');
+  await scan();
+  expect(getIndexableById(hashPath(file))?.content).toBe('- [ ] First\n');
 });
 
 test('an indexed plan keeps its restore when its reported source path is not on disk', async () => {
@@ -1024,6 +1343,35 @@ test('an indexed plan keeps its restore when its reported source path is not on 
   } finally {
     delete process.env.AGENDEX_OVERRIDE_DELETE_GRACE_MS;
   }
+});
+
+test('scan, rescan and watching skip discovery until a marker owner is enabled', async () => {
+  const home = await useTempHome('agendex-marker-owner-');
+  process.chdir(home);
+  const dir = join(home, 'project', '@plans');
+  const file = join(dir, 'release.md');
+  setActiveAdapters(resolveAdapters(['cursor']));
+  await scan();
+  await rescanFile(file);
+  startWatching();
+  expect(collectWatchPaths()).toEqual([]);
+
+  // Any earlier walk would have cached an empty list before this marker existed.
+  await mkdir(dir, { recursive: true });
+  await writeFile(file, '# Release');
+  const projectDir = await realpath(dir);
+  expect(discoverProjectPlanDirs({ useCache: true })).toEqual([
+    { dir: projectDir, agent: 'plannotator' },
+  ]);
+
+  setActiveAdapters(resolveAdapters(['plannotator']));
+  expect(collectWatchPaths()).toContain(projectDir);
+  expect(await rescanFile(await realpath(file))).toMatchObject([{ title: 'Release' }]);
+
+  setActiveAdapters(resolveAdapters(['cursor']));
+  expect(collectWatchPaths()).not.toContain(projectDir);
+  await scan();
+  expect(getAll()).toEqual([]);
 });
 
 // Periodic polls ran a synchronous `$HOME` walk on every pass (every 2-60 s).

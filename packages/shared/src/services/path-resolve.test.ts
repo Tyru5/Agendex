@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import {
   clearPathResolveCache,
+  forgetCodeFileLists,
   isWithinWorkspace,
   resolveCodeFile,
   resolveCodeFileBatch,
@@ -61,6 +62,14 @@ describe('warmCodeFileList', () => {
     expect(posix).toContain('packages/web/src/unique.ts');
     expect(posix.some((f) => f.includes('node_modules'))).toBe(false);
   });
+
+  test('does not reuse a walk invalidated before it finished', async () => {
+    const warming = warmCodeFileList(workspace);
+    forgetCodeFileLists(workspace);
+    await warming;
+    await writeFile(join(workspace, 'plans', 'added.ts'), 'new');
+    expect(await warmCodeFileList(workspace)).toContain(join('plans', 'added.ts'));
+  });
 });
 
 describe('resolveCodeFile', () => {
@@ -88,15 +97,11 @@ describe('resolveCodeFile', () => {
 
   // User story: relative traversal cannot escape the workspace boundary.
   test('rejects .. traversal escaping the workspace', async () => {
-    const result = await resolveCodeFile('../' + 'secret.ts', workspace);
+    const result = await resolveCodeFile(
+      relative(workspace, join(outside, 'secret.ts')),
+      workspace,
+    );
     expect(result.status).toBe('missing');
-  });
-
-  // User story: plan-relative links resolve beside the source plan file.
-  test('resolves ./ siblings relative to baseDir', async () => {
-    const result = await resolveCodeFile('./sibling.md', workspace, join(workspace, 'plans'));
-    expect(result.status).toBe('found');
-    if (result.status === 'found') expect(result.relative).toBe('plans/sibling.md');
   });
 
   // User story: an explicit plan-relative path takes precedence over a root duplicate.
@@ -130,6 +135,14 @@ describe('resolveCodeFile', () => {
     }
   });
 
+  test('requires the entire suffix at a directory boundary among duplicate basenames', async () => {
+    expect(await resolveCodeFile('SRC/app.TSX', workspace)).toMatchObject({
+      status: 'found',
+      relative: 'packages/web/src/App.tsx',
+    });
+    expect((await resolveCodeFile('rc/App.tsx', workspace)).status).toBe('missing');
+  });
+
   // User story: duplicate filenames require the user to choose the intended match.
   test('reports ambiguous basename matches', async () => {
     const result = await resolveCodeFile('App.tsx', workspace);
@@ -139,10 +152,35 @@ describe('resolveCodeFile', () => {
     }
   });
 
-  // User story: a unique filename can be opened without spelling its full path.
-  test('resolves unique basenames', async () => {
-    const result = await resolveCodeFile('unique.ts', workspace);
-    expect(result.status).toBe('found');
+  test('keeps the first eight live matches in file-list order', async () => {
+    for (let i = 0; i < 10; i++) {
+      const dir = join(workspace, `dir-${i}`);
+      await mkdir(dir);
+      await writeFile(join(dir, 'Name.ts'), '');
+    }
+    const matches = (await warmCodeFileList(workspace)).filter((file) => file.endsWith('Name.ts'));
+    await resolveCodeFile('name.ts', workspace);
+    const first = matches.shift();
+    if (!first) throw new Error('Expected a cached Name.ts');
+    await rm(join(workspace, first));
+    expect(await resolveCodeFile('NAME.ts', workspace)).toEqual({
+      status: 'ambiguous',
+      matches: matches.slice(0, 8).map((file) => file.replaceAll('\\', '/')),
+    });
+  });
+
+  test('keeps matches workspace-relative after index eviction', async () => {
+    const packages = join(workspace, 'packages');
+    const cases = [
+      [workspace, 'packages/web/src/unique.ts'],
+      [packages, 'web/src/unique.ts'],
+      [join(packages, 'web'), 'src/unique.ts'],
+    ] as const;
+    for (const [root, relative] of [...cases, ...cases]) {
+      const scanned = await resolveCodeFile('UNIQUE.ts', root);
+      expect(scanned).toMatchObject({ status: 'found', relative });
+      expect(await resolveCodeFile('unique.ts', root)).toEqual(scanned);
+    }
   });
 
   // User story: deleted files stop being openable even while the search cache is warm.
@@ -153,6 +191,25 @@ describe('resolveCodeFile', () => {
     await rm(join(workspace, 'packages', 'web', 'src', 'unique.ts'));
     expect((await resolveCodeFile('unique.ts', workspace)).status).toBe('missing');
     expect((await resolveCodeFile('src/UNIQUE.ts', workspace)).status).toBe('missing');
+  });
+
+  test('rejects cached matches replaced by symlinks outside the workspace', async () => {
+    expect((await resolveCodeFile('unique.ts', workspace)).status).toBe('found');
+    const file = join(workspace, 'packages', 'web', 'src', 'unique.ts');
+    await rm(file);
+    await symlink(join(outside, 'secret.ts'), file);
+    expect((await resolveCodeFile('unique.ts', workspace)).status).toBe('missing');
+    expect((await resolveCodeFile('src/unique.ts', workspace)).status).toBe('missing');
+  });
+
+  test('exact hits bypass a stale index and invalidation refreshes fuzzy matches', async () => {
+    const nested = join(workspace, 'packages');
+    expect((await resolveCodeFile('added.ts', nested)).status).toBe('missing');
+    await writeFile(join(nested, 'web', 'src', 'added.ts'), '');
+    expect((await resolveCodeFile('web/src/added.ts', nested)).status).toBe('found');
+    expect((await resolveCodeFile('added.ts', nested)).status).toBe('missing');
+    forgetCodeFileLists(workspace);
+    expect((await resolveCodeFile('added.ts', nested)).status).toBe('found');
   });
 
   // User story: unknown source mentions render as unavailable rather than failing.

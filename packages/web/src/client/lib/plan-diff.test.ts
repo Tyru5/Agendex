@@ -108,6 +108,53 @@ test('word segments merge adjacent runs of the same type', () => {
   expect(delRun[0]?.text).toBe('one two');
 });
 
+test('word diff keeps the first matching repeated word after a shared prefix', () => {
+  expect(diffLineWords('keep\t a', 'keep\t b a a')).toEqual({
+    removed: [{ type: 'same', text: 'keep\t a' }],
+    added: [
+      { type: 'same', text: 'keep\t ' },
+      { type: 'add', text: 'b ' },
+      { type: 'same', text: 'a' },
+      { type: 'add', text: ' a' },
+    ],
+  });
+});
+
+test('word diff preserves deletion-first space matches before a shared tail', () => {
+  const tail = 'Validate\tendpoint  '.repeat(80);
+  const unchecked = `- [ ] ${tail}`;
+  const checked = `- [x] ${tail}`;
+  expect(diffLineWords(unchecked, checked)?.removed).toEqual([
+    { type: 'same', text: '- ' },
+    { type: 'del', text: '[ ]' },
+    { type: 'same', text: ` ${tail}` },
+  ]);
+  expect(diffLineWords(checked, unchecked)?.added).toEqual([
+    { type: 'same', text: '- ' },
+    { type: 'add', text: '[ ] ' },
+    { type: 'same', text: tail },
+  ]);
+});
+
+test('word diff can match an earlier copy of the first suffix word on the removed side', () => {
+  expect(diffLineWords('x a a tail', 'a tail')?.removed).toEqual([
+    { type: 'del', text: 'x ' },
+    { type: 'same', text: 'a ' },
+    { type: 'del', text: 'a ' },
+    { type: 'same', text: 'tail' },
+  ]);
+});
+
+test('word diff applies token and similarity limits to the full lines', () => {
+  const prefix = 'a '.repeat(199);
+  expect(diffLineWords(`${prefix}b `, `${prefix}c `)).not.toBeNull();
+  expect(diffLineWords(`${prefix}b `, `${prefix}b c`)).toBeNull();
+  expect(diffLineWords('a  bbb', 'a  ccc')).not.toBeNull();
+  expect(diffLineWords('a  bbb', 'a  cccc')).toBeNull();
+  expect(diffLineWords('bbb  a', 'ccc  a')).not.toBeNull();
+  expect(diffLineWords('bbb  a', 'cccc  a')).toBeNull();
+});
+
 test('line numbers are 1-based and track each source', () => {
   const a = 'same\nremoved\n';
   const b = 'same\nadded one\nadded two\n';

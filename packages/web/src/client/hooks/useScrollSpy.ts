@@ -1,6 +1,27 @@
 import { useEffect, useState } from 'react';
 import { getVerticalScrollContainer, isViewportScrollContainer } from '../lib/scroll-container.ts';
 
+export function resolveHeadingTargets(root: ParentNode, headingIds: string[]): Element[] {
+  // Only anchors need a scan. The browser already indexes IDs, including unrelated ones.
+  const anchors = new Map<string, Element>();
+  for (const el of root.querySelectorAll('[data-agendex-anchor]')) {
+    const anchor = el.getAttribute('data-agendex-anchor');
+    if (anchor !== null && !anchors.has(anchor)) anchors.set(anchor, el);
+  }
+
+  const doc = root.ownerDocument ?? document;
+  const targets: Element[] = [];
+  for (const id of headingIds) {
+    let target = anchors.get(id) ?? doc.getElementById(id);
+    // An earlier duplicate can be the scroll root itself or in another pane.
+    if (target && (target === root || !root.contains(target))) {
+      target = root.querySelector(`#${CSS.escape(id)}`);
+    }
+    if (target) targets.push(target);
+  }
+  return targets;
+}
+
 export function useScrollSpy(headingIds: string[]): string | null {
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -11,7 +32,7 @@ export function useScrollSpy(headingIds: string[]): string | null {
     if (!firstId) return;
 
     const firstEl =
-      document.querySelector(`[data-agendex-anchor="${firstId}"]`) ??
+      document.querySelector(`[data-agendex-anchor="${CSS.escape(firstId)}"]`) ??
       document.getElementById(firstId);
     if (!firstEl) return;
 
@@ -19,26 +40,22 @@ export function useScrollSpy(headingIds: string[]): string | null {
     const observerRoot = isViewportScrollContainer(scrollEl) ? null : scrollEl;
     const searchRoot: ParentNode = observerRoot ?? document;
 
+    // IntersectionObserver reports changes only. Keep the first heading active
+    // until it leaves the top band, even if the next heading has entered it.
+    const visible = new Set<Element>();
     const observer = new IntersectionObserver(
       (entries) => {
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-
-        if (visible.length > 0 && visible[0]) {
-          const target = visible[0].target;
-          setActiveId(target.getAttribute('data-agendex-anchor') ?? target.id);
+        for (const entry of entries) {
+          if (entry.isIntersecting) visible.add(entry.target);
+          else visible.delete(entry.target);
         }
+        const target = elements.find((el) => visible.has(el));
+        if (target) setActiveId(target.getAttribute('data-agendex-anchor') ?? target.id);
       },
       { root: observerRoot, rootMargin: '0px 0px -80% 0px', threshold: 0 },
     );
 
-    const elements = headingIds.flatMap((id) => {
-      const el =
-        searchRoot.querySelector(`[data-agendex-anchor="${id}"]`) ??
-        searchRoot.querySelector(`#${CSS.escape(id)}`);
-      return el ? [el] : [];
-    });
+    const elements = resolveHeadingTargets(searchRoot, headingIds);
 
     for (const el of elements) observer.observe(el);
 

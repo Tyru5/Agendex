@@ -1256,7 +1256,7 @@
    scrollbars and scrollIntoView stay accurate. Rows remain focusable and in the a11y tree. */
 .sidebar-content-list .sidebar-plan-row {
   content-visibility: auto;
-  contain-intrinsic-size: auto 52px;
+  contain-intrinsic-size: auto 33px;
 }
 
 .plan-context-menu-item {

@@ -2,7 +2,11 @@
 import { convexTest } from 'convex-test';
 import { expect, test } from 'vitest';
 import type { Id } from './_generated/dataModel';
-import { recordPlanVersion } from './planVersioning';
+import {
+  approxPlanVersionBytes,
+  readPlanVersionsWithinBudget,
+  recordPlanVersion,
+} from './planVersioning';
 import schema from './schema';
 
 const modules = import.meta.glob('./**/*.ts');
@@ -37,6 +41,76 @@ async function setup(lastReadVersion?: number) {
 }
 
 const snapshot = (n: number) => ({ title: `v${n}`, content: `content ${n}`, format: 'markdown' });
+
+test('descending history reads one range and stops on the row that reaches either limit', async () => {
+  const { t, planId } = await setup();
+  await t.run(async (ctx) => {
+    for (const version of [1, 2, 3]) {
+      await recordPlanVersion(ctx, {
+        ownerId: 'owner',
+        planId,
+        version,
+        snapshot: snapshot(version),
+      });
+    }
+  });
+  const read = (maxRows: number, budgetBytes: number) =>
+    t.run(async (ctx) => {
+      const result = await readPlanVersionsWithinBudget(ctx, {
+        planId,
+        order: 'desc',
+        maxRows,
+        budgetBytes,
+      });
+      const { databaseQueries, documentsRead } = await ctx.meta.getTransactionMetrics();
+      expect(databaseQueries.used).toBe(result.rows.length ? 1 : 0);
+      expect(documentsRead.used).toBe(result.rows.length);
+      return result;
+    });
+  const all = await read(4, 4096);
+  expect(all.rows.map((row) => row.version)).toEqual([3, 2, 1]);
+  expect(all.mayHaveMore).toBe(false);
+  const firstBytes = approxPlanVersionBytes(all.rows[0]);
+  expect(await read(3, 4096)).toEqual({ rows: all.rows, mayHaveMore: true });
+  expect(await read(2, 4096)).toEqual({ rows: all.rows.slice(0, 2), mayHaveMore: true });
+  expect(await read(4, firstBytes)).toEqual({ rows: all.rows.slice(0, 1), mayHaveMore: true });
+  expect(await read(4, firstBytes + 1)).toEqual({ rows: all.rows.slice(0, 2), mayHaveMore: true });
+  expect(await read(4, 0)).toEqual({ rows: [], mayHaveMore: true });
+  expect(await read(0, 4096)).toEqual({ rows: [], mayHaveMore: true });
+});
+
+test('history keeps the first indexed row per version, including ties at the cutoff', async () => {
+  const { t, planId } = await setup();
+  await t.run(async (ctx) => {
+    for (const [i, version] of [1, 3, 4, 3, 7, 4, 4, 9].entries()) {
+      await recordPlanVersion(ctx, {
+        ownerId: 'owner',
+        planId,
+        version,
+        snapshot: snapshot(version),
+        createdAt: i,
+      });
+    }
+  });
+  const read = (order: 'asc' | 'desc', maxVersion: number) =>
+    t.run(async (ctx) => {
+      const { rows, mayHaveMore } = await readPlanVersionsWithinBudget(ctx, {
+        planId,
+        order,
+        maxVersion,
+        maxRows: 5,
+        budgetBytes: 4096,
+      });
+      expect(mayHaveMore).toBe(false);
+      const { documentsRead } = await ctx.meta.getTransactionMetrics();
+      expect(documentsRead.used).toBeLessThanOrEqual(rows.length + (order === 'desc' ? 1 : 0));
+      return rows.map((row) => `${row.version}@${row.createdAt}`);
+    });
+  expect(await read('desc', 7)).toEqual(['7@4', '4@6', '3@3', '1@0']);
+  expect(await read('desc', 4)).toEqual(['4@6', '3@3', '1@0']);
+  expect(await read('asc', 4)).toEqual(['1@0', '3@1', '4@2']);
+  expect(await read('desc', 0)).toEqual([]);
+});
 
 async function versionsOf(t: Awaited<ReturnType<typeof setup>>['t'], planId: Id<'plans'>) {
   return await t.run(async (ctx) =>

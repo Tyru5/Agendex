@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -264,6 +264,27 @@ describe('GET /plans?q=', () => {
     const { titles, total } = await searchTitles('q=rate%20limiting');
     expect(titles).toEqual(['Rate limiting for uploads', 'Harden the public gateway']);
     expect(total).toBe(2);
+  });
+
+  test('skips reading plan bodies excluded by agent or workspace', async () => {
+    const [plan] = getIndexablePlans();
+    if (!plan) throw new Error('Expected an indexed plan');
+    const { content } = plan;
+    const read = mock(() => content);
+    Object.defineProperty(plan, 'content', { get: read });
+    try {
+      expect((await searchTitles('q=rate+limiting&agent=cursor')).total).toBe(0);
+      expect((await searchTitles('q=rate+limiting&workspace=other-project')).total).toBe(0);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(plan, 'content', { value: content, writable: true });
+    }
+  });
+
+  test('keeps relevance and totals when paging within a workspace substring', async () => {
+    const query = 'q=rate+limiting&agent=junie&workspace=plans-route-ws&offset=1&limit=1';
+    expect(await searchTitles(query)).toEqual({ titles: ['Harden the public gateway'], total: 2 });
+    expect((await searchTitles('q=rate+limiting&agent=&workspace=')).total).toBe(2);
   });
 
   // User story: an explicit sort still wins over relevance.

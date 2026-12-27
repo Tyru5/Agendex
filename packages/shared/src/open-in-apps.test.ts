@@ -19,22 +19,30 @@ describe('buildLaunchCommand', () => {
   });
 
   // User story: macOS app-bundle fallbacks preserve the requested editor line number.
-  test('forwards line goto flags through the macOS app-bundle fallback', () => {
+  test('forwards line goto flags through the macOS app-bundle fallback', async () => {
     Object.defineProperty(process, 'platform', { value: 'darwin' });
-    // Force the macOS .app path by clearing PATH so CLI bins are not found.
-    const originalPath = process.env.PATH;
-    process.env.PATH = '';
+    const { HOME, PATH } = process.env;
+    const home = mkdtempSync(join(tmpdir(), 'agendex-editor-'));
     try {
-      const command = buildLaunchCommand('cursor', '/tmp/demo.ts', 42);
-      // Only assert when Cursor.app is installed on this host.
-      if (command?.[0] === 'open') {
-        const appName = command[2];
-        expect(appName).toBeDefined();
-        if (!appName) throw new Error('Expected a macOS app name');
-        expect(command).toEqual(['open', '-a', appName, '--args', '-g', '/tmp/demo.ts:42']);
-      }
+      mkdirSync(join(home, 'Applications', 'Cursor.app'), { recursive: true });
+      process.env.HOME = home;
+      process.env.PATH = '';
+      // Bundle search paths are resolved at import time.
+      const entry = './open-in-apps.ts?fixture';
+      const apps: typeof import('./open-in-apps.ts') = await import(entry);
+      expect(apps.buildLaunchCommand('cursor', '/tmp/demo.ts', 42)).toEqual([
+        'open',
+        '-a',
+        expect.stringMatching(/Cursor\.app$/),
+        '--args',
+        '-g',
+        '/tmp/demo.ts:42',
+      ]);
     } finally {
-      process.env.PATH = originalPath;
+      if (HOME === undefined) delete process.env.HOME;
+      else process.env.HOME = HOME;
+      process.env.PATH = PATH;
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });

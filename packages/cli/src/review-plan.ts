@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import { loadConfig } from '@agendex/shared';
 import type { ApprovalSession } from '@agendex/shared/approval-gates';
 
+type ReviewReply = Pick<ApprovalSession, 'id' | 'status' | 'revision' | 'feedback'>;
+
 const revisionOf = (content: string) => createHash('sha256').update(content).digest('hex');
 export function claudeReviewOutput(
   status: string,
@@ -60,7 +62,7 @@ export async function runReviewPlan(
   let hook = args.some((item) => item === '--hook' || item.startsWith('--hook='));
   let agent = rawAgent;
   let claude = hook && agent === 'claude-code';
-  let session: ApprovalSession | undefined;
+  let session: ReviewReply | undefined;
   let cancelled = false;
   const parentPid = process.ppid;
   const ownerKey = randomBytes(32).toString('hex');
@@ -74,7 +76,7 @@ export async function runReviewPlan(
   process.once('SIGTERM', onSignal);
   deps.signal?.addEventListener('abort', onSignal, { once: true });
   let request:
-    | ((path: string, body: unknown, signal?: AbortSignal) => Promise<ApprovalSession>)
+    | ((path: string, body: unknown, signal?: AbortSignal) => Promise<ReviewReply>)
     | undefined;
   try {
     const { values } = parseArgs({
@@ -169,7 +171,7 @@ export async function runReviewPlan(
         signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
       });
       if (!response.ok) throw new Error(`Agendex review API returned ${response.status}`);
-      return response.json() as Promise<ApprovalSession>;
+      return response.json() as Promise<ReviewReply>;
     };
     session = await request('', {
       id: randomUUID(),
@@ -188,7 +190,11 @@ export async function runReviewPlan(
       if (cancelled || deps.signal?.aborted) throw new Error('Review cancelled');
       if (hook && process.ppid !== parentPid) throw new Error('Agent hook parent process exited');
       const currentRevision = file ? revisionOf(await readFile(file, 'utf-8')) : revision;
-      session = await request(`/${session.id}/heartbeat`, { ownerKey, revision: currentRevision });
+      session = await request(`/${session.id}/heartbeat`, {
+        ownerKey,
+        revision: currentRevision,
+        compact: true,
+      });
       if (Date.now() >= deadline && session.status === 'pending')
         throw new Error('Review timed out');
       if (session.status === 'pending')

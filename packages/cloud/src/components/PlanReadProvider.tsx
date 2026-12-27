@@ -15,10 +15,11 @@ export function PlanReadProvider({
 }) {
   const open = useMutation(api.planReads.open);
   const clear = useMutation(api.planReads.clear);
+  // Keep the source identity (and its diagram cache) local to this dashboard session.
   const source = useMemo<PlanReadSource>(
     () =>
       mode === 'local'
-        ? localPlanReadSource
+        ? { ...localPlanReadSource }
         : ownedPlanReadSource(
             userId,
             (plan) =>

@@ -25,8 +25,14 @@ function getPlansDir(): string {
   return join(getPlannotatorDir(), 'plans');
 }
 
-function getSessionsDir(): string {
+export function getSessionsDir(): string {
   return join(getPlannotatorDir(), 'sessions');
+}
+
+export function isLivePlannotatorMetadata(metadata: unknown): boolean {
+  const plannotator = isRecord(metadata) ? metadata.plannotator : undefined;
+  if (!isRecord(plannotator)) return false;
+  return plannotator.kind === 'live-session' && plannotator.writebackCapable === true;
 }
 
 interface SessionInfo {
@@ -443,7 +449,7 @@ async function parseLiveSession(filePath: string): Promise<Plan[]> {
   }
 }
 
-function getPlannotatorMetadata(plan: Plan): PlannotatorMetadata | undefined {
+export function getPlannotatorMetadata(plan: Plan): PlannotatorMetadata | undefined {
   const metadata = plan.metadata.plannotator;
   if (!isRecord(metadata)) return undefined;
   return metadata as unknown as PlannotatorMetadata;

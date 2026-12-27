@@ -33,12 +33,17 @@ export function startManagedProcess(command, args, options = {}) {
 
 export async function waitForExit(managed, timeoutMs = 10_000) {
   if (managed.child.exitCode !== null) return managed.child.exitCode;
-  return Promise.race([
-    new Promise((resolveExit) => {
-      managed.child.once('exit', (code) => resolveExit(code ?? 0));
-    }),
-    delay(timeoutMs).then(() => null),
-  ]);
+  return new Promise((resolveExit) => {
+    const onExit = (code) => {
+      clearTimeout(timer);
+      resolveExit(code ?? 0);
+    };
+    const timer = setTimeout(() => {
+      managed.child.off('exit', onExit);
+      resolveExit(null);
+    }, timeoutMs);
+    managed.child.once('exit', onExit);
+  });
 }
 
 export async function waitForHttp(url, timeoutMs = DEFAULT_TIMEOUT_MS) {

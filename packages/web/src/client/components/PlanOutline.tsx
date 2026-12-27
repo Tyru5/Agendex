@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
 import { useAudioLevels } from '../hooks/useAudioLevels.ts';
 import { useNowPlaying } from '../hooks/useNowPlaying.ts';
@@ -57,7 +57,9 @@ type PlanOutlineProps = {
 };
 
 export function PlanOutline({ entries, hidden }: PlanOutlineProps) {
-  const activeId = useScrollSpy(entries.map((entry) => entry.id));
+  // Keep the scroll observer attached while the pointer moves between sections.
+  const headingIds = useMemo(() => entries.map((entry) => entry.id), [entries]);
+  const activeId = useScrollSpy(headingIds);
   // Matches the CSS: the dock is hidden at 1100px and below, and reduced motion stops the wave.
   const narrow = useMediaQuery('(max-width: 1100px)');
   const reducedMotion = useReducedMotion();

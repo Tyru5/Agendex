@@ -1,7 +1,9 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, mock, test } from 'bun:test';
 import {
   applyRuntimeEnvVars,
+  applyWindowsEnvAtBoot,
   detectWsl,
+  getWindowsEnvStatus,
   mergeWorkerEnv,
   parseWslDistroList,
   parseWslQuietNames,
@@ -146,6 +148,41 @@ test('resolveRuntimeEnvVars falls back to native when WSL is unavailable', () =>
   expect(resolved.env).toBe('native');
   expect(resolved.error).toBe('WSL not detected');
   expect(resolved.patch.AGENDEX_HOME).toBeUndefined();
+});
+
+test('native boot skips WSL detection but Settings still checks availability', async () => {
+  const runtime = { nativeHome: 'C:\\Users\\ty', nativeConfigDir: 'C:\\cfg', isDev: false };
+  const loadPref = mock(() => 'native' as const);
+  const detect = mock(async () => ({
+    available: true,
+    distroName: 'Ubuntu',
+    homePath: '\\\\wsl$\\Ubuntu\\home\\ty',
+  }));
+  process.env.AGENDEX_HOME = 'old';
+  await applyWindowsEnvAtBoot(runtime, detect, loadPref);
+  expect(loadPref).toHaveBeenCalledTimes(1);
+  expect(detect).not.toHaveBeenCalled();
+  expect(process.env.AGENDEX_HOME).toBeUndefined();
+  expect(process.env.AGENDEX_CONFIG_DIR).toBe(runtime.nativeConfigDir);
+
+  const status = await getWindowsEnvStatus({ runtime, detect, loadPref });
+  expect(detect).toHaveBeenCalledTimes(1);
+  expect(status.env).toBe('native');
+  expect(status.wslAvailable).toBe(true);
+});
+
+test('WSL boot reads the preference once before probing and applies the detected home', async () => {
+  const runtime = { nativeHome: 'C:\\Users\\ty', nativeConfigDir: 'C:\\cfg', isDev: false };
+  const homePath = '\\\\wsl$\\Ubuntu\\home\\ty';
+  const loadPref = mock(() => 'wsl' as const);
+  const detect = async () => {
+    expect(loadPref).toHaveBeenCalledTimes(1);
+    return { available: true, distroName: 'Ubuntu', homePath };
+  };
+  const applied = await applyWindowsEnvAtBoot(runtime, detect, loadPref);
+  expect(loadPref).toHaveBeenCalledTimes(1);
+  expect(applied.env).toBe('wsl');
+  expect(process.env.AGENDEX_HOME).toBe(homePath);
 });
 
 test('applyRuntimeEnvVars and mergeWorkerEnv set and clear overrides', () => {

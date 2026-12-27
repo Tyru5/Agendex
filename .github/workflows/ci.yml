@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# Only automatic checks on the same PR supersede each other. Keep explicit
+# reruns, main pushes and release callers in independent groups.
+concurrency:
+  group: ci-verify-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -48,20 +54,5 @@ jobs:
         if: github.event_name == 'pull_request' && steps.cli-changes.outputs.changed == 'true' && !startsWith(github.head_ref, 'changeset-release/')
         run: bunx changeset status --since=origin/main
 
-      - name: Format and lint
-        run: bun run check
-
-      - name: Typecheck
-        run: bun run typecheck
-
-      - name: Test (Bun suite + Convex vitest)
-        run: bun run test
-
-      - name: Build CLI release artifact
-        run: bun run build:cli:release
-
-      - name: Pack CLI release artifact
-        run: bun run pack:cli:dry-run
-
-      - name: Smoke test packed CLI
-        run: bun run smoke:cli:release
+      - name: Verify formatting, lint, types, tests and packed CLI
+        run: bun run ci:verify

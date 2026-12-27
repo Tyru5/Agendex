@@ -28,8 +28,8 @@ import { CustomDirTree } from './CustomDirTree.tsx';
 import { FolderTree, MoveToFolderMenu } from './FolderTree.tsx';
 import { ReceiptStatusIcon } from './ReceiptStatusIcon.tsx';
 
-function timeAgo(dateStr: string, now: number): string {
-  const diff = now - new Date(dateStr).getTime();
+function timeAgo(timestamp: number, now: number): string {
+  const diff = now - timestamp;
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return 'just now';
   if (mins < 60) return `${mins}m`;
@@ -64,12 +64,13 @@ function subscribeMinuteClock(listener: () => void): () => void {
 }
 
 function RelativeTime({ date }: { date: string }) {
-  const now = useSyncExternalStore(
-    subscribeMinuteClock,
-    () => minuteClockNow,
-    () => minuteClockNow,
-  );
-  return <span>{timeAgo(date, now)}</span>;
+  // React can skip a tick when the displayed label hasn't changed.
+  const getSnapshot = useMemo(() => {
+    const timestamp = new Date(date).getTime();
+    return () => timeAgo(timestamp, minuteClockNow);
+  }, [date]);
+  const label = useSyncExternalStore(subscribeMinuteClock, getSnapshot, getSnapshot);
+  return <span>{label}</span>;
 }
 
 type PlanRowProps = {
@@ -97,6 +98,19 @@ function isContextMenuKey(e: React.KeyboardEvent) {
   return e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
 }
 
+// Reading widths on mount forces layout even for rows skipped by content-visibility.
+// Measure each title once when the browser first lays it out.
+const pendingTitles = new WeakMap<Element, (overflows: boolean) => void>();
+let titleObserver: ResizeObserver | undefined;
+
+function measureTitles(entries: ResizeObserverEntry[], observer: ResizeObserver) {
+  for (const { target } of entries) {
+    observer.unobserve(target);
+    pendingTitles.get(target)?.(target.scrollWidth > target.clientWidth);
+    pendingTitles.delete(target);
+  }
+}
+
 const PlanRow = memo(function PlanRow({
   plan,
   selected,
@@ -122,8 +136,18 @@ const PlanRow = memo(function PlanRow({
   useLayoutEffect(() => {
     const el = titleRef.current;
     if (!el) return;
-    setOverflows(el.scrollWidth > el.clientWidth);
-  }, [isRenaming, plan.title]);
+    if (typeof ResizeObserver === 'undefined') {
+      setOverflows(el.scrollWidth > el.clientWidth);
+      return;
+    }
+    const observer = (titleObserver ??= new ResizeObserver(measureTitles));
+    pendingTitles.set(el, setOverflows);
+    observer.observe(el);
+    return () => {
+      observer.unobserve(el);
+      pendingTitles.delete(el);
+    };
+  }, [isRenaming, plan.title, unseen]);
 
   useEffect(() => {
     if (isRenaming) renameInputRef.current?.focus();

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join, sep } from 'node:path';
 import {
   antigravityAdapter,
   codeBuddyAdapter,
@@ -21,6 +21,8 @@ import { ohMyOpencodeAdapter } from './oh-my-opencode.ts';
 
 const ENV_NAMES = [
   'HOME',
+  'XDG_DATA_HOME',
+  'AGENDEX_HOME',
   'AGENDEX_ANTIGRAVITY_PLAN_DIRS',
   'AGENDEX_CODEBUDDY_PLAN_DIRS',
   'AGENDEX_COMMAND_CODE_PLAN_DIRS',
@@ -182,7 +184,9 @@ test('Gemini rejects Markdown outside a plans directory under its temp root', as
   expect(geminiCliAdapter.matches(join(configuredRoot, 'notes.md'))).toBe(true);
 });
 
-test('marker-based adapters reject archived paths outside the concrete marker root', () => {
+test('marker-based adapters accept concrete roots and reject arbitrary marker paths', async () => {
+  tempRoot = await mkdtemp(join(tmpdir(), 'agendex-marker-roots-'));
+  process.env.XDG_DATA_HOME = join(tempRoot, 'data');
   const exportRoot = join(tmpdir(), 'export');
   const cases = [
     [codeBuddyAdapter, join(exportRoot, '.codebuddy', 'plans', 'auth.md')],
@@ -199,12 +203,97 @@ test('marker-based adapters reject archived paths outside the concrete marker ro
     expect(adapter.matches(archivedPlan, exportRoot)).toBe(false);
   }
 
+  const markerRoot = join(tempRoot, 'repo', '.sisyphus', 'plans');
+  const planPath = join(markerRoot, 'auth.md');
+  await createPlan(planPath);
+  for (const scanRoot of [markerRoot, `${markerRoot.toUpperCase()}/nested/..`]) {
+    expect(ohMyOpencodeAdapter.matches(planPath, scanRoot)).toBe(true);
+    expect(await ohMyOpencodeAdapter.parse(planPath, scanRoot)).toHaveLength(1);
+  }
+
+  const sessionRoot = join(process.env.XDG_DATA_HOME, 'opencode', 'storage', 'session', 'project');
+  await mkdir(sessionRoot, { recursive: true });
+  await writeFile(
+    join(sessionRoot, 'session.json'),
+    JSON.stringify({ id: 'session', directory: join(tempRoot, 'repo') }),
+  );
+  expect(ohMyOpencodeAdapter.getSearchPaths()).toContain(markerRoot);
+  for (const scanRoot of [exportRoot, undefined]) {
+    expect(ohMyOpencodeAdapter.matches(planPath, scanRoot)).toBe(true);
+    expect(await ohMyOpencodeAdapter.parse(planPath, scanRoot)).toHaveLength(1);
+    const arbitraryPlan = join(exportRoot, '.sisyphus', 'plans', 'auth.md');
+    expect(ohMyOpencodeAdapter.matches(arbitraryPlan, scanRoot)).toBe(false);
+    expect(await ohMyOpencodeAdapter.parse(arbitraryPlan, scanRoot)).toEqual([]);
+  }
+
   expect(
     kimiCodeAdapter.matches(
       join(exportRoot, 'sessions', 'project', 'session', 'agents', 'main', 'plans', 'auth.md'),
       exportRoot,
     ),
   ).toBe(false);
+});
+
+test('simple project roots follow environment, home and cwd without widening marker access', async () => {
+  tempRoot = await mkdtemp(join(tmpdir(), 'agendex-roots-'));
+  const cwd = process.cwd();
+  const cases = [
+    [codeBuddyAdapter, 'AGENDEX_CODEBUDDY_PLAN_DIRS', '.codebuddy/plans'],
+    [droidAdapter, 'AGENDEX_DROID_PLAN_DIRS', '.factory/docs'],
+    [junieAdapter, 'AGENDEX_JUNIE_PLAN_DIRS', '.junie/plans'],
+    [kiloAdapter, 'AGENDEX_KILO_PLAN_DIRS', '.kilo/plans'],
+  ] as const;
+  try {
+    for (const [adapter, env, marker] of cases) {
+      process.chdir(cwd);
+      process.env.AGENDEX_HOME = tempRoot;
+      process.env[env] = ['~/exports', 'relative'].join(delimiter);
+      const root = join(tempRoot, 'exports');
+      const file = join(root, 'auth.MD');
+      expect(adapter.matches(file)).toBe(true);
+      expect(adapter.matches(`${root}${sep}..${sep}outside.md`, root)).toBe(false);
+      expect(adapter.matches(join(`${root}-copy`, 'auth.md'), root)).toBe(false);
+      expect(adapter.matches(join(cwd, 'relative', 'auth.md'))).toBe(true);
+
+      process.chdir(tempRoot);
+      expect(adapter.matches(join(cwd, 'relative', 'auth.md'))).toBe(false);
+      expect(adapter.matches(join(process.cwd(), 'relative', 'auth.md'))).toBe(true);
+      const newHome = join(tempRoot, 'alternate');
+      process.env.AGENDEX_HOME = newHome;
+      expect(adapter.matches(file)).toBe(false);
+      expect(adapter.getWatchPaths()).toContain(join(newHome, 'exports'));
+      if (adapter === droidAdapter) {
+        expect(adapter.getSearchPaths()[0]).toBe(join(newHome, marker));
+        expect(adapter.matches(join(tempRoot, marker, 'auth.md'))).toBe(false);
+      }
+
+      process.env[env] = root;
+      expect(adapter.matches(file)).toBe(true);
+      delete process.env[env];
+      expect(adapter.matches(file, root)).toBe(false);
+      const project = join(tempRoot, 'repo', marker);
+      const plan = join(project, 'auth.md');
+      expect(adapter.matches(plan, project)).toBe(true);
+      expect(adapter.matches(plan, tempRoot)).toBe(false);
+      expect(adapter.matches(`${project}${sep}..${sep}outside.md`, project)).toBe(false);
+    }
+  } finally {
+    process.chdir(cwd);
+  }
+});
+
+test('overlapping roots keep the first configured native path in plan metadata', async () => {
+  tempRoot = await mkdtemp(join(tmpdir(), 'agendex-root-order-'));
+  const nested = join(tempRoot, 'nested');
+  const path = join(nested, 'plan.md');
+  await createPlan(path);
+  for (const roots of [
+    [tempRoot, nested],
+    [nested, tempRoot],
+  ]) {
+    process.env.AGENDEX_KILO_PLAN_DIRS = roots.join(delimiter);
+    expect((await kiloAdapter.parse(path))[0]?.metadata.artifactRoot).toBe(roots[0]);
+  }
 });
 
 test('Kiro combines requirements, design, and tasks into one plan', async () => {

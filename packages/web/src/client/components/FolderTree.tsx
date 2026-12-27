@@ -373,8 +373,6 @@ function FolderRow({
   onToggle,
   onContextMenu,
   isRenaming,
-  renameValue,
-  onRenameChange,
   onRenameSubmit,
   onRenameCancel,
   childCount,
@@ -385,9 +383,7 @@ function FolderRow({
   onToggle: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
   isRenaming: boolean;
-  renameValue: string;
-  onRenameChange: (v: string) => void;
-  onRenameSubmit: () => void;
+  onRenameSubmit: (name: string) => void;
   onRenameCancel: () => void;
   childCount: number;
 }) {
@@ -414,11 +410,10 @@ function FolderRow({
         <input
           ref={inputRef}
           type="text"
-          value={renameValue}
-          onChange={(e) => onRenameChange(e.target.value)}
+          defaultValue={folder.name}
           onKeyDown={(e) => {
             e.stopPropagation();
-            if (e.key === 'Enter') onRenameSubmit();
+            if (e.key === 'Enter') onRenameSubmit(e.currentTarget.value);
             if (e.key === 'Escape') onRenameCancel();
           }}
           onBlur={() => onRenameCancel()}
@@ -463,9 +458,6 @@ function FolderTreeNode({
   plansByFolder,
   renderPlan,
   renamingFolderId,
-  renameValue,
-  onStartRename,
-  onRenameChange,
   onRenameSubmit,
   onRenameCancel,
   contextMenu,
@@ -478,10 +470,7 @@ function FolderTreeNode({
   plansByFolder: Map<string, Plan[]>;
   renderPlan: (plan: Plan) => React.ReactNode;
   renamingFolderId: string | null;
-  renameValue: string;
-  onStartRename: (folderId: string) => void;
-  onRenameChange: (v: string) => void;
-  onRenameSubmit: () => void;
+  onRenameSubmit: (name: string) => void;
   onRenameCancel: () => void;
   contextMenu: { folder: PlanFolder; x: number; y: number } | null;
   setContextMenu: (m: { folder: PlanFolder; x: number; y: number } | null) => void;
@@ -505,8 +494,6 @@ function FolderTreeNode({
           setContextMenu({ folder, x, y });
         }}
         isRenaming={renamingFolderId === folder.id}
-        renameValue={renameValue}
-        onRenameChange={onRenameChange}
         onRenameSubmit={onRenameSubmit}
         onRenameCancel={onRenameCancel}
         childCount={totalPlans}
@@ -523,9 +510,6 @@ function FolderTreeNode({
               plansByFolder={plansByFolder}
               renderPlan={renderPlan}
               renamingFolderId={renamingFolderId}
-              renameValue={renameValue}
-              onStartRename={onStartRename}
-              onRenameChange={onRenameChange}
               onRenameSubmit={onRenameSubmit}
               onRenameCancel={onRenameCancel}
               contextMenu={contextMenu}
@@ -562,7 +546,6 @@ export function FolderTree({
     y: number;
   } | null>(null);
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState('');
 
   const allFolders = Object.fromEntries(folderState.folders.map((f) => [f.id, f]));
 
@@ -583,28 +566,21 @@ export function FolderTree({
   const rootFolders = getRootFolders(allFolders);
   const atLimit = folderState.folderCount >= MAX_FOLDERS;
 
-  const startRename = useCallback(
-    (folderId: string) => {
-      const folder = allFolders[folderId];
-      if (!folder) return;
-      setRenamingFolderId(folderId);
-      setRenameValue(folder.name);
-    },
-    [allFolders],
-  );
+  function startRename(folderId: string) {
+    if (allFolders[folderId]) setRenamingFolderId(folderId);
+  }
 
   const cancelRename = useCallback(() => {
     setRenamingFolderId(null);
-    setRenameValue('');
   }, []);
 
-  const submitRename = useCallback(() => {
-    if (renamingFolderId) {
-      folderState.renameFolder(renamingFolderId, renameValue);
-    }
-    setRenamingFolderId(null);
-    setRenameValue('');
-  }, [renamingFolderId, renameValue, folderState]);
+  const submitRename = useCallback(
+    (name: string) => {
+      if (renamingFolderId) folderState.renameFolder(renamingFolderId, name);
+      setRenamingFolderId(null);
+    },
+    [renamingFolderId, folderState],
+  );
 
   return (
     <div>
@@ -641,9 +617,6 @@ export function FolderTree({
           plansByFolder={plansByFolder}
           renderPlan={renderPlan}
           renamingFolderId={renamingFolderId}
-          renameValue={renameValue}
-          onStartRename={startRename}
-          onRenameChange={setRenameValue}
           onRenameSubmit={submitRename}
           onRenameCancel={cancelRename}
           contextMenu={contextMenu}

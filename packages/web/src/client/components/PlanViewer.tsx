@@ -294,33 +294,8 @@ type PlanViewerProps = {
   sessionCostLoading?: boolean;
 };
 
-/**
- * The markdown pipeline (parse, sanitize, slug, render) is the viewer's most expensive work, so
- * it only re-runs when the content or the path contexts it reads actually change.
- */
-const PlanMarkdownBody = memo(function PlanMarkdownBody({
-  content,
-  filePlanCounts,
-  planPaths,
-}: {
-  content: string;
-  filePlanCounts: ReturnType<typeof useFilePlanCounts>;
-  planPaths: ReturnType<typeof useValidatedPlanPaths>;
-}) {
-  return (
-    <FilePlanCountsContext.Provider value={filePlanCounts}>
-      <PlanPathContext.Provider value={planPaths}>
-        <Markdown
-          remarkPlugins={planMarkdownRemarkPlugins}
-          rehypePlugins={planMarkdownRehypePlugins}
-          components={planMarkdownComponents}
-        >
-          {content}
-        </Markdown>
-      </PlanPathContext.Provider>
-    </FilePlanCountsContext.Provider>
-  );
-});
+// Path links consume the contexts directly, so count and validation updates needn't reparse Markdown.
+const PlanMarkdownBody = memo(Markdown);
 
 export function PlanViewer({
   plan,
@@ -885,7 +860,13 @@ export function PlanViewer({
       className={fullscreen.isFullscreen ? 'main-scroll' : undefined}
       data-chart-wide={chartWide ? 'true' : undefined}
     >
-      {showOutline && !isSplit && <PlanOutline entries={entries} hidden={outlineHidden} />}
+      {showOutline && !isSplit && (
+        <PlanOutline
+          key={fullscreen.isFullscreen ? 'fullscreen' : 'inline'}
+          entries={entries}
+          hidden={outlineHidden}
+        />
+      )}
       <div
         ref={frameRef}
         className={isSplit ? 'plan-viewer-frame plan-viewer-frame--split' : 'plan-viewer-frame'}
@@ -1110,11 +1091,17 @@ export function PlanViewer({
               onKeyUp={updateSelectionToolbar}
             >
               <div id="plan-top" aria-hidden="true" />
-              <PlanMarkdownBody
-                content={renderContent}
-                filePlanCounts={filePlanCounts}
-                planPaths={planPaths}
-              />
+              <FilePlanCountsContext.Provider value={filePlanCounts}>
+                <PlanPathContext.Provider value={planPaths}>
+                  <PlanMarkdownBody
+                    remarkPlugins={planMarkdownRemarkPlugins}
+                    rehypePlugins={planMarkdownRehypePlugins}
+                    components={planMarkdownComponents}
+                  >
+                    {renderContent}
+                  </PlanMarkdownBody>
+                </PlanPathContext.Provider>
+              </FilePlanCountsContext.Provider>
             </article>
           ) : (
             <>

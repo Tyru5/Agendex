@@ -175,12 +175,13 @@ test('malformed equals-form Claude invocation still explicitly denies', async ()
     errors.mockRestore();
   }
 });
-test('equals-form manual file path waits and approves', async () => {
+test('equals-form manual file path waits and approves without echoing the plan on heartbeat', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'agendex-equals-file-'));
   const file = join(dir, 'plan with spaces.md');
   await writeFile(file, '# Manual equals plan');
   const store = new ApprovalSessions();
   const app = createApprovalRoutes(store);
+  let heartbeat: unknown;
   const output = spyOn(console, 'log').mockImplementation(() => undefined);
   const errors = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
@@ -191,6 +192,7 @@ test('equals-form manual file path waits and approves', async () => {
           expect(new URL(String(url)).origin).toBe('http://127.0.0.1:5689');
           const path = new URL(String(url)).pathname.replace('/api/v1', '');
           const response = await app.request(path, init);
+          if (path.endsWith('/heartbeat')) heartbeat = await response.clone().json();
           if (path === '/review-sessions') {
             const row = store.list()[0];
             if (!row) throw new Error('No review');
@@ -202,6 +204,7 @@ test('equals-form manual file path waits and approves', async () => {
         sleep: async () => undefined,
       }),
     ).toBe(0);
+    expect(heartbeat).not.toHaveProperty('content');
     expect(JSON.parse(String(output.mock.calls[0]?.[0])).status).toBe('approved');
   } finally {
     output.mockRestore();

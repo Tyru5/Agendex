@@ -48,6 +48,11 @@ interface FileListEntry {
 
 const fileListCache = new Map<string, FileListEntry>();
 
+// Two FIFO slots, weakly keyed so invalidating a list can release its index.
+type BasenameIndex = Map<string, string | string[]>;
+let newestIndex = new WeakMap<string[], BasenameIndex>();
+let previousIndex = new WeakMap<string[], BasenameIndex>();
+
 export function clearPathResolveCache(): void {
   fileListCache.clear();
 }
@@ -135,7 +140,10 @@ export async function warmCodeFileList(workspace: string): Promise<string[]> {
   }
 
   const promise = walkWorkspace(key).then((files) => {
-    fileListCache.set(key, { expires: Date.now() + FILE_LIST_TTL_MS, files });
+    // A forgotten or superseded walk must not repopulate the cache.
+    if (fileListCache.get(key)?.promise === promise) {
+      fileListCache.set(key, { expires: Date.now() + FILE_LIST_TTL_MS, files });
+    }
     return files;
   });
   fileListCache.set(key, { expires: now + FILE_LIST_TTL_MS, files: [], promise });
@@ -143,7 +151,34 @@ export async function warmCodeFileList(workspace: string): Promise<string[]> {
 }
 
 function toPosix(path: string): string {
-  return path.split(sep).join('/');
+  return sep === '/' ? path : path.split(sep).join('/');
+}
+
+function lowerBasename(file: string): string {
+  return file.slice(file.lastIndexOf(sep) + 1).toLowerCase();
+}
+
+function basenameMatches(files: string[], lowerName: string): string[] {
+  let index = newestIndex.get(files) ?? previousIndex.get(files);
+  if (!index) {
+    // Scan once before indexing so one-off lookups across workspaces stay cheap.
+    index = new Map<string, string | string[]>();
+    previousIndex = newestIndex;
+    newestIndex = new WeakMap([[files, index]]);
+    return files.filter((file) => lowerBasename(file) === lowerName);
+  }
+  if (index.size === 0) {
+    for (const file of files) {
+      const name = lowerBasename(file);
+      const matches = index.get(name);
+      // Only allocate an array for duplicate basenames.
+      if (matches === undefined) index.set(name, file);
+      else if (typeof matches === 'string') index.set(name, [matches, file]);
+      else matches.push(file);
+    }
+  }
+  const matches = index.get(lowerName);
+  return typeof matches === 'string' ? [matches] : (matches ?? []);
 }
 
 function foundResult(workspace: string, absolute: string): PathExistsResult {
@@ -170,15 +205,15 @@ function foundFromRelativeMatch(
   return foundIfFile(realWorkspace, join(realWorkspace, relativePath));
 }
 
-function existingRelativeMatches(realWorkspace: string, matches: string[]): string[] {
-  return matches.filter((relativePath) => {
-    const absolute = join(realWorkspace, relativePath);
-    return isFile(absolute) && isWithinWorkspace(absolute, realWorkspace);
-  });
-}
-
 function resolveExistingMatches(realWorkspace: string, matches: string[]): PathExistsResult {
-  const existing = existingRelativeMatches(realWorkspace, matches);
+  const existing: string[] = [];
+  for (const relativePath of matches) {
+    const absolute = join(realWorkspace, relativePath);
+    if (!isFile(absolute) || !isWithinWorkspace(absolute, realWorkspace)) continue;
+    existing.push(relativePath);
+    if (existing.length === MAX_AMBIGUOUS_MATCHES) break;
+  }
+
   const [onlyMatch] = existing;
   if (onlyMatch && existing.length === 1) {
     return foundFromRelativeMatch(realWorkspace, onlyMatch) ?? { status: 'missing' };
@@ -186,7 +221,7 @@ function resolveExistingMatches(realWorkspace: string, matches: string[]): PathE
   if (existing.length > 1) {
     return {
       status: 'ambiguous',
-      matches: existing.slice(0, MAX_AMBIGUOUS_MATCHES).map(toPosix),
+      matches: existing.map(toPosix),
     };
   }
   return { status: 'missing' };
@@ -242,10 +277,12 @@ export async function resolveCodeFile(
 
   const files = await warmCodeFileList(realWorkspace);
   const lowerInput = normalized.toLowerCase();
+  const slash = lowerInput.lastIndexOf('/');
+  const candidates = basenameMatches(files, lowerInput.slice(slash + 1));
 
-  // 5. Case-insensitive suffix match on the warmed file list.
-  if (lowerInput.includes('/')) {
-    const matches = files.filter((file) => {
+  // 5. A qualified mention must match the entire suffix, not just the basename.
+  if (slash !== -1) {
+    const matches = candidates.filter((file) => {
       const lower = toPosix(file).toLowerCase();
       return lower === lowerInput || lower.endsWith('/' + lowerInput);
     });
@@ -253,12 +290,7 @@ export async function resolveCodeFile(
   }
 
   // 6. Bare basename match.
-  const matches = files.filter((file) => {
-    const posix = toPosix(file);
-    const base = posix.slice(posix.lastIndexOf('/') + 1);
-    return base.toLowerCase() === lowerInput;
-  });
-  return resolveExistingMatches(realWorkspace, matches);
+  return resolveExistingMatches(realWorkspace, candidates);
 }
 
 /** Batch exists check keyed by the input path strings. */

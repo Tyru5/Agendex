@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getUsageSummary } from './service.ts';
@@ -35,12 +35,15 @@ async function withTempDirs(
 ): Promise<void> {
   const source = await mkdtemp(join(tmpdir(), 'agendex-usage-src-'));
   const cache = await mkdtemp(join(tmpdir(), 'agendex-usage-cache-'));
-  // A pre-seeded fresh (empty) rate table keeps the test offline.
-  await writeFile(
-    join(cache, 'usage-model-rates.json'),
-    JSON.stringify({ fetchedAt: Date.now(), raw: {} }),
-  );
   try {
+    // Each independent scan cache needs a fresh rate table to stay offline.
+    for (const dir of [cache, ...['mirrored', 'left', 'right'].map((name) => join(cache, name))]) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'usage-model-rates.json'),
+        JSON.stringify({ fetchedAt: Date.now(), raw: {} }),
+      );
+    }
     await run({ source, cache });
   } finally {
     await rm(source, { recursive: true, force: true });
@@ -93,6 +96,10 @@ test('getUsageSummary aggregates, dedupes, and windows claude transcripts', asyn
     expect(summary.buckets[0]?.byAgent['claude-code']?.totalTokens).toBe(300);
 
     // Second run hits the (size, mtime) scan cache and returns the same totals.
+    const cachePath = join(cache, 'usage-scan-cache.json');
+    const fixedTime = new Date('2000-01-01T00:00:00.000Z');
+    await utimes(cachePath, fixedTime, fixedTime);
+    const before = await stat(cachePath);
     const again = await getUsageSummary({
       days: 30,
       cacheDir: cache,
@@ -100,6 +107,81 @@ test('getUsageSummary aggregates, dedupes, and windows claude transcripts', asyn
     });
     expect(again.records).toBe(2);
     expect(again.totalTokens).toBe(summary.totalTokens);
+    expect(again.dedupeKeys).toEqual(summary.dedupeKeys);
+    expect(again.events).toEqual(summary.events);
+    expect((await stat(cachePath)).mtimeMs).toBe(before.mtimeMs);
+  });
+});
+
+test('persists cache misses while retaining hits and entries outside the scan', async () => {
+  await withTempDirs(async ({ source, cache }) => {
+    const timestamp = new Date().toISOString();
+    const hit = join(source, 'hit.jsonl');
+    const miss = join(source, 'miss.jsonl');
+    const otherSource = join(source, 'other');
+    const other = join(otherSource, 'other.jsonl');
+    await mkdir(otherSource);
+    await writeFile(hit, claudeRow({ messageId: 'hit', timestamp }));
+    await writeFile(miss, claudeRow({ messageId: 'miss', timestamp }));
+    await writeFile(other, claudeRow({ messageId: 'other', timestamp }));
+    await getUsageSummary({
+      cacheDir: cache,
+      sources: [{ agent: 'claude-code', dir: source }],
+    });
+    const cachePath = join(cache, 'usage-scan-cache.json');
+    const before = JSON.parse(await readFile(cachePath, 'utf-8'));
+    const fixedTime = new Date('2000-01-01T00:00:00.000Z');
+    await utimes(cachePath, fixedTime, fixedTime);
+    const beforeStat = await stat(cachePath);
+    await writeFile(miss, claudeRow({ messageId: 'miss', timestamp, inputTokens: 1_000 }));
+
+    // Scan only these two files; the other source's cached entry must survive.
+    const sources = [
+      { agent: 'claude-code' as const, dir: source, fileName: 'hit.jsonl' },
+      { agent: 'claude-code' as const, dir: source, fileName: 'miss.jsonl' },
+    ];
+    const summary = await getUsageSummary({ cacheDir: cache, sources });
+    expect(summary.records).toBe(2);
+    expect(summary.totalTokens).toBe(1_200);
+    const after = JSON.parse(await readFile(cachePath, 'utf-8'));
+    expect(Object.keys(after.files).sort()).toEqual([hit, miss, other].sort());
+    expect(after.files[hit]).toEqual(before.files[hit]);
+    expect(after.files[other]).toEqual(before.files[other]);
+    expect(after.files[miss].records[0].totals.uncachedInputTokens).toBe(1_000);
+    expect((await stat(cachePath)).mtimeMs).not.toBe(beforeStat.mtimeMs);
+
+    await utimes(cachePath, fixedTime, fixedTime);
+    const warm = await getUsageSummary({ cacheDir: cache, sources });
+    expect(warm.totalTokens).toBe(summary.totalTokens);
+    expect(warm.dedupeKeys).toEqual(summary.dedupeKeys);
+    expect(warm.events).toEqual(summary.events);
+    expect((await stat(cachePath)).mtimeMs).toBe(beforeStat.mtimeMs);
+  });
+});
+
+test('usage discovery keeps sorted, in-window transcripts across folders and a partial batch', async () => {
+  await withTempDirs(async ({ source, cache }) => {
+    const timestamp = new Date().toISOString();
+    const nested = join(source, 'nested', 'sessions');
+    await mkdir(nested, { recursive: true });
+    const ids = Array.from({ length: 35 }, (_, i) => String(i).padStart(2, '0'));
+    for (const id of ids) {
+      const dir = id < '20' ? source : nested;
+      const row = claudeRow({ messageId: id, sessionId: id, timestamp });
+      await writeFile(join(dir, `${id}.jsonl`), row);
+    }
+    const ignored = claudeRow({ messageId: 'ignored', timestamp });
+    await writeFile(join(source, 'other.txt'), ignored);
+    const stale = join(nested, 'old.jsonl');
+    await writeFile(stale, ignored);
+    await utimes(stale, 1, 1);
+
+    const summary = await getUsageSummary({
+      cacheDir: cache,
+      sources: [{ agent: 'claude-code', dir: source }],
+    });
+    expect(summary.sources[0]?.files).toBe(ids.length);
+    expect(summary.events?.map((event) => event.sessionId)).toEqual(ids);
   });
 });
 
@@ -299,5 +381,100 @@ test('session filtering isolates matching native ID and documented transcript al
     expect(summary.records).toBe(406);
     expect(summary.totalTokens).toBe(406 * 150);
     expect(summary.events).toHaveLength(400);
+  });
+});
+
+test('rotation prunes vanished transcripts, not older windows, and skips unchanged writes', async () => {
+  await withTempDirs(async ({ source, cache }) => {
+    const scan = (days: number) =>
+      getUsageSummary({ days, cacheDir: cache, sources: [{ agent: 'claude-code', dir: source }] });
+    const path = join(cache, 'usage-scan-cache.json');
+    const old = new Date(Date.now() - 10 * 86_400_000);
+    const kept = join(source, 'old.jsonl');
+    const rotated = join(source, 'history');
+    await mkdir(rotated);
+    await writeFile(kept, claudeRow({ messageId: 'old', timestamp: old.toISOString() }));
+    await utimes(kept, old, old);
+    await writeFile(
+      join(rotated, 'recent.jsonl'),
+      claudeRow({ messageId: 'recent', timestamp: new Date().toISOString() }),
+    );
+    expect((await scan(30)).records).toBe(2);
+    // Existing v6 caches identify the agent only on the records.
+    const legacy = await Bun.file(path).json();
+    delete legacy.files[join(rotated, 'recent.jsonl')].agent;
+    await writeFile(path, JSON.stringify(legacy));
+    await rm(rotated, { recursive: true });
+    expect((await scan(1)).records).toBe(0);
+    expect(Object.keys((await Bun.file(path).json()).files)).toEqual([kept]);
+    await utimes(path, 1, 1);
+    expect((await scan(30)).totalTokens).toBe(150);
+    expect(Bun.file(path).lastModified).toBe(1000);
+  });
+});
+
+test('only a complete walk can prune its own agent, root and filename', async () => {
+  await withTempDirs(async ({ source, cache }) => {
+    const roots = ['a', 'archive', 'missing', 'failed'].map((name) => join(source, name));
+    const sources = roots.map((dir) => ({ agent: 'claude-code' as const, dir }));
+    const options = { cacheDir: cache, sources };
+    const path = join(cache, 'usage-scan-cache.json');
+    const timestamp = new Date().toISOString();
+    for (const dir of roots) {
+      await mkdir(dir);
+      await writeFile(join(dir, 'a.jsonl'), claudeRow({ messageId: dir, timestamp }));
+    }
+    const a = join(source, 'a');
+    const other = join(a, 'other.jsonl');
+    await writeFile(other, claudeRow({ messageId: 'other', timestamp }));
+    await getUsageSummary(options);
+    const differentAgent = await getUsageSummary({
+      cacheDir: cache,
+      sources: [{ agent: 'codex-cli', dir: a }],
+    });
+    expect(differentAgent.records).toBe(0);
+    for (const dir of roots) await rm(dir, { recursive: true });
+    await mkdir(a);
+    await mkdir(join(source, 'archive'));
+    await writeFile(join(source, 'failed'), 'not a directory');
+
+    const summary = await getUsageSummary({
+      ...options,
+      sources: [
+        { agent: 'claude-code', dir: a, fileName: 'a.jsonl' },
+        { agent: 'codex-cli', dir: join(source, 'archive') },
+        ...sources.slice(2),
+      ],
+    });
+    expect(summary.sources.map((s) => s.status)).toEqual([
+      'scanned',
+      'scanned',
+      'missing',
+      'error',
+    ]);
+    const files = (await Bun.file(path).json()).files;
+    expect(Object.keys(files).sort()).toEqual(
+      [other, ...roots.slice(1).map((dir) => join(dir, 'a.jsonl'))].sort(),
+    );
+  });
+});
+
+test('concurrent scans merge new files from independent roots', async () => {
+  await withTempDirs(async ({ source, cache }) => {
+    const roots = ['a', 'b', 'c'].map((name) => join(source, name));
+    for (const dir of roots) {
+      await mkdir(dir);
+      await writeFile(
+        join(dir, 'a.jsonl'),
+        claudeRow({ messageId: dir, timestamp: new Date().toISOString() }),
+      );
+    }
+    await Promise.all(
+      roots.map((dir) =>
+        getUsageSummary({ cacheDir: cache, sources: [{ agent: 'claude-code', dir }] }),
+      ),
+    );
+    const files = (await Bun.file(join(cache, 'usage-scan-cache.json')).json()).files;
+    expect(Object.keys(files).sort()).toEqual(roots.map((dir) => join(dir, 'a.jsonl')));
   });
 });

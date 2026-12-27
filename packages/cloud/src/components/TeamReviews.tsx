@@ -164,7 +164,8 @@ function useReviewActions() {
 
 export function TeamReviewPlanPanel({ planId }: { planId: string }) {
   const id = planId as Id<'plans'>;
-  const members = useQuery(api.teamReviews.eligibleReviewers, { planId: id });
+  const [hasOpened, setHasOpened] = useState(false);
+  const members = useQuery(api.teamReviews.eligibleReviewers, hasOpened ? { planId: id } : 'skip');
   const { results, status, loadMore } = usePaginatedQuery(
     api.teamReviews.forPlan,
     { planId: id },
@@ -191,7 +192,12 @@ export function TeamReviewPlanPanel({ planId }: { planId: string }) {
     }
   };
   return (
-    <details className="border-b border-border px-5 py-3">
+    <details
+      className="border-b border-border px-5 py-3"
+      onToggle={(event) => {
+        if (event.currentTarget.open) setHasOpened(true);
+      }}
+    >
       <summary className="cursor-pointer text-sm font-medium">
         Team review {results.some((r) => r.status === 'pending') ? '· pending' : ''}
       </summary>
@@ -200,7 +206,7 @@ export function TeamReviewPlanPanel({ planId }: { planId: string }) {
           Reviews apply to one exact revision. Editing the plan requires a new review. Team review
           decisions do not resume an agent.
         </p>
-        {members === undefined && (
+        {hasOpened && members === undefined && (
           <p role="status" className="text-sm">
             Loading workspace reviewers…
           </p>

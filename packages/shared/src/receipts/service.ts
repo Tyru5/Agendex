@@ -6,7 +6,7 @@
 
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { captureGitContext, findGitRoot, resolvePlanRepoRoot } from '../git.ts';
 import { getIndexablePlans } from '../services/plan-service.ts';
 import type { Plan } from '../types.ts';
@@ -29,11 +29,25 @@ const FINGERPRINT_TTL_MS = 5_000;
 const REPO_ROOT_TTL_MS = 30_000;
 /** Retry a repository whose git reads failed after this long, instead of on every request. */
 const GIT_FAILURE_RETRY_MS = 30_000;
+/** Retain at most one small history per repository, across a bounded set of repos. */
+const MAX_CACHED_HISTORIES = 4;
+
+interface CachedHistory {
+  key: string;
+  since: number;
+  history: Omit<RepoHistory, 'workingTree'>;
+}
 
 interface RepoComputation {
   receipts: Map<string, PlanReceipt>;
   changedFiles: Map<string, Set<string>>;
   mentions: Map<string, ResolvedMentions>;
+}
+
+interface RepoBuild {
+  computation: RepoComputation;
+  expiresAt: number;
+  cacheableHistory?: CachedHistory;
 }
 
 interface RepoCacheEntry {
@@ -49,12 +63,14 @@ interface MentionCacheEntry {
 }
 
 const repoCache = new Map<string, RepoCacheEntry>();
+const historyCache = new Map<string, CachedHistory>();
 const repoRootCache = new Map<string, { at: number; root: string | null }>();
 let mentionCache = new WeakMap<Plan, MentionCacheEntry>();
 let contentHashCache = new WeakMap<Plan, { content: string; hash: string }>();
 
 export function clearPlanReceiptCache(): void {
   repoCache.clear();
+  historyCache.clear();
   repoRootCache.clear();
   mentionCache = new WeakMap();
   contentHashCache = new WeakMap();
@@ -160,7 +176,7 @@ async function buildRepo(
   repoRoot: string,
   plans: readonly Plan[],
   state: RepoState | null,
-): Promise<{ computation: RepoComputation; expiresAt: number }> {
+): Promise<RepoBuild> {
   const now = Date.now();
   const repo = state ? captureGitContext(repoRoot)?.repo : undefined;
   const stateKey = state?.key ?? 'git-unavailable';
@@ -175,11 +191,25 @@ async function buildRepo(
   const tracked = inputs.filter((input) => input.mentions.mentions.length > 0);
 
   let history: RepoHistory | null = null;
+  let cacheableHistory: CachedHistory | undefined;
+  let stable = true;
   if (state && tracked.length === 0) {
     history = { commits: [], landed: new Set(), workingTree: state.workingTree };
   } else if (state) {
     const since = Math.min(...tracked.map((input) => input.createdAt));
-    history = await readRepoHistory(repoRoot, state, since).catch(() => null);
+    const cached = historyCache.get(repoRoot);
+    if (cached?.key === state.historyKey && cached.since === since) {
+      history = { ...cached.history, workingTree: state.workingTree };
+    } else {
+      const read = await readRepoHistory(repoRoot, state, since).catch(() => null);
+      if (read) {
+        stable = read.stable;
+        history = { ...read.history, workingTree: state.workingTree };
+        if (read.cacheable) {
+          cacheableHistory = { key: state.historyKey, since, history: read.history };
+        }
+      }
+    }
   }
 
   if (!history) {
@@ -203,7 +233,8 @@ async function buildRepo(
   const result = attributeRepoReceipts({ repoRoot, repo, plans: inputs, history, now });
   return {
     computation: { receipts: result.receipts, changedFiles: result.changedFiles, mentions },
-    expiresAt: result.nextTransitionAt,
+    expiresAt: stable ? result.nextTransitionAt : 0,
+    cacheableHistory,
   };
 }
 
@@ -224,7 +255,7 @@ async function computeRepo(repoRoot: string, plans: readonly Plan[]): Promise<Re
     entry.fileListStateKey = stateKey;
   }
 
-  const built = buildRepo(repoRoot, plans, state).catch(() => {
+  const built = buildRepo(repoRoot, plans, state).catch((): RepoBuild => {
     const now = Date.now();
     const receipts = new Map(
       plans.map((plan) => [
@@ -245,11 +276,27 @@ async function computeRepo(repoRoot: string, plans: readonly Plan[]): Promise<Re
     expiresAt: Number.POSITIVE_INFINITY,
     promise: built.then(({ computation }) => computation),
   };
-  void built.then(({ expiresAt }) => {
+  void built.then(({ expiresAt, cacheableHistory }) => {
     result.expiresAt = expiresAt;
+    // A cleared cache or a newer computation must win over an older in-flight read.
+    if (repoCache.get(repoRoot)?.result !== result) return;
+    if (expiresAt === 0) entry.state = undefined;
+    if (cacheableHistory) {
+      historyCache.delete(repoRoot);
+      if (historyCache.size >= MAX_CACHED_HISTORIES) {
+        historyCache.delete(historyCache.keys().next().value as string);
+      }
+      historyCache.set(repoRoot, cacheableHistory);
+    }
   });
   entry.result = result;
   return result.promise;
+}
+
+interface RepoGroup {
+  requested: Plan[];
+  peers: Plan[];
+  computation?: Promise<RepoComputation>;
 }
 
 /**
@@ -258,10 +305,10 @@ async function computeRepo(repoRoot: string, plans: readonly Plan[]): Promise<Re
  */
 function groupByRepo(requested: readonly Plan[]): {
   noRepo: Plan[];
-  repos: Map<string, { requested: Plan[]; peers: Plan[] }>;
+  repos: Map<string, RepoGroup>;
 } {
   const noRepo: Plan[] = [];
-  const repos = new Map<string, { requested: Plan[]; peers: Plan[] }>();
+  const repos = new Map<string, RepoGroup>();
   const requestedIds = new Set<string>();
   for (const plan of requested) {
     requestedIds.add(plan.id);
@@ -343,25 +390,90 @@ export async function findPlansForFile(
   filePath: string,
   options: { cwd?: string; plans?: readonly Plan[] } = {},
 ): Promise<PlanFileMatch[]> {
-  const absolute = resolve(options.cwd ?? process.cwd(), filePath);
-  const gitRoot = findGitRoot(dirname(absolute));
-  if (!gitRoot) return [];
-  const realRoot = safeRealpath(gitRoot);
-  const rel = relative(gitRoot, absolute);
-  if (!realRoot || !rel || rel.startsWith('..')) return [];
-  const file = rel.split(sep).join('/');
-  const bareName =
-    !/[\\/]/.test(filePath) && safeRealpath(absolute) === null ? filePath.toLowerCase() : null;
+  return createFilePlanLookup(options)(filePath);
+}
+
+/** Keep lexical roots for relative queries through aliases, walking each plan location once. */
+function workspaceRoots(plans: readonly Plan[]): string[] {
+  const seen = new Set<string>();
+  const roots = new Set<string>();
+  for (const plan of plans) {
+    const key = `${plan.workspace ?? ''}\0${plan.filePath ? dirname(resolve(plan.filePath)) : ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const root = resolvePlanRepoRoot(plan);
+    if (root) roots.add(root);
+  }
+  return [...roots];
+}
+
+/** Share plan grouping and in-flight attribution only for the lifetime of a request. */
+export function createFilePlanLookup(options: {
+  cwd?: string;
+  plans?: readonly Plan[];
+  allWorkspaces?: boolean;
+}) {
+  let plans = options.plans;
+  let roots: string[] | undefined;
+  let repos: Map<string, RepoGroup> | undefined;
+  const directories = new Map<string, { root: string; realRoot: string } | null>();
+
+  async function lookup(filePath: string, cwd: string): Promise<PlanFileMatch[]> {
+    const absolute = resolve(cwd, filePath);
+    // The nearest repository can be nested inside the workspace.
+    const dir = dirname(absolute);
+    let repo = directories.get(dir);
+    if (repo === undefined) {
+      const root = findGitRoot(dir);
+      const realRoot = root && safeRealpath(root);
+      repo = root && realRoot ? { root, realRoot } : null;
+      directories.set(dir, repo);
+    }
+    if (!repo) return [];
+    const rel = relative(repo.root, absolute);
+    if (!rel || rel.startsWith('..')) return [];
+
+    plans ??= getIndexablePlans();
+    repos ??= groupByRepo(plans).repos;
+    const group = repos.get(repo.realRoot);
+    if (!group) return [];
+    group.computation ??= computeRepo(repo.realRoot, group.peers);
+    const bareName =
+      !/[\\/]/.test(filePath) && safeRealpath(absolute) === null ? filePath.toLowerCase() : null;
+    return matchingPlans(
+      group.requested,
+      await group.computation,
+      rel.split(sep).join('/'),
+      bareName,
+    );
+  }
+
+  return async (filePath: string): Promise<PlanFileMatch[]> => {
+    if (!options.allWorkspaces || isAbsolute(filePath)) {
+      return lookup(filePath, options.cwd ?? process.cwd());
+    }
+    plans ??= getIndexablePlans();
+    roots ??= workspaceRoots(plans);
+    const groups = await Promise.all(roots.map((cwd) => lookup(filePath, cwd)));
+    return [...new Map(groups.flat().map((match) => [match.plan.id, match])).values()].sort(
+      (a, b) =>
+        b.plan.createdAt.getTime() - a.plan.createdAt.getTime() ||
+        b.plan.updatedAt.getTime() - a.plan.updatedAt.getTime(),
+    );
+  };
+}
+
+function matchingPlans(
+  requested: readonly Plan[],
+  computation: RepoComputation,
+  file: string,
+  bareName: string | null,
+): PlanFileMatch[] {
   const coversFile = (candidate: string): boolean =>
     candidate === file || (bareName !== null && basename(candidate).toLowerCase() === bareName);
 
-  const { repos } = groupByRepo(options.plans ?? getIndexablePlans());
-  const group = repos.get(realRoot);
-  if (!group) return [];
-  const computation = await computeRepo(realRoot, group.peers);
-
   const matches: PlanFileMatch[] = [];
-  for (const plan of group.requested) {
+  for (const plan of requested) {
     const mentions = computation.mentions.get(plan.id)?.mentions ?? [];
     const mentioned = mentions.some(
       (mention) => mentionMatchesFile(mention, file) || coversFile(mention.key),

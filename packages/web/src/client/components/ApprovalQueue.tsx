@@ -1,6 +1,6 @@
 import { useMemo, useEffect, useRef, useState } from 'react';
 import type { ApprovalDecision, ApprovalSession } from '@agendex/shared/approval-gates';
-import { api } from '../lib/api.ts';
+import { api, getReviewList, type ReviewListSnapshot } from '../lib/api.ts';
 import { createOrderedRefresh } from '../lib/ordered-refresh.ts';
 
 export function ApprovalQueue() {
@@ -10,13 +10,16 @@ export function ApprovalQueue() {
   const [feedback, setFeedback] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<string>();
+  const previous = useRef<ReviewListSnapshot | undefined>(undefined);
   const { refresh, invalidate } = useMemo(
     () =>
       createOrderedRefresh(
-        () => api.getReviewSessions(),
-        (result) => {
-          setSessions(result.sessions);
+        () => getReviewList(previous.current),
+        (snapshot) => {
           setError('');
+          if (snapshot === previous.current) return;
+          setSessions(snapshot.data.sessions);
+          previous.current = snapshot;
         },
         (e) => setError(e instanceof Error ? e.message : 'Review queue unavailable'),
       ),
@@ -27,10 +30,18 @@ export function ApprovalQueue() {
     const currentDialog = dialog.current;
     currentDialog?.showModal();
     void refresh();
-    const timer = setInterval(() => void refresh(), 2000);
+    function refreshWhenVisible() {
+      if (document.visibilityState === 'visible') {
+        void refresh();
+      }
+    }
+    const timer = setInterval(refreshWhenVisible, 2000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
       invalidate();
+      previous.current = undefined;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
       currentDialog?.close();
     };
   }, [open, refresh, invalidate]);

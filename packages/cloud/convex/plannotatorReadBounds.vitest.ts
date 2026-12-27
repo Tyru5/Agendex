@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test';
 import { expect, test, vi } from 'vitest';
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import schema from './schema';
 
@@ -99,12 +99,17 @@ test('the write-back panel resolves the live session within the read limit', asy
 
 test('a write-back from an ended session lands on the live one within the read limit', async () => {
   const { t, owner, firstEnded, liveId } = await setup();
+  const sweep = () =>
+    t.mutation(internal.plannotator.markExpiredWritebacks, { ownerId: 'owner', now: Date.now() });
+  expect(await sweep()).toEqual({ expired: 0, pendingRowsRead: 0 });
 
   await owner.mutation(api.plannotator.enqueueWriteback, {
     planId: firstEnded,
     feedback: 'Please revise',
   });
 
+  // Zero expirations alone must not make the daemon skip a live job.
+  expect(await sweep()).toEqual({ expired: 0, pendingRowsRead: 1 });
   const rows = await t.run((ctx) => ctx.db.query('plannotatorWritebacks').collect());
   expect(rows.map((row) => [row.planId, row.localPlanId])).toEqual([[liveId, 'session-live']]);
 });
@@ -250,6 +255,118 @@ async function subscribedT(transactionLimits = false) {
   });
   return t;
 }
+
+test.each([
+  { overlap: 'session path', newerPlans: 4, inBudget: true },
+  { overlap: 'label only', newerPlans: 4, inBudget: true },
+  { overlap: 'label only', newerPlans: 5, inBudget: false },
+])(
+  'panel and sync respect the owner cutoff for $overlap with $newerPlans newer large plans',
+  async ({ overlap, newerPlans, inBudget }) => {
+    const t = await subscribedT(true);
+    const owner = t.withIdentity({ subject: 'owner' });
+    const plan = {
+      ownerId: 'owner',
+      agent: 'plannotator',
+      title: 'Auth plan',
+      content: '# Auth',
+      format: 'markdown',
+    };
+    const row = { ...plan, version: 1, createdAt: 1, updatedAt: 1 };
+    const live = {
+      ...session('current', 'live').plannotator,
+      reviewId: 'current-review',
+      ...(overlap === 'label only' ? { project: 'repo', label: 'review', mode: 'annotate' } : {}),
+    };
+    const { legacy, ended, controls, foreignPending } = await t.run(async (ctx) => {
+      // No stored key or live hint. Even conflicting source/review IDs don't veto a shared key.
+      const legacy = await ctx.db.insert('plans', {
+        ...row,
+        localPlanId: 'legacy',
+        metadata: {
+          plannotator: {
+            ...live,
+            sourcePlanPath: '/old.md',
+            reviewId: 'old-review',
+            sessionPath: overlap === 'label only' ? '/old.json' : live.sessionPath,
+          },
+        },
+      });
+      const ended = await ctx.db.insert('plans', {
+        ...row,
+        localPlanId: 'ended',
+        metadata: { plannotator: { ...live, liveness: 'ended', writebackCapable: false } },
+      });
+      const foreign = await ctx.db.insert('plans', {
+        ...row,
+        ownerId: 'other',
+        createdAt: 2,
+        localPlanId: 'legacy',
+        metadata: { plannotator: live },
+      });
+      const foreignPending = await ctx.db.insert('plannotatorWritebacks', {
+        ownerId: 'other',
+        planId: foreign,
+        localPlanId: 'legacy',
+        source: 'agendex-cloud',
+        feedback: 'Other feedback',
+        status: 'pending',
+        createdAt: 2,
+        updatedAt: 2,
+        expiresAt: Date.now() + 60_000,
+      });
+      const controls = [foreign];
+      for (const sibling of [
+        {
+          localPlanId: 'unrelated',
+          metadata: {
+            plannotator: { ...session('other', 'live').plannotator, sourcePlanPath: '/other.md' },
+          },
+        },
+        {
+          localPlanId: 'disabled',
+          metadata: { plannotator: { ...live, writebackCapable: false } },
+        },
+        { localPlanId: 'wrong-kind', metadata: { plannotator: { ...live, kind: 'review' } } },
+      ]) {
+        controls.push(await ctx.db.insert('plans', { ...row, createdAt: 2, ...sibling }));
+      }
+      // Five ordinary plans exhaust the 4 MiB budget; four still leave the legacy row in reach.
+      for (let i = 0; i < newerPlans; i++) {
+        await ctx.db.insert('plans', { ...row, agent: 'claude', content: 'x'.repeat(900_000) });
+      }
+      return { legacy, ended, controls, foreignPending };
+    });
+    const readControls = () =>
+      t.run((ctx) => Promise.all([ended, ...controls, foreignPending].map((id) => ctx.db.get(id))));
+    const before = await readControls();
+    await expect(
+      owner.query(api.plannotator.getCanonicalWritebackState, { planId: ended }),
+    ).resolves.toMatchObject({ canonicalPlanId: inBudget ? legacy : ended, isLive: inBudget });
+    const pending = await owner.mutation(api.plannotator.enqueueWriteback, {
+      planId: legacy,
+      feedback: 'Revise',
+    });
+    const readLegacy = () =>
+      t.run(async (ctx) => [await ctx.db.get(legacy), await ctx.db.get(pending)]);
+    const original = await readLegacy();
+    expect(original[1]).toMatchObject({ status: 'pending', planId: legacy, localPlanId: 'legacy' });
+    const current = await t.mutation(internal.cli.upsertPlan, {
+      ...plan,
+      localPlanId: 'current',
+      metadata: { plannotator: live },
+    });
+    if (inBudget) {
+      expect(await readLegacy()).toMatchObject([
+        { metadata: { plannotator: { liveness: 'ended', supersededByPlanId: current } } },
+        { status: 'pending', localPlanId: 'current', planId: current },
+      ]);
+    } else {
+      expect(await readLegacy()).toEqual(original);
+    }
+    expect(await readControls()).toEqual(before);
+  },
+);
 
 type PlanFixture = {
   localPlanId: string;

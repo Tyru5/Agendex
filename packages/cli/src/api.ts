@@ -10,6 +10,7 @@ import {
   type UsageSummary,
   updateConfig,
 } from '@agendex/shared';
+import { cliSyncPayloadSizeError } from '@agendex/shared/plan-sync-limits';
 import { isWslEnvironment, readPidInfo } from './pid.ts';
 
 export class AuthExpiredError extends Error {
@@ -72,7 +73,10 @@ export function hasDaemonCloudCredentials(): boolean {
 
 export function getDaemonCloudScope(): string | null {
   const credentials = credentialStore.load();
-  if (!credentials) return null;
+  return credentials ? cloudScope(credentials) : null;
+}
+
+function cloudScope(credentials: DaemonCloudCredentials): string {
   return createHash('sha256')
     .update(`${credentials.convexUrl}\0${credentials.accountId ?? credentials.token}`)
     .digest('hex')
@@ -130,6 +134,7 @@ export interface SyncPlanResult {
   ok: boolean;
   error?: string;
   status?: number;
+  subscriptionRequired?: boolean;
   skippedLowValue?: boolean;
   deleted?: boolean;
   planId?: string;
@@ -387,19 +392,19 @@ export async function listCloudPlans(
   const url = query ? `${convexUrl}/api/cli/plans?${query}` : `${convexUrl}/api/cli/plans`;
   let activeToken = token;
 
-  let res = await requestText(url, {
-    method: 'GET',
-    headers: authHeaders(activeToken),
-  });
+  const requestPage = () =>
+    requestText(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${activeToken}` },
+      reuseConnection: true,
+    });
+  let res = await requestPage();
 
   if (isAuthenticationFailure(res.status)) {
     const refreshed = await refreshStoredToken({ token: activeToken, convexUrl });
     if (refreshed.kind === 'refreshed') {
       activeToken = refreshed.credentials.token;
-      res = await requestText(url, {
-        method: 'GET',
-        headers: authHeaders(activeToken),
-      });
+      res = await requestPage();
     } else {
       reportRefreshRejection(refreshed, activeToken);
       if (refreshed.kind === 'auth-rejected') return { kind: 'auth-expired' };
@@ -474,8 +479,25 @@ function parseSyncSuccess(body: string): SyncPlanResult {
   };
 }
 
-export async function syncPlan(plan: SyncPlanPayload): Promise<SyncPlanResult> {
-  const { token, convexUrl } = getCloudConfig();
+export async function syncPlan(
+  plan: SyncPlanPayload,
+  expectedScope?: string,
+): Promise<SyncPlanResult> {
+  const credentials = getCloudConfig();
+  if (expectedScope && cloudScope(credentials) !== expectedScope) {
+    return { ok: false, status: 409, error: 'Cloud credentials changed during sync' };
+  }
+  const { token, convexUrl } = credentials;
+  const sizeError = cliSyncPayloadSizeError(plan);
+  if (sizeError) {
+    // Match the server response so the daemon treats this as a permanent failure.
+    return {
+      ok: false,
+      status: 413,
+      error: `413: ${JSON.stringify({ ...sizeError, code: 'payload_too_large' })}`,
+    };
+  }
+
   const url = `${convexUrl}/api/cli/sync`;
   let activeToken = token;
 
@@ -492,6 +514,9 @@ export async function syncPlan(plan: SyncPlanPayload): Promise<SyncPlanResult> {
   if (isAuthenticationFailure(res.status)) {
     const refreshed = await refreshStoredToken({ token: activeToken, convexUrl });
     if (refreshed.kind === 'refreshed') {
+      if (expectedScope && cloudScope(refreshed.credentials) !== expectedScope) {
+        return { ok: false, status: 409, error: 'Cloud credentials changed during sync' };
+      }
       activeToken = refreshed.credentials.token;
       res = await requestText(url, {
         method: 'POST',
@@ -519,7 +544,15 @@ export async function syncPlan(plan: SyncPlanPayload): Promise<SyncPlanResult> {
 
   if (res.status < 200 || res.status >= 300) {
     reportAuthExpired(res.status, activeToken);
-    return { ok: false, status: res.status, error: `${res.status}: ${res.body}` };
+    const body = res.status === 403 ? parseJsonObject(res.body) : null;
+    const subscriptionRequired =
+      body?.error === 'Hosted cloud subscription required' && Object.keys(body).length === 1;
+    return {
+      ok: false,
+      status: res.status,
+      error: `${res.status}: ${res.body}`,
+      ...(subscriptionRequired && { subscriptionRequired }),
+    };
   }
 
   return parseSyncSuccess(res.body);
@@ -727,6 +760,7 @@ interface RequestOptions {
   method: string;
   headers?: Record<string, string>;
   body?: string;
+  reuseConnection?: boolean;
 }
 
 interface TextResponse {
@@ -751,16 +785,19 @@ function requestText(urlString: string, options: RequestOptions): Promise<TextRe
     headers['Content-Length'] = String(Buffer.byteLength(options.body));
   }
 
+  const reuse = options.method === 'GET' && options.reuseConnection;
   return new Promise((resolve, reject) => {
+    let responseStarted = false;
     const req = request(
       url,
       {
-        agent: false,
+        agent: reuse ? undefined : false,
         headers,
         method: options.method,
         timeout: REQUEST_TIMEOUT_MS,
       },
       (res) => {
+        responseStarted = true;
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (chunk) => {
@@ -776,7 +813,14 @@ function requestText(urlString: string, options: RequestOptions): Promise<TextRe
       },
     );
 
-    req.on('error', reject);
+    req.on('error', (err: NodeJS.ErrnoException) => {
+      // The server can close an idle socket just as the next page starts. Retry once, fresh.
+      if (reuse && req.reusedSocket && !responseStarted && err.code === 'ECONNRESET') {
+        resolve(requestText(urlString, { ...options, reuseConnection: false }));
+      } else {
+        reject(err);
+      }
+    });
     req.on('timeout', () => {
       req.destroy(new Error(`Request to ${url.host} timed out after ${REQUEST_TIMEOUT_MS}ms`));
     });

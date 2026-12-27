@@ -24,19 +24,14 @@ export function filterPlans(
   if (!normalizedQuery) return plans;
 
   return plans.filter((plan) => {
-    // Content matching is mode-exclusive: when contentMatchIds is provided
-    // (cloud mode), the server-side search is authoritative — even if a
-    // content snippet is ever shipped client-side, it must not be substring
-    // matched. Local mode falls back to substring matching on full content.
-    const contentMatches = contentMatchIds
-      ? contentMatchIds.has(plan.id)
-      : plan.content.toLowerCase().includes(normalizedQuery);
+    if (contentMatchIds?.has(plan.id)) return true;
     return (
       plan.title.toLowerCase().includes(normalizedQuery) ||
-      contentMatches ||
       plan.agent.toLowerCase().includes(normalizedQuery) ||
       plan.workspace?.toLowerCase().includes(normalizedQuery) ||
-      plan.filePath.toLowerCase().includes(normalizedQuery)
+      plan.filePath.toLowerCase().includes(normalizedQuery) ||
+      // Scan the full body only on a local metadata miss. Cloud IDs are authoritative.
+      (!contentMatchIds && plan.content.toLowerCase().includes(normalizedQuery))
     );
   });
 }

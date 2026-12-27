@@ -26,7 +26,9 @@ async function loadSession(identity: SessionIdentity): Promise<UsageSummary> {
         const oldest = cache.keys().next().value;
         if (oldest !== undefined) cache.delete(oldest);
       }
-      cache.set(key, { at: Date.now(), summary });
+      // Session costs use aggregate totals, not the event and key lists for cloud merging.
+      const { events: _events, dedupeKeys: _dedupeKeys, ...cachedSummary } = summary;
+      cache.set(key, { at: Date.now(), summary: cachedSummary });
       return summary;
     })
     .finally(() => inflight.delete(key));

@@ -44,6 +44,7 @@ import {
 } from '@agendex/shared';
 import { type PlanReceiptSummary, summarizePlanReceipt } from '@agendex/shared/receipts';
 import { Hono, type Context } from 'hono';
+import { conditionalJson } from '../conditional-json.ts';
 import { launchOpenIn } from '../open-in.ts';
 
 const plans = new Hono();
@@ -255,7 +256,7 @@ plans.put('/hidden-plans/:id/override', async (c) => {
     return c.json({ error: 'restore must be a boolean' }, 400);
   const updated = await setPlanValueOverride(plan.id, body.restore);
   if (!updated) return c.json({ error: 'plan source no longer indexed' }, 404);
-  watcherOnChange?.(getIndexablePlans());
+  watcherOnChange?.();
   return c.json({
     ok: true,
     hidden: isLowValuePlan(updated),
@@ -273,10 +274,10 @@ plans.get('/plans', (c) => {
   const limit = queryInt(c.req.query('limit'), 50);
   const offset = queryInt(c.req.query('offset'), 0);
 
-  let results = q ? searchPlans(getIndexablePlans(), q) : getIndexablePlans();
-
+  let results = getIndexablePlans();
   if (agent) results = results.filter((p) => p.agent === agent);
   if (workspace) results = results.filter((p) => p.workspace?.includes(workspace));
+  if (q) results = searchPlans(results, q);
 
   if (!(q && sort === 'relevance')) {
     results.sort((a, b) => {
@@ -289,7 +290,7 @@ plans.get('/plans', (c) => {
   const total = results.length;
   results = results.slice(offset, offset + limit);
 
-  return c.json({ plans: results, total, limit, offset });
+  return conditionalJson(c, { plans: results, total, limit, offset });
 });
 
 plans.get('/plans/:id', (c) => {
@@ -628,9 +629,9 @@ plans.post('/rescan', async (c) => {
 });
 
 // Custom plan directory management
-let watcherOnChange: ((plans: unknown[]) => void) | undefined;
+let watcherOnChange: (() => void) | undefined;
 
-export function setPlanSourcesWatcherCallback(cb: (plans: unknown[]) => void) {
+export function setPlanSourcesWatcherCallback(cb: () => void) {
   watcherOnChange = cb;
 }
 

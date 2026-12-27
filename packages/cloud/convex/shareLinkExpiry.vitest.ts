@@ -54,11 +54,17 @@ test('scheduled expiry deletes a 1-day link, making it identical to a revoked li
     planId,
     token: 'day-token',
     createdBy: 'owner',
+    passwordHash: 'fixture-password-hash',
     expiresIn: '1d',
   });
+  const [link] = await t.run((ctx) => ctx.db.query('shareLinks').collect());
+  if (!link) throw new Error('expected a share link');
 
   vi.advanceTimersByTime(DAY_MS - 1000);
-  await expect(resolve('day-token')).resolves.toMatchObject({ plan: { title: 'Expiring share' } });
+  await expect(resolve('day-token')).resolves.toStrictEqual({
+    shareLinkId: link._id,
+    passwordHash: 'fixture-password-hash',
+  });
 
   vi.advanceTimersByTime(2000);
   await t.finishAllScheduledFunctions(vi.runAllTimers);
@@ -99,12 +105,13 @@ test('links without expiry keep resolving and schedule nothing', async () => {
   });
 
   const [link] = await t.run((ctx) => ctx.db.query('shareLinks').collect());
-  expect(link?.expiresAt).toBeUndefined();
+  if (!link) throw new Error('expected a share link');
+  expect(link.expiresAt).toBeUndefined();
   expect(await t.run((ctx) => ctx.db.system.query('_scheduled_functions').collect())).toEqual([]);
 
   vi.advanceTimersByTime(365 * DAY_MS);
-  await expect(resolve('forever-token')).resolves.toMatchObject({
-    plan: { title: 'Expiring share' },
+  await expect(resolve('forever-token')).resolves.toStrictEqual({
+    shareLinkId: link._id,
   });
 });
 

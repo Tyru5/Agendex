@@ -4,7 +4,7 @@ import { ConvexError, v, type Infer } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import { type MutationCtx, type QueryCtx, mutation, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireSubscription } from './entitlements';
+import { requireSubscriptionForUserId } from './entitlements';
 import { deletePlanRelatedData } from './planDeletion';
 import { refreshFilePlanMentions } from './filePlanMentionIndex';
 import { approximatePlanBytes } from './ownerPlanScan';
@@ -55,7 +55,7 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
   const user = await authComponent.getAuthUser(ctx);
   if (!user) throw new ConvexError('Unauthenticated');
 
-  await requireSubscription(ctx);
+  await requireSubscriptionForUserId(ctx, user._id);
 
   const ownerId = user._id;
   const now = Date.now();
@@ -161,9 +161,10 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
     });
   }
 
-  await refreshFilePlanMentions(ctx, planId);
   const published = await ctx.db.get(planId);
   if (!published) throw new ConvexError('Plan not found');
+  // Refresh only patches internal index fields excluded by toPlanDto.
+  await refreshFilePlanMentions(ctx, published);
   return published;
 }
 
@@ -395,7 +396,7 @@ export const renamePlan = mutation({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     const plan = await ctx.db.get(args.planId);
     if (!plan) {
@@ -458,7 +459,7 @@ export const updatePlanContent = mutation({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     const plan = await ctx.db.get(args.planId);
     if (!plan) {
@@ -574,8 +575,8 @@ const DELETE_SOURCE_SCAN_MAX_BYTES = 4 * 1024 * 1024;
  * keeps each call's deletes inside transaction limits for large sources.
  *
  * Callers start with `cursor: 0` and pass back the returned `cursor`. Each call
- * then resumes where the last stopped (an `_creationTime` lower bound on the
- * owner index) and reads at most DELETE_SOURCE_SCAN_LIMIT plans or
+ * resumes at that `_creationTime` among the owner's custom-dir plans and
+ * reads at most DELETE_SOURCE_SCAN_LIMIT plans or
  * DELETE_SOURCE_SCAN_MAX_BYTES, whichever comes first. Calls without a cursor
  * (dashboards built before it existed) keep the old rescan-from-the-start
  * behaviour, which their loop relies on to finish.
@@ -605,13 +606,10 @@ export const deleteMyPlansBySource = mutation({
     let scanComplete = true;
     // `gte` (not `gt`): a non-matching row at the cursor is re-read once, but a
     // row sharing that `_creationTime` can never be skipped.
-    for await (const plan of ctx.db
-      .query('plans')
-      .withIndex('by_owner', (q) =>
-        bounded
-          ? q.eq('ownerId', user._id).gte('_creationTime', cursor)
-          : q.eq('ownerId', user._id),
-      )) {
+    for await (const plan of ctx.db.query('plans').withIndex('by_owner_and_metadataSource', (q) => {
+      const custom = q.eq('ownerId', user._id).eq('metadata.source', 'custom-dir');
+      return bounded ? custom.gte('_creationTime', cursor) : custom;
+    })) {
       scanned++;
       bytes += approximatePlanBytes(plan);
       lastScannedCreationTime = plan._creationTime;

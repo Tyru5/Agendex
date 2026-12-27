@@ -29,10 +29,9 @@ function isPlanMarkdown(filePath: string, scanRoot?: string): boolean {
   const markerIndex = normalized.lastIndexOf(PLAN_PATH_MARKER);
   if (markerIndex < 0) return false;
   const markerRoot = normalized.slice(0, markerIndex + PLAN_PATH_MARKER.length - 1);
-  const declaredRoots = scanRoot
-    ? [...discoverPlanDirectories(), scanRoot]
-    : discoverPlanDirectories();
-  return declaredRoots.some((root) => normalizePath(resolve(root)).toLowerCase() === markerRoot);
+  const matchesRoot = (root: string) => normalizePath(resolve(root)).toLowerCase() === markerRoot;
+  if (scanRoot && matchesRoot(scanRoot)) return true;
+  return discoverPlanDirectories().some(matchesRoot);
 }
 
 function isSessionFile(filePath: string): boolean {
@@ -139,7 +138,10 @@ async function parsePlanFile(
   }
 }
 
-async function parseSessionFile(filePath: string): Promise<Plan[]> {
+async function parseSessionFile(
+  filePath: string,
+  scanCache?: Map<string, Plan[]>,
+): Promise<Plan[]> {
   try {
     const raw = await readFile(filePath, 'utf-8');
     const session = parseSessionMeta(raw);
@@ -147,10 +149,20 @@ async function parseSessionFile(filePath: string): Promise<Plan[]> {
     if (session.parentID) return [];
 
     const plansDir = join(session.directory, '.sisyphus', 'plans');
+    // Discovery can miss nested sessions. Keep each session's attribution until a direct plan wins.
+    const cached = scanCache?.get(plansDir);
+    if (cached) {
+      return cached.map((plan) => ({
+        ...plan,
+        workspace: session.directory,
+        metadata: { ...plan.metadata, sessionId: session.id },
+      }));
+    }
     if (!existsSync(plansDir)) return [];
 
     const entries = await readdir(plansDir, { withFileTypes: true });
     const plans: Plan[] = [];
+    let complete = true;
 
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
@@ -159,9 +171,11 @@ async function parseSessionFile(filePath: string): Promise<Plan[]> {
         source: 'session-index',
         sessionId: session.id,
       });
+      if (!parsed.length) complete = false;
       plans.push(...parsed);
     }
 
+    if (complete) scanCache?.set(plansDir, plans);
     return plans;
   } catch (err) {
     return noPlansIfMissing(err, []);
@@ -184,7 +198,16 @@ export const ohMyOpencodeAdapter: AgentAdapter = {
     return isPlanMarkdown(filePath, scanRoot) || isSessionFile(filePath);
   },
 
-  async parse(filePath: string, scanRoot?: string): Promise<Plan[]> {
+  createScanParser(scanRoot) {
+    if (scanRoot !== opencodeSessionDir()) return;
+    const scanCache = new Map<string, Plan[]>();
+    return (filePath) =>
+      isSessionFile(filePath)
+        ? parseSessionFile(filePath, scanCache)
+        : this.parse(filePath, scanRoot);
+  },
+
+  async parse(filePath, scanRoot) {
     if (isPlanMarkdown(filePath, scanRoot)) {
       return parsePlanFile(filePath, workspaceFromPlanPath(filePath), {
         source: 'plan-file',

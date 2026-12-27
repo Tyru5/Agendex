@@ -232,28 +232,61 @@ interface PlanWindow {
 }
 
 function computeWindows(plans: readonly ReceiptPlanInput[], now: number): PlanWindow[] {
-  const keys = plans.map((plan) => new Set(plan.mentions.mentions.map((mention) => mention.key)));
-  return plans.map((plan, idx) => {
-    const start = plan.createdAt;
-    const maxEnd = start + WINDOW_MAX_DAYS * DAY_MS;
-    let superseder: ReceiptPlanInput | undefined;
-    const own = keys[idx] as Set<string>;
-    plans.forEach((other, otherIdx) => {
-      if (otherIdx === idx || other.createdAt <= start || own.size === 0) return;
-      if (superseder && other.createdAt >= superseder.createdAt) return;
-      const theirs = keys[otherIdx] as Set<string>;
-      if (theirs.size === 0) return;
-      const needed = Math.max(1, Math.ceil(0.5 * own.size));
-      let shared = 0;
-      for (const key of theirs) if (own.has(key)) shared++;
-      if (shared >= needed) superseder = other;
-    });
-    if (superseder && superseder.createdAt < maxEnd) {
-      return { start, end: superseder.createdAt, open: false, supersededBy: superseder.id };
-    }
-    if (maxEnd > now) return { start, end: now + 1, open: true };
-    return { start, end: maxEnd, open: false };
+  // Stable ranks break ties in input order, even across different file lists.
+  const ordered = plans
+    .map((plan, index) => ({
+      plan,
+      index,
+      keys: new Set(plan.mentions.mentions.map((mention) => mention.key)),
+    }))
+    .sort((a, b) => a.plan.createdAt - b.plan.createdAt);
+  const byKey = new Map<string, number[]>();
+  ordered.forEach(({ keys }, rank) => {
+    for (const key of keys) add(byKey, key, rank);
   });
+
+  const windows: PlanWindow[] = [];
+  let firstLater = 0;
+  for (const { plan, index, keys } of ordered) {
+    const start = plan.createdAt;
+    while (ordered[firstLater]?.plan.createdAt === start) firstLater++;
+    const maxEnd = start + WINDOW_MAX_DAYS * DAY_MS;
+    const needed = Math.max(1, Math.ceil(keys.size / 2));
+    const lists = Array.from(keys, (key) => byKey.get(key) as number[]);
+    lists.sort((a, b) => a.length - b.length);
+    // Even a plan covering all (needed - 1) busiest files must also match a rarer one.
+    let best = ordered.length;
+    for (const list of lists.slice(0, keys.size - needed + 1)) {
+      if (best === firstLater) break;
+      for (let j = lowerBound(list, firstLater); j < list.length; j++) {
+        const rank = list[j] as number;
+        if (rank >= best) break;
+        const other = ordered[rank] as (typeof ordered)[number];
+        if (other.plan.createdAt >= maxEnd) break;
+        if (other.keys.size < needed) continue;
+        let shared = 0;
+        for (const key of keys) {
+          if (other.keys.has(key)) shared++;
+          if (shared >= needed) break;
+        }
+        if (shared >= needed) {
+          best = rank;
+          break;
+        }
+      }
+    }
+    const superseder = ordered[best]?.plan;
+    if (superseder) {
+      windows[index] = {
+        start,
+        end: superseder.createdAt,
+        open: false,
+        supersededBy: superseder.id,
+      };
+    } else if (maxEnd > now) windows[index] = { start, end: now + 1, open: true };
+    else windows[index] = { start, end: maxEnd, open: false };
+  }
+  return windows;
 }
 
 interface Attribution {

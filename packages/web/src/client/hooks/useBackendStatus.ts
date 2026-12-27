@@ -29,7 +29,9 @@ export function useBackendStatus(pollIntervalMs = DEFAULT_POLL_INTERVAL_MS, enab
     }
     void checkBackend();
     const intervalId = window.setInterval(() => {
-      void checkBackend();
+      if (document.visibilityState === 'visible') {
+        void checkBackend();
+      }
     }, pollIntervalMs);
 
     return () => window.clearInterval(intervalId);

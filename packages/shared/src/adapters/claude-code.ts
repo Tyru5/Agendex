@@ -39,14 +39,19 @@ function sessionScalar(value: string): string | undefined {
   return scalar.replace(/\s+#.*$/, '').trim() || undefined;
 }
 
-/** Every value for `key`: repeated keys must not hide a conflicting session ID. */
-function frontmatterValues(content: string, key: string): string[] {
-  const fmMatch = content.match(/^---\s*\n([\s\S]*?)\n---\s*\n/);
-  const frontmatter = fmMatch?.[1];
-  if (!frontmatter) return [];
+function frontmatterLines(content: string): string[] {
+  // Match the greedy opening separately so a missing close can't retry every blank line.
+  const opening = content.match(/^---\s*\n/);
+  if (!opening) return [];
+  const rest = content.slice(opening[0].length);
+  const end = rest.search(/\n---\s*\n/);
+  return end < 0 ? [] : rest.slice(0, end).split('\n');
+}
 
+/** Every value for `key`: repeated keys must not hide a conflicting session ID. */
+function frontmatterValues(lines: string[], key: string): string[] {
   const values: string[] = [];
-  for (const line of frontmatter.split('\n')) {
+  for (const line of lines) {
     const separatorIndex = line.indexOf(':');
     if (separatorIndex === -1) continue;
     if (line.slice(0, separatorIndex).trim() !== key) continue;
@@ -66,8 +71,9 @@ function stableFilenameSessionId(filePath: string): string | undefined {
 }
 
 function extractMetadata(content: string, filePath: string): Record<string, unknown> {
+  const lines = frontmatterLines(content);
   const explicitIds = ['sessionId', 'session_id', 'conversationId', 'conversation_id'].flatMap(
-    (key) => frontmatterValues(content, key),
+    (key) => frontmatterValues(lines, key),
   );
   const sessionId = explicitIds[0];
   const id = sessionId ?? stableFilenameSessionId(filePath);

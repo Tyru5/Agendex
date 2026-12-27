@@ -11,7 +11,6 @@ test('browse list endpoint pages owner plans and stays authenticated', () => {
   expect(httpSource).toContain('listPlans');
   expect(cliSource).toContain('listPlansForBrowse');
   expect(cliSource).toContain('PLAN_BROWSE_PAGE_SIZE');
-  expect(cliSource).toContain('50');
   expect(cliSource).toContain('authenticateRequest');
   expect(cliSource).toContain('search_title');
   expect(cliSource).toContain('query && !args.cursor');

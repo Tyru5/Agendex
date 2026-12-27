@@ -1,5 +1,6 @@
 export type { AdapterCatalogEntry, AdapterGroup, AdapterId } from './adapters/catalog.ts';
 export { ADAPTER_AGENT_ALIASES } from './adapters/catalog.ts';
+export { isLivePlannotatorMetadata } from './adapters/plannotator.ts';
 export {
   getActiveAdapters,
   getCatalog,
@@ -8,6 +9,7 @@ export {
   sanitizeEnabledAdapterIds,
   setActiveAdapters,
 } from './adapters/registry.ts';
+export { getSessionsDir as getPlannotatorSessionsDir } from './adapters/plannotator.ts';
 export type { AgendexConfig, InitConfigOptions, PlanDownloadRecord } from './config.ts';
 export {
   CURRENT_CONFIG_VERSION,
@@ -119,6 +121,7 @@ export {
   getCustomPlanDirs,
   getIndexableById,
   getIndexablePlans,
+  refreshLivePlannotatorSessions,
   requestChanges,
   rescanFile,
   scan,

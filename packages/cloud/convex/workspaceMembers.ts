@@ -1,7 +1,7 @@
 import { ConvexError, v } from 'convex/values';
 import { mutation, type QueryCtx, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireSubscription } from './entitlements';
+import { requireSubscription, requireSubscriptionForUserId } from './entitlements';
 import { hasActiveSubscriptionForUserId } from './subscriptions';
 import { workspaceInviteValidator, workspaceMemberValidator } from './validators';
 
@@ -37,7 +37,7 @@ export const listWorkspaceMembers = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     const members = await ctx.db
       .query('workspaceMembers')
@@ -86,23 +86,15 @@ export const inviteWorkspaceMember = mutation({
 
     if (existingMember) throw new ConvexError('This email is already a workspace member');
 
-    const existingInvite = (
-      await ctx.db
-        .query('workspaceInvites')
-        .withIndex('by_workspace_emailLc', (q) =>
-          q.eq('workspaceOwnerId', user._id).eq('emailLc', emailLc),
-        )
-        .collect()
-    ).find((inv) => !inv.acceptedAt && !inv.revokedAt);
-
-    if (existingInvite) throw new ConvexError('An invite for this email is already pending');
+    const pendingInvites = await pendingWorkspaceInvites(ctx, user._id);
+    if (pendingInvites.some((invite) => invite.emailLc === emailLc)) {
+      throw new ConvexError('An invite for this email is already pending');
+    }
 
     const members = await ctx.db
       .query('workspaceMembers')
       .withIndex('by_workspace', (q) => q.eq('workspaceOwnerId', user._id))
       .collect();
-
-    const pendingInvites = await pendingWorkspaceInvites(ctx, user._id);
 
     if (members.length + pendingInvites.length >= SEAT_LIMIT - 1) {
       throw new ConvexError('Workspace seat limit reached');

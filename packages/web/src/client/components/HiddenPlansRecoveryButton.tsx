@@ -10,8 +10,8 @@ export function HiddenPlansRecoveryButton() {
   const dialog = useRef<HTMLDialogElement>(null);
   const refresh = useCallback(() => {
     void api
-      .getHiddenPlans()
-      .then((response) => setTotal(response.hiddenCount))
+      .getHiddenPlanCount()
+      .then(setTotal)
       .catch(() => setTotal(null));
   }, []);
   useSocketEvent('plan:updated', refresh);

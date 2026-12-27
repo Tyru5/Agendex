@@ -93,6 +93,26 @@ export interface PlanReceiptSummariesState {
   failed: boolean;
 }
 
+/** Summaries contain only scalar fields. Compare by key, independent of JSON property order. */
+export function sameReceiptSummaries(
+  previous: Record<string, PlanReceiptSummary>,
+  next: Record<string, PlanReceiptSummary>,
+): boolean {
+  const ids = Object.keys(previous);
+  if (ids.length !== Object.keys(next).length) return false;
+  for (const id of ids) {
+    const before = previous[id];
+    const after = next[id];
+    if (!before || !after || !Object.hasOwn(next, id)) return false;
+    const fields = Object.keys(before) as (keyof PlanReceiptSummary)[];
+    if (fields.length !== Object.keys(after).length) return false;
+    for (const field of fields) {
+      if (before[field] !== after[field] || !Object.hasOwn(after, field)) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Receipt summaries for every locally indexed plan. Refetches when `plans` change, on focus,
  * and every minute while visible.
@@ -130,9 +150,13 @@ export function usePlanReceiptSummaries(
       const id = ++requestId;
       api
         .getPlanReceiptSummaries()
-        .then((body) => {
+        .then(({ receipts }) => {
           if (cancelled || id !== requestId) return;
-          setState({ receipts: body.receipts, answered: true, failed: false });
+          setState((prev) =>
+            !prev.failed && prev.receipts && sameReceiptSummaries(prev.receipts, receipts)
+              ? prev
+              : { receipts, answered: true, failed: false },
+          );
         })
         .catch(() => {
           if (cancelled || id !== requestId) return;

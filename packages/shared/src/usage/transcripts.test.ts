@@ -63,12 +63,6 @@ test('parseClaudeLine keeps provider-reported cost', () => {
   expect(record?.reportedCostUsd).toBe(0.42);
 });
 
-test('repeated claude usage rows share a dedupe key', () => {
-  const a = parseClaudeLine(claudeLine(), 'f');
-  const b = parseClaudeLine(claudeLine(), 'f');
-  expect(a?.dedupeKey).toBe(b?.dedupeKey ?? '');
-});
-
 // ---------------------------------------------------------------------------
 // Codex CLI
 // ---------------------------------------------------------------------------

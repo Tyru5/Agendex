@@ -42,9 +42,8 @@ function jsonType(column: string, path: string): string {
 }
 
 /**
- * Only Plan-agent assistant text parts. Filtering in SQLite (rather than
- * loading every session x message x part row, tool outputs included, into JS
- * and parsing each JSON blob) keeps a re-parse on every WAL change cheap.
+ * CROSS JOIN keeps SQLite from scanning tool output JSON before filtering
+ * messages, even without planner statistics. OpenCode indexes part by message_id.
  * CASE guards keep a malformed row from failing the whole query.
  */
 const PLAN_TEXT_QUERY = `SELECT
@@ -58,7 +57,7 @@ const PLAN_TEXT_QUERY = `SELECT
           ${jsonField('p.data', '$.text')} AS part_text
         FROM message m
         JOIN session s ON s.id = m.session_id
-        JOIN part p ON p.message_id = m.id
+        CROSS JOIN part p ON p.message_id = m.id
         WHERE ${jsonField('m.data', '$.role')} = 'assistant'
           AND (${jsonField('m.data', '$.agent')} = 'plan' OR ${jsonField('m.data', '$.mode')} = 'plan')
           AND ${jsonField('p.data', '$.type')} = 'text'

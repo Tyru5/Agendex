@@ -14,7 +14,32 @@ permissions:
   id-token: write
 
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      untagged: ${{ steps.tag.outputs.untagged }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # A tag means both registries succeeded. An untagged version may need
+      # a retry even on a push that didn't change the CLI manifest.
+      - name: Check CLI release tag
+        id: tag
+        run: |
+          VERSION=$(node -p "require('./packages/cli/package.json').version")
+          TAG=$(git ls-remote --tags origin "refs/tags/v$VERSION")
+          if [ -z "$TAG" ]; then
+            echo "untagged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Release v$VERSION already tagged, skipping publish."
+          fi
+
   publish:
+    needs: preflight
+    if: needs.preflight.outputs.untagged == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -41,17 +66,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Verify (format, lint, typecheck, tests)
-        run: bun run check && bun run typecheck && bun run test
-
-      - name: Build CLI release artifact
-        run: bun run build:cli:release
-
-      - name: Pack CLI release artifact
-        run: bun run pack:cli:dry-run
-
-      - name: Smoke test packed CLI
-        run: bun run smoke:cli:release
+      - name: Verify formatting, lint, types, tests and packed CLI
+        run: bun run ci:verify
 
       - name: Check published version
         id: version

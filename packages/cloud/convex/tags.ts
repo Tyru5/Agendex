@@ -2,7 +2,7 @@ import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import { internalMutation, mutation, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireSubscription } from './entitlements';
+import { requireSubscription, requireSubscriptionForUserId } from './entitlements';
 import { tagValidator } from './validators';
 
 export const listMyTags = query({
@@ -12,7 +12,7 @@ export const listMyTags = query({
     const user = await authComponent.getAuthUser(ctx);
     if (!user) throw new ConvexError('Unauthenticated');
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     return await ctx.db
       .query('tags')

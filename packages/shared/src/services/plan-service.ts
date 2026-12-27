@@ -2,14 +2,26 @@ import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { errorCode, isMissingSourceError } from '../adapters/adapter-utils.ts';
+import { commandCodeAdapter } from '../adapters/file-artifact-adapters.ts';
+import { openCodeAdapter } from '../adapters/opencode.ts';
 import { getParseCacheDependencies } from '../adapters/parse-cache.ts';
+import {
+  getPlannotatorMetadata,
+  getSessionsDir,
+  isLivePlannotatorMetadata,
+} from '../adapters/plannotator.ts';
 import { getActiveAdapters } from '../adapters/registry.ts';
 import { CURRENT_CONFIG_VERSION, getConfigDir, loadConfig, updateConfig } from '../config.ts';
 import { getHomeDir } from '../home-dir.ts';
 import { hashPath } from '../hash.ts';
 import { clearPlanRepoRootCache, resolvePlanRepoRootCached } from '../git.ts';
 import type { AgentAdapter, Plan, PlannotatorWritebackPayload } from '../types.ts';
-import { annotatePlanValueMetadata, isIndexablePlan } from './plan-value.ts';
+import {
+  applyPlanValueAssessment,
+  assessPlanValue,
+  isIndexablePlan,
+  type PlanValueAssessment,
+} from './plan-value.ts';
 
 function getUserPlansDir(): string {
   return join(getConfigDir(), 'plans');
@@ -32,6 +44,7 @@ const PROJECT_PLAN_MARKERS = [
   { marker: '.sisyphus/plans', agent: 'oh-my-opencode' },
   { marker: '@plans', agent: 'plannotator' },
 ];
+const PROJECT_MARKER_AGENTS = new Set(PROJECT_PLAN_MARKERS.map(({ agent }) => agent));
 
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -114,6 +127,15 @@ export function discoverProjectPlanDirs(
   return [...dirs];
 }
 
+export function projectPlanDirsForAdapters(
+  adapters: readonly AgentAdapter[],
+  options: DiscoverProjectPlanDirsOptions,
+): DiscoveredPlanDir[] {
+  // Skip the whole walk or keep all markers: even disabled ones prune nested projects.
+  if (!adapters.some(({ agent }) => PROJECT_MARKER_AGENTS.has(agent))) return [];
+  return discoverProjectPlanDirs(options);
+}
+
 function walkForProjectPlanDirs(): DiscoveredPlanDir[] {
   const home = canonicalPath(getHomeDir());
   const results: DiscoveredPlanDir[] = [];
@@ -159,10 +181,9 @@ function walkForProjectPlanDirs(): DiscoveredPlanDir[] {
   }
 
   function walk(dir: string, depth: number) {
-    if (depth > DISCOVERY_MAX_DEPTH) return;
-
     const resolved = canonicalPath(dir);
     if (!isAncestorOfNearestMarker(resolved) && inspectMarkers(dir)) return;
+    if (depth >= DISCOVERY_MAX_DEPTH) return;
 
     let names: string[];
     try {
@@ -198,8 +219,16 @@ function notifyPlansChanged() {
   onPlansChangedCallback?.(Array.from(store.values()));
 }
 
-async function walkDir(dir: string, depth = 0, seen = new Set<string>()): Promise<string[]> {
-  if (depth > MAX_DEPTH) return [];
+function isMarkdown(file: string): boolean {
+  return file.endsWith('.md');
+}
+
+async function walkDir(
+  dir: string,
+  matches: (file: string) => boolean,
+  depthLeft = MAX_DEPTH,
+  seen = new Set<string>(),
+): Promise<string[]> {
   if (!existsSync(dir)) return [];
 
   const real = resolve(dir);
@@ -207,24 +236,20 @@ async function walkDir(dir: string, depth = 0, seen = new Set<string>()): Promis
   seen.add(real);
 
   const files: string[] = [];
-  try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const full = join(dir, entry.name);
-      try {
-        const stats = await lstat(full);
-        if (stats.isSymbolicLink()) continue;
-        if (stats.isDirectory()) {
-          files.push(...(await walkDir(full, depth + 1, seen)));
-        } else {
-          files.push(full);
-        }
-      } catch {
-        // Ignore inaccessible entries and keep scanning siblings.
-      }
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    // Only reject known regular files early. Unknown types may be directories.
+    const knownFile = entry.isFile();
+    if (knownFile && !matches(full)) continue;
+
+    const stats = await lstat(full).catch(() => null);
+    if (!stats || stats.isSymbolicLink()) continue;
+    if (stats.isDirectory()) {
+      if (depthLeft > 0) files.push(...(await walkDir(full, matches, depthLeft - 1, seen)));
+    } else if (knownFile || matches(full)) {
+      files.push(full);
     }
-  } catch {
-    // permission denied or similar
   }
   return files;
 }
@@ -281,23 +306,35 @@ function loadValueOverrides(): Record<string, string> {
   return loadConfig()?.planValueOverrides ?? {};
 }
 
+interface ParsedPlan {
+  plan: Plan;
+  value?: { restored: boolean; assessment: PlanValueAssessment };
+}
+
 /**
  * `overrides` is the snapshot the caller loaded: a full scan builds its whole
  * index from one snapshot even if a concurrent rescan reloads the config.
  */
-function preparePlanForIndex(plan: Plan, overrides = localValueOverrides): Plan {
+function preparePlanForIndex(parsed: ParsedPlan, overrides = localValueOverrides): Plan {
+  const { plan } = parsed;
   const metadata = { ...plan.metadata };
   if (metadata.localPlanValueOverride === true) {
     delete metadata.planValueOverride;
     delete metadata.localPlanValueOverride;
   }
-  if (overrides[plan.id] !== undefined) {
+  const restored = overrides[plan.id] !== undefined;
+  if (restored) {
     metadata.planValueOverride = 'manual';
     metadata.localPlanValueOverride = true;
   }
-  plan = { ...plan, metadata };
+  const indexed = { ...plan, metadata };
+  // Only the local override can change the classifier inputs on a parse-cache hit.
+  if (parsed.value?.restored !== restored) {
+    parsed.value = { restored, assessment: assessPlanValue(indexed) };
+  }
   const workspace = plan.workspace ?? resolvePlanRepoRootCached(plan) ?? undefined;
-  return annotatePlanValueMetadata(workspace ? { ...plan, workspace } : plan);
+  if (workspace) indexed.workspace = workspace;
+  return applyPlanValueAssessment(indexed, parsed.value.assessment);
 }
 
 /**
@@ -322,12 +359,12 @@ function clearSourceFailure(sourcePath: string): void {
 }
 
 /**
- * Raw (pre-`preparePlanForIndex`) parse results from the last full scan, keyed
+ * Raw parse results and their private assessments from the last full scan, keyed
  * by resolved source path, then by parse scope (adapter + scan root, or the
  * generic markdown metadata). A full scan reuses an entry while the stat
  * fingerprint of the source's dependencies is unchanged.
  */
-type ParseCache = Map<string, Map<string, { fingerprint: string; plans: Plan[] }>>;
+type ParseCache = Map<string, Map<string, { fingerprint: string; plans: ParsedPlan[] }>>;
 let parseCache: ParseCache = new Map();
 let parseCacheAdapterKey = '';
 
@@ -357,10 +394,10 @@ async function parseSourceForScan(
   dependencies: string[] | undefined,
   parse: () => Promise<Plan[]>,
   nextCache: ParseCache,
-): Promise<Plan[] | undefined> {
+): Promise<ParsedPlan[] | undefined> {
   const sourceKey = resolve(sourcePath);
   const fingerprint = dependencies ? await statFingerprint(dependencies) : undefined;
-  const remember = (plans: Plan[]) => {
+  const remember = (plans: ParsedPlan[]) => {
     if (fingerprint === undefined) return;
     let scopes = nextCache.get(sourceKey);
     if (!scopes) nextCache.set(sourceKey, (scopes = new Map()));
@@ -372,7 +409,7 @@ async function parseSourceForScan(
     return cached.plans;
   }
   try {
-    const plans = await parse();
+    const plans = (await parse()).map((plan) => ({ plan }));
     clearSourceFailure(sourcePath);
     remember(plans);
     return plans;
@@ -464,11 +501,11 @@ interface ScanContext {
 function indexSourcePlans(
   context: ScanContext,
   sourcePath: string,
-  plans: Plan[] | undefined,
+  plans: ParsedPlan[] | undefined,
   belongs: (plan: Plan) => boolean,
 ): number {
   const indexed = plans
-    ? plans.map((plan) => preparePlanForIndex(plan, context.overrides))
+    ? plans.map((parsed) => preparePlanForIndex(parsed, context.overrides))
     : plansForPath(context.previous, sourcePath, belongs);
   for (const plan of indexed) context.next.set(plan.id, plan);
   return indexed.length;
@@ -496,9 +533,8 @@ async function scanGenericMarkdownFile(
 async function scanUserPlans(context: ScanContext) {
   const userPlansDir = getUserPlansDir();
   if (!existsSync(userPlansDir)) return;
-  const files = await walkDir(userPlansDir);
+  const files = await walkDir(userPlansDir, isMarkdown);
   for (const file of files) {
-    if (!file.endsWith('.md')) continue;
     await scanGenericMarkdownFile(context, file, userPlanMetadata(), isUserPlanEntry);
   }
 }
@@ -560,11 +596,10 @@ async function scanCustomPlanDirs(coveredPaths: Set<string>, context: ScanContex
       console.log(`[agendex] skipping custom dir (inaccessible): ${dir}`);
       continue;
     }
-    const files = await walkDir(dir);
+    const files = await walkDir(dir, isMarkdown);
     const metadata = customDirPlanMetadata(dir);
     let count = 0;
     for (const file of files) {
-      if (!file.endsWith('.md')) continue;
       count += await scanGenericMarkdownFile(context, file, metadata, isCustomDirPlanEntry);
     }
     console.log(`[agendex] custom dir: ${dir} (${count} plans)`);
@@ -573,6 +608,7 @@ async function scanCustomPlanDirs(coveredPaths: Set<string>, context: ScanContex
 
 let activeScan: Promise<void> | null = null;
 let followUpScanRequested = false;
+let lastScanSummary: string | undefined;
 /** A queued follow-up pass must re-walk if any caller that queued it needs that. */
 let followUpRefreshesDiscovery = false;
 
@@ -596,20 +632,94 @@ export interface ScanOptions {
 let scanInFlight = false;
 const rescannedDuringScan = new Set<string>();
 
+// A loopback request can outlast a newer watcher or poll read. Only the most
+// recent reader of each session JSON may publish, including after deletion.
+const sessionReads = new Map<string, symbol>();
+
 async function scanAdapterSource(
   context: ScanContext,
   adapter: AgentAdapter,
   sourcePath: string,
   scanRoot: string,
+  scanParser?: AgentAdapter['parse'],
 ): Promise<void> {
   const plans = await parseSourceForScan(
     sourcePath,
     `adapter\0${adapter.agent}\0${scanRoot}`,
     getParseCacheDependencies(adapter, sourcePath),
-    () => adapter.parse(sourcePath, scanRoot),
+    () => scanParser?.(sourcePath, scanRoot) ?? adapter.parse(sourcePath, scanRoot),
     context.nextCache,
   );
   indexSourcePlans(context, sourcePath, plans, (plan) => planBelongsToAdapter(plan, adapter));
+}
+
+/**
+ * The daemon polls live content between full sweeps. Read the session JSONs,
+ * not plan.filePath (which can point at the reviewed Markdown). Re-listing
+ * this one directory lets a temporarily unreachable session return, even if
+ * its JSON hasn't changed. The caller syncs the result, not the whole store.
+ */
+export async function refreshLivePlannotatorSessions(): Promise<Plan[]> {
+  if (activeScan) return [];
+  const previous = new Map<string, Plan>();
+  for (const plan of store.values()) {
+    if (isLivePlannotatorMetadata(plan.metadata)) previous.set(plan.id, plan);
+  }
+  if (!previous.size) return [];
+  const adapter = getActiveAdapters().find((a) => a.agent === 'plannotator');
+  if (!adapter) return [];
+
+  const index = store;
+  const dir = getSessionsDir();
+  const context: ScanContext = {
+    previous,
+    next: new Map(),
+    nextCache: new Map(),
+    overrides: loadValueOverrides(),
+  };
+  const poll = Symbol();
+  // Claim known paths before listing: a missing file also supersedes an older read.
+  const paths = new Set<string>();
+  for (const plan of previous.values()) {
+    const path = getPlannotatorMetadata(plan)?.sessionPath;
+    if (path) paths.add(resolve(path));
+  }
+  for (const path of paths) sessionReads.set(path, poll);
+  try {
+    for (const file of await walkDir(dir, (file) => adapter.matches(file, dir))) {
+      if (activeScan || store !== index) return [];
+      if (!adapter.matches(file, dir)) continue;
+      const path = resolve(file);
+      if (!paths.has(path)) {
+        paths.add(path);
+        sessionReads.set(path, poll);
+      }
+      if (sessionReads.get(path) !== poll) continue;
+      await scanAdapterSource(context, adapter, file, dir);
+    }
+
+    // A full scan replaces the index. Watcher edits only supersede their own
+    // sessions, so a busy session cannot starve an unrelated one.
+    if (activeScan || store !== index) return [];
+    const refreshed: Plan[] = [];
+    for (const [id, candidate] of new Map([...previous, ...context.next])) {
+      if (store.get(id) !== previous.get(id)) continue;
+      const path = getPlannotatorMetadata(candidate)?.sessionPath;
+      if (!path || sessionReads.get(resolve(path)) !== poll) continue;
+      const plan = context.next.get(id);
+      if (!plan) {
+        store.delete(id);
+        continue;
+      }
+      store.set(id, plan);
+      refreshed.push(plan);
+    }
+    return refreshed;
+  } finally {
+    for (const path of paths) {
+      if (sessionReads.get(path) === poll) sessionReads.delete(path);
+    }
+  }
 }
 
 async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
@@ -637,21 +747,28 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
     const coveredPaths = new Set<string>();
     for (const adapter of adapters) {
       const seenSources = new Set<string>();
+      // Both adapters match only direct children. Skip OpenCode storage and Command Code history.
+      const rootOnly = adapter === openCodeAdapter || adapter === commandCodeAdapter;
       for (const searchPath of adapter.getSearchPaths()) {
         coveredPaths.add(canonicalPath(searchPath));
-        const files = await walkDir(searchPath);
+        const files = await walkDir(
+          searchPath,
+          (file) => adapter.matches(file, searchPath),
+          rootOnly ? 0 : MAX_DEPTH,
+        );
+        const scanParser = adapter.createScanParser?.(searchPath);
         for (const file of files) {
-          if (!adapter.matches(file, searchPath)) continue;
           const sourcePath = adapter.getSourcePath?.(file) ?? file;
           const sourceKey = resolve(sourcePath);
           if (seenSources.has(sourceKey)) continue;
           seenSources.add(sourceKey);
-          await scanAdapterSource(context, adapter, sourcePath, searchPath);
+          await scanAdapterSource(context, adapter, sourcePath, searchPath, scanParser);
         }
       }
     }
 
-    const discovered = discoverProjectPlanDirs(
+    const discovered = projectPlanDirsForAdapters(
+      adapters,
       reuseDiscoveredDirs ? { maxAgeMs: PROJECT_DISCOVERY_MAX_AGE_MS } : {},
     );
     for (const { dir, agent } of discovered) {
@@ -659,9 +776,8 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
       if (coveredPaths.has(resolvedDir)) continue;
       const adapter = adapters.find((a) => a.agent === agent);
       if (!adapter) continue;
-      const files = await walkDir(dir);
+      const files = await walkDir(dir, (file) => adapter.matches(file, dir));
       for (const file of files) {
-        if (!adapter.matches(file, dir)) continue;
         const sourcePath = adapter.getSourcePath?.(file) ?? file;
         await scanAdapterSource(context, adapter, sourcePath, dir);
       }
@@ -673,6 +789,9 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
     await scanCustomPlanDirs(coveredPaths, context);
 
     store = context.next;
+    // Older session reads target the old index. Watcher changes during this
+    // traversal are replayed below, against the replacement index.
+    sessionReads.clear();
     parseCache = context.nextCache;
     localValueOverrides = context.overrides;
     replay = [...rescannedDuringScan];
@@ -689,9 +808,11 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
   const indexableCount = getIndexablePlans().length;
   const hiddenCount = store.size - indexableCount;
   const hiddenSuffix = hiddenCount > 0 ? ` (${hiddenCount} hidden as low-value)` : '';
-  console.log(
-    `[agendex] indexed ${indexableCount} plans${hiddenSuffix} from ${adapterCount} adapters`,
-  );
+  const summary = `[agendex] indexed ${indexableCount} plans${hiddenSuffix} from ${adapterCount} adapters`;
+  if (summary !== lastScanSummary) {
+    console.log(summary);
+    lastScanSummary = summary;
+  }
 }
 
 /**
@@ -848,6 +969,7 @@ function slugify(title: string): string {
 export async function requestChanges(
   id: string,
   payload: PlannotatorWritebackPayload,
+  options: { notifyStore?: boolean } = {},
 ): Promise<boolean> {
   const plan = store.get(id);
   if (!plan) return false;
@@ -869,7 +991,7 @@ export async function requestChanges(
         : undefined;
     if (plannotator) plan.metadata = { ...plan.metadata, plannotator };
     plan.updatedAt = new Date();
-    notifyPlansChanged();
+    if (options.notifyStore !== false) notifyPlansChanged();
   }
   return ok;
 }
@@ -914,7 +1036,7 @@ export async function create(agentName: string, title: string, content: string):
 
   // The user wrote this plan, so the low-value classifier must not hide it, however short.
   writeValueOverride(plan.id, filePath, true);
-  const annotated = preparePlanForIndex(plan);
+  const annotated = preparePlanForIndex({ plan });
   store.set(annotated.id, annotated);
   notifyPlansChanged();
   return annotated;
@@ -1001,17 +1123,21 @@ async function rescanGenericMarkdownPlan(
     const removed = removePlansForPath(filePath, belongs);
     if (removed.length > 0) {
       pruneDeletedValueOverrides(removed.map((entry) => entry.id));
-      notifyPlansChanged();
     }
     return removed;
   }
-  const annotated = preparePlanForIndex(plan);
+  const annotated = preparePlanForIndex({ plan });
   store.set(annotated.id, annotated);
-  notifyPlansChanged();
   return [annotated];
 }
 
-export async function rescanFile(filePath: string) {
+export async function rescanFile(filePath: string, options: { notifyStore?: boolean } = {}) {
+  const changed = await rescanSource(filePath);
+  if (changed.length && options.notifyStore !== false) notifyPlansChanged();
+  return changed;
+}
+
+async function rescanSource(filePath: string) {
   if (scanInFlight) rescannedDuringScan.add(filePath);
   localValueOverrides = loadValueOverrides();
   const adapters = getActiveAdapters();
@@ -1020,9 +1146,12 @@ export async function rescanFile(filePath: string) {
     Object.keys(localValueOverrides).filter((id) => localValueOverrides[id] === normalized),
   );
   const removedPlans: Plan[] = [];
-  const discoveredPlanDirs = discoverProjectPlanDirs({ useCache: true });
+  const discoveredPlanDirs = projectPlanDirsForAdapters(adapters, { useCache: true });
 
   for (const adapter of adapters) {
+    // Cursor can reject by filename before reading every workspace's trust file.
+    if (adapter.agent === 'cursor' && !adapter.matches(filePath)) continue;
+
     const discoveredDirs = discoveredPlanDirs
       .filter((d) => d.agent === adapter.agent)
       .map((d) => resolve(d.dir));
@@ -1041,31 +1170,35 @@ export async function rescanFile(filePath: string) {
     const sourcePath = adapter.getSourcePath?.(filePath) ?? filePath;
     const belongs = (plan: Plan) => planBelongsToAdapter(plan, adapter);
     parseCache.delete(resolve(sourcePath));
+    const read =
+      adapter.agent === 'plannotator' && normalized.endsWith('.json') ? Symbol() : undefined;
+    if (read) sessionReads.set(normalized, read);
     let rawPlans: Plan[];
     try {
       rawPlans = await adapter.parse(sourcePath, scanRoot);
+      if (read && sessionReads.get(normalized) !== read) return [];
       clearSourceFailure(sourcePath);
     } catch (err) {
       // The owning adapter could not read the source: keep what it had.
       reportSourceFailure(sourcePath, err);
       return [];
+    } finally {
+      if (read && sessionReads.get(normalized) === read) sessionReads.delete(normalized);
     }
     if (rawPlans.length === 0) {
       removedPlans.push(...removePlansForPath(sourcePath, belongs));
       continue;
     }
     removePlansForPath(sourcePath, belongs);
-    const plans = rawPlans.map((plan) => preparePlanForIndex(plan));
+    const plans = rawPlans.map((plan) => preparePlanForIndex({ plan }));
     for (const plan of plans) {
       store.set(plan.id, plan);
     }
-    notifyPlansChanged();
     return plans;
   }
 
   if (removedPlans.length > 0) {
     pruneDeletedValueOverrides(removedPlans.map((plan) => plan.id));
-    notifyPlansChanged();
     return removedPlans;
   }
 

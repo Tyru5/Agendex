@@ -109,6 +109,22 @@ test('owner assigns workspace reviewers and each participant gets only their own
     canCancel: false,
   });
   expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toHaveLength(2);
+  await t.run((ctx) => ctx.db.patch(ids[0], { workspaceOwnerId: 'elsewhere' }));
+  asUser('owner');
+  const sent = await t.query(api.teamReviews.inbox, { direction: 'sent', paginationOpts });
+  expect(sent.page).toMatchObject([{ id: ids[1], status: 'pending', canCancel: true }]);
+  for (const userId of ['owner', 'alice', 'bob']) {
+    asUser(userId);
+    expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toEqual([
+      expect.objectContaining({
+        id: ids[1],
+        status: 'pending',
+        unread: userId === 'bob',
+        canDecide: userId === 'bob',
+        canCancel: userId === 'owner',
+      }),
+    ]);
+  }
   asUser('foreign');
   expect(
     (await t.query(api.teamReviews.inbox, { direction: 'assigned', paginationOpts })).page,
@@ -220,8 +236,11 @@ test('exact content changes invalidate pending requests even if a write path for
 test('removed reviewers lose access and rejoining cannot revive their old assignment', async () => {
   const { t, request, planId, membershipId } = await setup();
   const [id] = await request();
+  asUser('alice');
+  expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toHaveLength(1);
   await t.run((ctx) => ctx.db.delete(membershipId));
   asUser('alice');
+  expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toEqual([]);
   expect(
     (await t.query(api.teamReviews.inbox, { direction: 'assigned', paginationOpts })).page,
   ).toEqual([]);
@@ -246,6 +265,13 @@ test('removed reviewers lose access and rejoining cannot revive their old assign
     }),
   );
   asUser('alice');
+  expect(
+    (await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page[0],
+  ).toMatchObject({
+    status: 'cancelled',
+    canDecide: false,
+    canCancel: false,
+  });
   await expect(
     t.mutation(api.teamReviews.decide, { requestId: id, decision: 'approved', note: '' }),
   ).rejects.toThrow('no longer pending');
@@ -273,8 +299,11 @@ test('owner cancellation notifies reviewer, is final, and allows a fresh request
 test('hidden/deleted plans and an inactive subscription revoke request access', async () => {
   const { t, request, planId, subscriptionId } = await setup();
   const [id] = await request();
+  asUser('alice');
+  expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toHaveLength(1);
   await t.run((ctx) => ctx.db.patch(subscriptionId, { status: 'canceled' }));
   asUser('alice');
+  expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toEqual([]);
   expect(
     (await t.query(api.teamReviews.inbox, { direction: 'assigned', paginationOpts })).page,
   ).toEqual([]);
@@ -285,13 +314,17 @@ test('hidden/deleted plans and an inactive subscription revoke request access', 
     await ctx.db.patch(subscriptionId, { status: 'active' });
     await ctx.db.patch(planId, { metadata: { lowValue: true } });
   });
+  expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toEqual([]);
   expect(
     (await t.query(api.teamReviews.inbox, { direction: 'assigned', paginationOpts })).page,
   ).toEqual([]);
   await expect(
     t.mutation(api.teamReviews.decide, { requestId: id, decision: 'approved', note: '' }),
   ).rejects.toThrow('Plan not found');
+  await t.run((ctx) => ctx.db.patch(planId, { metadata: {} }));
+  expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toHaveLength(1);
   await t.run((ctx) => ctx.db.delete(planId));
+  expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toEqual([]);
   expect(
     (await t.query(api.teamReviews.inbox, { direction: 'assigned', paginationOpts })).page,
   ).toEqual([]);

@@ -3,7 +3,7 @@ import { canonicalPlanAgent, normalizePlanLookupText } from '@agendex/shared/pla
 import { ConvexError, v } from 'convex/values';
 import { mutation, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireSubscription } from './entitlements';
+import { requireSubscription, requireSubscriptionForUserId } from './entitlements';
 import { plannotatorIndexFields } from './plannotatorLive';
 import { assessPlanForVisibility, metadataWithPlanValueAssessment } from './planVisibility';
 import {
@@ -45,7 +45,7 @@ export const listForPlan = query({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     const plan = await ctx.db.get(args.planId);
     if (!plan) {
@@ -86,7 +86,7 @@ export const getVersion = query({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     const plan = await ctx.db.get(args.planId);
     if (!plan) {

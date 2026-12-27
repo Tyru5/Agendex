@@ -120,6 +120,7 @@ export default defineSchema({
     ])
     .index('by_owner', ['ownerId'])
     .index('by_owner_and_agent', ['ownerId', 'agent'])
+    .index('by_owner_and_metadataSource', ['ownerId', 'metadata.source'])
     .index('by_owner_localPlanId', ['ownerId', 'localPlanId'])
     .index('by_owner_plannotatorContinuityKey', ['ownerId', 'plannotatorContinuityKey'])
     .index('by_owner_plannotatorContinuityKey_live', [
@@ -127,6 +128,8 @@ export default defineSchema({
       'plannotatorContinuityKey',
       'plannotatorLive',
     ])
+    // Legacy live sessions may lack both the continuity key and the live hint.
+    .index('by_owner_and_plannotatorLiveness', ['ownerId', 'metadata.plannotator.liveness'])
     .index('by_owner_syncIdentityKey', ['ownerId', 'syncIdentityKey'])
     .index('by_owner_contentHash', ['ownerId', 'contentHash'])
     // Transitional missing-key index used by the bounded lookup-key backfill.

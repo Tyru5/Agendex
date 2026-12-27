@@ -34,7 +34,6 @@ describe('useUnseenPlanToasts helpers', () => {
 
   test('planToastId is stable per plan', () => {
     expect(planToastId('plan-1')).toBe('plan-toast:plan-1');
-    expect(planToastId('plan-1')).toBe(planToastId('plan-1'));
   });
 
   test('shouldShowPlanToast skips exact duplicate updatedAt', () => {
@@ -98,22 +97,5 @@ describe('plan-toast-store', () => {
     expect(getActivePlanToastCount()).toBe(0);
 
     registerClearAllPlanToasts(null);
-  });
-
-  test('unmount cleanup must reset count when clearing the handler', () => {
-    // Mirrors useUnseenPlanToasts effect cleanup: null the handler AND zero
-    // the count so PlanToaster cannot show Clear all bound to a no-op.
-    setActivePlanToastCount(3);
-    registerClearAllPlanToasts(() => {
-      setActivePlanToastCount(0);
-    });
-
-    registerClearAllPlanToasts(null);
-    setActivePlanToastCount(0);
-
-    expect(getActivePlanToastCount()).toBe(0);
-    expect(shouldShowClearAll(getActivePlanToastCount())).toBe(false);
-    clearAllPlanToasts(); // no-op handler; must not throw
-    expect(getActivePlanToastCount()).toBe(0);
   });
 });

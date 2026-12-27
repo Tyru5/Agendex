@@ -85,6 +85,20 @@ test('applyPlanFilters ANDs dimensions while ORing agents tags and content match
   expect(result.map((plan) => plan.id)).toEqual(['match-title', 'match-content']);
 });
 
+test('applyPlanFilters skips content on plans outside the selected workspace or agents', () => {
+  const excluded = {
+    ...makePlan({ id: 'excluded', workspace: '/repo/client', agent: 'codex' }),
+    get content(): string {
+      throw new Error('Read content of an excluded plan');
+    },
+  };
+  const match = makePlan({ workspace: '/repo', content: 'Approval gates' });
+  const plans = [excluded, match];
+
+  expect(applyPlanFilters(plans, { workspace: '/repo', q: 'approval' })).toEqual([match]);
+  expect(applyPlanFilters(plans, { agents: ['claude'], q: 'approval' })).toEqual([match]);
+});
+
 test('applyPlanFilters treats empty agents as all agents', () => {
   const plans = [
     makePlan({ id: 'claude', agent: 'claude' }),

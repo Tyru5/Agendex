@@ -1,15 +1,8 @@
-import {
-  AGENT_IDS,
-  type AgentStats,
-  getAgentLabel,
-  planMarkdownComponents,
-  planMarkdownRemarkPlugins,
-  type Plan,
-} from '@agendex/web';
+import { AGENT_IDS, type AgentStats, getAgentLabel, type Plan } from '@agendex/web';
+import { PlanUploadPreview } from '@agendex/web/components/PlanUploadPreview.tsx';
 import { api } from '@convex/_generated/api';
 import { useMutation } from 'convex/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
 import { publishedCloudPlan } from '../lib/owned-plan-read-source.ts';
 
 interface UploadFile {
@@ -349,14 +342,7 @@ export function CloudPlanUploader({
 
         <div className="flex-1 overflow-auto px-8 py-6">
           {previewFile ? (
-            <article className="plan-markdown">
-              <Markdown
-                remarkPlugins={planMarkdownRemarkPlugins}
-                components={planMarkdownComponents}
-              >
-                {previewFile.content}
-              </Markdown>
-            </article>
+            <PlanUploadPreview content={previewFile.content} />
           ) : (
             <div className="h-full flex items-center justify-center text-[13px] text-tertiary">
               Select a file to preview

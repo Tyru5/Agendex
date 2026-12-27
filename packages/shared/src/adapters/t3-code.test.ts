@@ -285,6 +285,37 @@ test('T3 Code indexes proposed plans from the projection database', async () => 
   expect(archived.metadata.branch).toBeUndefined();
 });
 
+test('T3 Code reads metadata only for threads with proposed plans and their projects', async () => {
+  tempRoot = await mkdtemp(join(tmpdir(), 'agendex-t3-code-sparse-'));
+  process.env.T3CODE_HOME = tempRoot;
+  const databasePath = await seedDatabase(join(tempRoot, 'userdata'));
+  const database = new Database(databasePath);
+  // The views throw on malformed JSON if a query reads unrelated metadata.
+  database.exec(`
+    DELETE FROM projection_thread_proposed_plans WHERE thread_id != 'thread-1';
+    DROP TABLE projection_threads;
+    DROP TABLE projection_projects;
+    DROP TABLE projection_thread_sessions;
+    CREATE TABLE metadata (thread_id TEXT PRIMARY KEY, project_id TEXT UNIQUE, data TEXT);
+    INSERT INTO metadata VALUES ('thread-1', 'proj-1', '"related"'), ('other', 'unused', 'invalid');
+    CREATE VIEW projection_threads AS
+      SELECT thread_id, project_id, json_extract(data, '$') AS title, NULL AS deleted_at FROM metadata;
+    CREATE VIEW projection_projects AS
+      SELECT project_id, json_extract(data, '$') AS title, NULL AS deleted_at FROM metadata;
+    CREATE VIEW projection_thread_sessions AS
+      SELECT thread_id, json_extract(data, '$') AS provider_name FROM metadata;
+  `);
+  database.close(true);
+
+  const plans = await t3CodeAdapter.parse(databasePath);
+  expect(plans).toHaveLength(2);
+  expect(plans[0]?.metadata).toMatchObject({
+    threadTitle: 'related',
+    projectTitle: 'related',
+    providerName: 'related',
+  });
+});
+
 test('T3 Code falls back to core columns when optional metadata columns are missing', async () => {
   tempRoot = await mkdtemp(join(tmpdir(), 'agendex-t3-code-minimal-'));
   process.env.T3CODE_HOME = join(tempRoot, 't3home');
