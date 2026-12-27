@@ -1383,7 +1383,17 @@ function useDashboardMain({
     plansComplete,
     watchRelatedPlanLinks,
   ]);
-  const cloudUsage = useQuery(api.cli.getUsage, mode === 'cloud' ? { days: 30 } : 'skip') as
+  const showCloudUsage =
+    mode === 'cloud' &&
+    !isWorkspaceAccessLoading &&
+    canAccessCloud &&
+    backendStatus !== 'checking' &&
+    backendStatus !== 'offline' &&
+    !briefOpen &&
+    !uploading &&
+    !creating &&
+    !selectedPlan;
+  const cloudUsage = useQuery(api.cli.getUsage, showCloudUsage ? { days: 30 } : 'skip') as
     | UsageSummary
     | null
     | undefined;
