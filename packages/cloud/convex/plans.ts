@@ -4,7 +4,7 @@ import { ConvexError, v, type Infer } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import { type MutationCtx, type QueryCtx, mutation, query } from './_generated/server';
 import { authComponent } from './auth';
-import { requireSubscription } from './entitlements';
+import { requireSubscriptionForUserId } from './entitlements';
 import { deletePlanRelatedData } from './planDeletion';
 import { refreshFilePlanMentions } from './filePlanMentionIndex';
 import { approximatePlanBytes } from './ownerPlanScan';
@@ -55,7 +55,7 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
   const user = await authComponent.getAuthUser(ctx);
   if (!user) throw new ConvexError('Unauthenticated');
 
-  await requireSubscription(ctx);
+  await requireSubscriptionForUserId(ctx, user._id);
 
   const ownerId = user._id;
   const now = Date.now();
@@ -395,7 +395,7 @@ export const renamePlan = mutation({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     const plan = await ctx.db.get(args.planId);
     if (!plan) {
@@ -458,7 +458,7 @@ export const updatePlanContent = mutation({
       throw new ConvexError('Unauthenticated');
     }
 
-    await requireSubscription(ctx);
+    await requireSubscriptionForUserId(ctx, user._id);
 
     const plan = await ctx.db.get(args.planId);
     if (!plan) {
