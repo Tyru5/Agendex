@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -21,22 +21,45 @@ type StoreMutationResult<T> = {
 
 let mutationQueue: Promise<void> = Promise.resolve();
 
+// Keep at most one parsed snapshot. Larger files still work, but aren't retained.
+const MAX_CACHED_STORE_BYTES = 16 * 1024 * 1024;
+let readCache: { key: string; store: AnnotationStoreFile } | undefined;
+
 function storePath(): string {
   return join(getConfigDir(), 'plan-annotations.json');
 }
 
-async function loadStore(): Promise<AnnotationStoreFile> {
-  const path = storePath();
-  if (!existsSync(path)) return { version: 1, annotationsByPlanId: {} };
+function storeKey(path: string): string | undefined {
+  const file = statSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!file) return undefined;
+  // Atomic replacements can preserve size and modification time.
+  return `${path}\0${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
+}
 
+async function loadStore(mode: 'read' | 'mutate'): Promise<AnnotationStoreFile> {
+  const path = storePath();
   try {
+    const key = storeKey(path);
+    if (mode === 'read' && key && readCache?.key === key) return readCache.store;
+    readCache = undefined;
+    if (!key) return { version: 1, annotationsByPlanId: {} };
+
     const raw = await readFile(path, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<AnnotationStoreFile>;
-    return {
+    const store: AnnotationStoreFile = {
       version: 1,
       annotationsByPlanId: parsed.annotationsByPlanId ?? {},
     };
+    if (
+      mode === 'read' &&
+      Buffer.byteLength(raw) <= MAX_CACHED_STORE_BYTES &&
+      key === storeKey(path)
+    ) {
+      readCache = { key, store };
+    }
+    return store;
   } catch {
+    readCache = undefined;
     return { version: 1, annotationsByPlanId: {} };
   }
 }
@@ -53,7 +76,7 @@ async function mutateStore<T>(
   mutate: (store: AnnotationStoreFile) => StoreMutationResult<T> | Promise<StoreMutationResult<T>>,
 ): Promise<T> {
   const run = mutationQueue.then(async () => {
-    const store = await loadStore();
+    const store = await loadStore('mutate');
     const result = await mutate(store);
     if (result.changed) await saveStore(store);
     return result.value;
@@ -66,13 +89,11 @@ async function mutateStore<T>(
   return run;
 }
 
-async function readStore<T>(read: (store: AnnotationStoreFile) => T): Promise<T> {
-  await mutationQueue;
-  return read(await loadStore());
-}
-
 export async function listPlanAnnotations(planId: string): Promise<PlanAnnotationRecord[]> {
-  return readStore((store) => store.annotationsByPlanId[planId] ?? []);
+  await mutationQueue;
+  const store = await loadStore('read');
+  const annotations = store.annotationsByPlanId[planId];
+  return Array.isArray(annotations) ? structuredClone(annotations) : [];
 }
 
 export async function createPlanAnnotation(
