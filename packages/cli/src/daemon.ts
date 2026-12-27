@@ -29,6 +29,7 @@ import {
   refreshCurrentDaemonToken,
   reportPlannotatorWriteback,
   type SyncPlanPayload,
+  type SyncPlanResult,
   sendHeartbeat,
   sendShutdown,
   syncPlan,
@@ -156,6 +157,32 @@ export function buildEndedPlannotatorPayload(payload: SyncPlanPayload): SyncPlan
       },
     },
   };
+}
+
+/** A watcher or rescan can queue the same edit while its upload is in flight. */
+export function coalesceSyncSuccess(
+  payload: SyncPlanPayload,
+  result: SyncPlanResult,
+  sequenceOf: (payload: SyncPlanPayload) => number,
+  adjacentQueue?: SyncPlanPayload[],
+) {
+  let sequence = sequenceOf(payload);
+  const next = adjacentQueue?.[0];
+  if (
+    next?.localPlanId === payload.localPlanId &&
+    result.ok &&
+    !result.stale &&
+    !result.skippedLowValue &&
+    !result.deleted &&
+    payload.agent !== 'plannotator' &&
+    payload.metadata?.plannotator === undefined &&
+    // The cache hash deliberately ignores Git branch and commit. The wire body doesn't.
+    JSON.stringify(next) === JSON.stringify(payload)
+  ) {
+    adjacentQueue?.shift();
+    sequence = Math.max(sequence, sequenceOf(next));
+  }
+  return { updatedAt: payload.updatedAt, sequence };
 }
 
 export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
@@ -358,10 +385,14 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
           }
           syncCache[payload.localPlanId] = computePayloadHash(payload);
           retryAttemptByPlanId.delete(payload.localPlanId);
-          lastSyncedOrder.set(payload.localPlanId, {
-            updatedAt: payload.updatedAt,
-            sequence: payloadOrder.sequenceOf(payload),
-          });
+          const adjacentQueue =
+            batchIndex === batch.length - 1 && responseScope === syncCacheScope
+              ? syncQueue
+              : undefined;
+          lastSyncedOrder.set(
+            payload.localPlanId,
+            coalesceSyncSuccess(payload, result, payloadOrder.sequenceOf, adjacentQueue),
+          );
         }
       }
     } catch (err) {
