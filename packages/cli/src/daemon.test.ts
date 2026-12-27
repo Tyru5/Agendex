@@ -1,8 +1,12 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import type { SyncPlanPayload } from './api.ts';
 import { createSyncPayloadOrder } from './daemon-sync.ts';
 import {
   buildEndedPlannotatorPayload,
+  canSkipPlannotatorSweep,
   coalesceSyncSuccess,
   isLivePlannotatorPayload,
 } from './daemon.ts';
@@ -79,6 +83,36 @@ test('isLivePlannotatorPayload only matches writeback-capable live sessions', ()
 
   // No Plannotator metadata at all.
   expect(isLivePlannotatorPayload(payload())).toBe(false);
+});
+
+test('skip only idle sweeps with a timely safety scan and no session entries', async () => {
+  const original = process.env.AGENDEX_PLANNOTATOR_DIR;
+  const root = mkdtempSync(join(tmpdir(), 'agendex-sweep-'));
+  const sessions = join(root, 'sessions');
+  process.env.AGENDEX_PLANNOTATOR_DIR = root;
+  try {
+    expect(await canSkipPlannotatorSweep(60_000, 0, [])).toBe(true);
+    mkdirSync(sessions);
+    expect(await canSkipPlannotatorSweep(30_000, 0, [{ metadata: {} }])).toBe(true);
+    expect(await canSkipPlannotatorSweep(0, 0, [])).toBe(false);
+    expect(await canSkipPlannotatorSweep(60_001, 0, [])).toBe(false);
+
+    // A poll can remove a session from the index before its ended patch is queued.
+    expect(await canSkipPlannotatorSweep(60_000, 1, [])).toBe(false);
+    const metadata = { plannotator: { kind: 'live-session', writebackCapable: true } };
+    expect(await canSkipPlannotatorSweep(60_000, 0, [{ metadata }])).toBe(false);
+
+    // A first session can appear in a previously unwatched directory.
+    writeFileSync(join(sessions, 'new.json'), '{}');
+    expect(await canSkipPlannotatorSweep(60_000, 0, [])).toBe(false);
+    rmSync(sessions, { recursive: true });
+    writeFileSync(sessions, 'not a directory');
+    expect(await canSkipPlannotatorSweep(60_000, 0, [])).toBe(false);
+  } finally {
+    if (original === undefined) delete process.env.AGENDEX_PLANNOTATOR_DIR;
+    else process.env.AGENDEX_PLANNOTATOR_DIR = original;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('buildEndedPlannotatorPayload flips liveness while preserving identity and content', () => {
