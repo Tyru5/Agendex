@@ -1,5 +1,5 @@
 import { ConvexError, v } from 'convex/values';
-import type { Id } from './_generated/dataModel';
+import type { Doc, Id } from './_generated/dataModel';
 import { type MutationCtx, mutation, query } from './_generated/server';
 import { authComponent } from './auth';
 import { planPreferenceValidator } from './validators';
@@ -147,6 +147,9 @@ export const markUnseen = mutation({
   },
 });
 
+// Cap the extra index queries for small selections; large batches use one owner scan.
+const MAX_PLAN_LOOKUPS = 10;
+
 export const markManySeen = mutation({
   args: { planIds: v.array(v.id('plans')) },
   returns: v.null(),
@@ -157,18 +160,27 @@ export const markManySeen = mutation({
     if (args.planIds.length === 0) return null;
 
     const uniquePlanIds = [...new Set(args.planIds)];
+    const preferences = ctx.db.query('planPreferences');
     const [plans, existingPreferences] = await Promise.all([
       Promise.all(uniquePlanIds.map((planId) => getOwnedPlanOrThrow(ctx, user._id, planId))),
-      ctx.db
-        .query('planPreferences')
-        .withIndex('by_owner', (q) => q.eq('ownerId', user._id))
-        .collect(),
+      uniquePlanIds.length <= MAX_PLAN_LOOKUPS
+        ? Promise.all(
+            uniquePlanIds.map((planId) =>
+              preferences
+                .withIndex('by_owner_plan', (q) => q.eq('ownerId', user._id).eq('planId', planId))
+                // Match the last row in the ascending owner scan for legacy duplicates.
+                .order('desc')
+                .first(),
+            ),
+          )
+        : preferences.withIndex('by_owner', (q) => q.eq('ownerId', user._id)).collect(),
     ]);
 
     const plansById = new Map(uniquePlanIds.map((planId, index) => [planId, plans[index]]));
-    const preferencesByPlanId = new Map(
-      existingPreferences.map((preference) => [preference.planId, preference]),
-    );
+    const preferencesByPlanId = new Map<Id<'plans'>, Doc<'planPreferences'>>();
+    for (const preference of existingPreferences) {
+      if (preference) preferencesByPlanId.set(preference.planId, preference);
+    }
 
     for (const planId of uniquePlanIds) {
       const plan = plansById.get(planId);
