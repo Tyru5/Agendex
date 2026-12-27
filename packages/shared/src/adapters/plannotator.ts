@@ -449,7 +449,7 @@ async function parseLiveSession(filePath: string): Promise<Plan[]> {
   }
 }
 
-function getPlannotatorMetadata(plan: Plan): PlannotatorMetadata | undefined {
+export function getPlannotatorMetadata(plan: Plan): PlannotatorMetadata | undefined {
   const metadata = plan.metadata.plannotator;
   if (!isRecord(metadata)) return undefined;
   return metadata as unknown as PlannotatorMetadata;

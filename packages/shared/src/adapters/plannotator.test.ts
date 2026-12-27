@@ -8,6 +8,7 @@ import {
   getAll,
   refreshLivePlannotatorSessions,
   requestChanges,
+  rescanFile,
   scan,
   setOnPlansChanged,
 } from '../services/plan-service.ts';
@@ -253,16 +254,7 @@ test('live polling refreshes session JSON, not source plans, without notifying t
   expect(notifications).toBe(0);
 });
 
-test('a slow live poll cannot resurrect a session removed during a full scan', async () => {
-  const home = await useTempHome();
-  const { url } = await startPlannotatorTestServer();
-  const sessions = join(home, '.plannotator', 'sessions');
-  const file = join(sessions, 'session.json');
-  await mkdir(sessions, { recursive: true });
-  await writeFile(file, JSON.stringify({ pid: process.pid, url }));
-  setActiveAdapters([plannotatorAdapter]);
-  await scan();
-
+async function pauseSessionRead(file: string, run = refreshLivePlannotatorSessions) {
   const read = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   setActiveAdapters([
@@ -270,19 +262,91 @@ test('a slow live poll cannot resurrect a session removed during a full scan', a
       ...plannotatorAdapter,
       async parse(path) {
         const plans = await plannotatorAdapter.parse(path);
-        read.resolve();
-        await release.promise;
+        if (path === file) {
+          read.resolve();
+          await release.promise;
+        }
         return plans;
       },
     },
   ]);
-  const poll = refreshLivePlannotatorSessions();
+  const pending = run();
   await read.promise;
-  await rm(file);
+  setActiveAdapters([plannotatorAdapter]);
+  return () => {
+    release.resolve();
+    return pending;
+  };
+}
+
+test('slow session reads cannot resurrect a session after a scan or poll removes it', async () => {
+  const home = await useTempHome();
+  const { url } = await startPlannotatorTestServer();
+  const sessions = join(home, '.plannotator', 'sessions');
+  const file = join(sessions, 'session.json');
+  await mkdir(sessions, { recursive: true });
+  setActiveAdapters([plannotatorAdapter]);
+
+  const watcher = () => rescanFile(file);
+  for (const [read, remove] of [
+    [refreshLivePlannotatorSessions, scan],
+    [watcher, scan],
+    [watcher, refreshLivePlannotatorSessions],
+  ] as const) {
+    await writeFile(file, JSON.stringify({ pid: process.pid, url }));
+    await scan();
+    const finish = await pauseSessionRead(file, read);
+    await rm(file);
+    await remove();
+    expect(await finish()).toEqual([]);
+    expect(getAll()).toEqual([]);
+  }
+});
+
+test('watcher changes supersede only their own session, even during recovery', async () => {
+  const home = await useTempHome();
+  const { url } = await startPlannotatorTestServer();
+  const sessions = join(home, '.plannotator', 'sessions');
+  const watched = join(sessions, 'watched.json');
+  const peer = join(sessions, 'peer.json');
+  const session = (reviewId: string, label: string) =>
+    JSON.stringify({ pid: process.pid, url, reviewId, label });
+  await mkdir(sessions, { recursive: true });
+  await writeFile(watched, session('a', 'original'));
+  await writeFile(peer, session('b', 'original'));
+  setActiveAdapters([plannotatorAdapter]);
   await scan();
-  release.resolve();
-  expect(await poll).toEqual([]);
-  expect(getAll()).toEqual([]);
+  expect(getAll()).toHaveLength(2);
+
+  await writeFile(peer, session('b', 'polled'));
+  const finish = await pauseSessionRead(watched);
+  await writeFile(watched, session('a', 'watcher'));
+  await rescanFile(watched);
+  expect(await finish()).toMatchObject([
+    { filePath: peer, metadata: { plannotator: { label: 'polled' } } },
+  ]);
+  expect(getAll().find((p) => p.filePath === watched)?.metadata.plannotator).toMatchObject({
+    label: 'watcher',
+  });
+
+  // A watcher can also be the slower reader. It must not roll back a newer poll.
+  const finishWatcher = await pauseSessionRead(watched, () => rescanFile(watched));
+  await writeFile(watched, session('a', 'last edit'));
+  await refreshLivePlannotatorSessions();
+  expect(await finishWatcher()).toEqual([]);
+  expect(getAll().find((p) => p.filePath === watched)?.metadata.plannotator).toMatchObject({
+    label: 'last edit',
+  });
+
+  // A previously absent session has no store entry to compare against on removal.
+  await rm(watched);
+  await rescanFile(watched);
+  await writeFile(watched, session('a', 'back'));
+  const recover = await pauseSessionRead(watched);
+  await rm(watched);
+  await rescanFile(watched);
+  expect((await recover()).map((plan) => plan.filePath)).toEqual([peer]);
+  expect(getAll().map((plan) => plan.filePath)).toEqual([peer]);
 });
 
 test('uses source plan path as a stable live-session identity across restarts', async () => {

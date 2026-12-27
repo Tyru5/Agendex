@@ -3,7 +3,11 @@ import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promis
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { errorCode, isMissingSourceError } from '../adapters/adapter-utils.ts';
 import { getParseCacheDependencies } from '../adapters/parse-cache.ts';
-import { getSessionsDir, isLivePlannotatorMetadata } from '../adapters/plannotator.ts';
+import {
+  getPlannotatorMetadata,
+  getSessionsDir,
+  isLivePlannotatorMetadata,
+} from '../adapters/plannotator.ts';
 import { getActiveAdapters } from '../adapters/registry.ts';
 import { CURRENT_CONFIG_VERSION, getConfigDir, loadConfig, updateConfig } from '../config.ts';
 import { getHomeDir } from '../home-dir.ts';
@@ -597,6 +601,10 @@ export interface ScanOptions {
 let scanInFlight = false;
 const rescannedDuringScan = new Set<string>();
 
+// A loopback request can outlast a newer watcher or poll read. Only the most
+// recent reader of each session JSON may publish, including after deletion.
+const sessionReads = new Map<string, symbol>();
+
 async function scanAdapterSource(
   context: ScanContext,
   adapter: AgentAdapter,
@@ -637,19 +645,49 @@ export async function refreshLivePlannotatorSessions(): Promise<Plan[]> {
     nextCache: new Map(),
     overrides: loadValueOverrides(),
   };
-  for (const file of await walkDir(dir)) {
-    if (activeScan || store !== index) return [];
-    if (adapter.matches(file, dir)) await scanAdapterSource(context, adapter, file, dir);
+  const poll = Symbol();
+  // Claim known paths before listing: a missing file also supersedes an older read.
+  const paths = new Set<string>();
+  for (const plan of previous.values()) {
+    const path = getPlannotatorMetadata(plan)?.sessionPath;
+    if (path) paths.add(resolve(path));
   }
+  for (const path of paths) sessionReads.set(path, poll);
+  try {
+    for (const file of await walkDir(dir)) {
+      if (activeScan || store !== index) return [];
+      if (!adapter.matches(file, dir)) continue;
+      const path = resolve(file);
+      if (!paths.has(path)) {
+        paths.add(path);
+        sessionReads.set(path, poll);
+      }
+      if (sessionReads.get(path) !== poll) continue;
+      await scanAdapterSource(context, adapter, file, dir);
+    }
 
-  // A slow loopback response must not undo a newer full scan or watcher edit.
-  if (activeScan || store !== index) return [];
-  for (const id of new Set([...previous.keys(), ...context.next.keys()])) {
-    if (store.get(id) !== previous.get(id)) return [];
+    // A full scan replaces the index. Watcher edits only supersede their own
+    // sessions, so a busy session cannot starve an unrelated one.
+    if (activeScan || store !== index) return [];
+    const refreshed: Plan[] = [];
+    for (const [id, candidate] of new Map([...previous, ...context.next])) {
+      if (store.get(id) !== previous.get(id)) continue;
+      const path = getPlannotatorMetadata(candidate)?.sessionPath;
+      if (!path || sessionReads.get(resolve(path)) !== poll) continue;
+      const plan = context.next.get(id);
+      if (!plan) {
+        store.delete(id);
+        continue;
+      }
+      store.set(id, plan);
+      refreshed.push(plan);
+    }
+    return refreshed;
+  } finally {
+    for (const path of paths) {
+      if (sessionReads.get(path) === poll) sessionReads.delete(path);
+    }
   }
-  for (const id of previous.keys()) store.delete(id);
-  for (const [id, plan] of context.next) store.set(id, plan);
-  return [...context.next.values()];
 }
 
 async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
@@ -713,6 +751,9 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
     await scanCustomPlanDirs(coveredPaths, context);
 
     store = context.next;
+    // Older session reads target the old index. Watcher changes during this
+    // traversal are replayed below, against the replacement index.
+    sessionReads.clear();
     parseCache = context.nextCache;
     localValueOverrides = context.overrides;
     replay = [...rescannedDuringScan];
@@ -1081,14 +1122,20 @@ export async function rescanFile(filePath: string) {
     const sourcePath = adapter.getSourcePath?.(filePath) ?? filePath;
     const belongs = (plan: Plan) => planBelongsToAdapter(plan, adapter);
     parseCache.delete(resolve(sourcePath));
+    const read =
+      adapter.agent === 'plannotator' && normalized.endsWith('.json') ? Symbol() : undefined;
+    if (read) sessionReads.set(normalized, read);
     let rawPlans: Plan[];
     try {
       rawPlans = await adapter.parse(sourcePath, scanRoot);
+      if (read && sessionReads.get(normalized) !== read) return [];
       clearSourceFailure(sourcePath);
     } catch (err) {
       // The owning adapter could not read the source: keep what it had.
       reportSourceFailure(sourcePath, err);
       return [];
+    } finally {
+      if (read && sessionReads.get(normalized) === read) sessionReads.delete(normalized);
     }
     if (rawPlans.length === 0) {
       removedPlans.push(...removePlansForPath(sourcePath, belongs));
