@@ -51,7 +51,7 @@
     "lint:fix": "oxlint --fix",
     "check": "bun run fmt:check && bun run lint",
     "check:fix": "bun run fmt && bun run lint:fix",
-    "typecheck": "for p in shared app web cloud cli desktop; do echo \"tsc packages/$p\" && (cd packages/$p && tsc --noEmit -p .) || exit 1; done && echo 'tsc packages/cloud/convex' && tsc --noEmit -p packages/cloud/convex",
+    "typecheck": "for p in shared app web cloud cli desktop cloud/convex; do echo \"tsc packages/$p\" && tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/$p.tsbuildinfo -p packages/$p || exit 1; done",
     "test": "env -u npm_config_user_agent -u npm_execpath bun test </dev/null && bun run --cwd packages/cloud test:convex",
     "pack:cli:dry-run": "npm pack --dry-run ./packages/cli/.release",
     "smoke:cli:release": "node ./packages/cli/scripts/pack-and-smoke.mjs",
