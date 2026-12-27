@@ -514,6 +514,37 @@ test('folds two accumulated groups when a later row bridges them', async () => {
   expect(code).toBe(1);
 });
 
+test('keeps the earliest slot when a fresh duplicate follows two group folds', async () => {
+  writeLoggedInConfig();
+  const cap = newCapture();
+  const first = [
+    sampleMatch({ id: 'a', dedupeKeys: ['exact:a'] }),
+    sampleMatch({ id: 'other' }),
+    sampleMatch({ id: 'b', dedupeKeys: ['sync:b', 'exact:b'] }),
+    sampleMatch({ id: 'c', dedupeKeys: ['sync:c', 'exact:c'] }),
+  ];
+  const second = [
+    sampleMatch({ id: 'cb', dedupeKeys: ['sync:c', 'exact:b'] }),
+    sampleMatch({ id: 'ba', dedupeKeys: ['sync:b', 'exact:a'] }),
+    sampleMatch({ id: 'fresh', dedupeKeys: ['exact:c'], updatedAt: '2026-08-04T00:00:00Z' }),
+  ];
+  let ids: string[] = [];
+  await runBrowse(
+    ['browse'],
+    makeDeps(cap, {
+      list: ({ cursor }) =>
+        cursor
+          ? { kind: 'ok', plans: second, continueCursor: null, isDone: true }
+          : { kind: 'ok', plans: first, continueCursor: 'page-2', isDone: false },
+      promptSelectPlan: async (matches) => {
+        ids = matches.map((match) => match.id);
+        return null;
+      },
+    }),
+  );
+  expect(ids).toEqual(['fresh', 'other']);
+});
+
 test('breaks equal-updatedAt duplicate ties by createdAt like the server', async () => {
   writeLoggedInConfig();
   const cap = newCapture();
