@@ -68,14 +68,24 @@ async function mutate<T>(directory: string, apply: (store: Store) => T): Promise
     const result = apply(store);
     const sorted = Object.entries(store.entries).sort((a, b) => b[1].readAt - a[1].readAt);
     store.entries = Object.fromEntries(sorted.slice(0, MAX_READ_SNAPSHOTS));
-    while (Buffer.byteLength(JSON.stringify(store)) > MAX_READ_STORE_BYTES) {
-      const oldest = Object.keys(store.entries).pop();
-      if (!oldest) break;
-      delete store.entries[oldest];
+    let serialized = JSON.stringify(store);
+    let bytes = Buffer.byteLength(serialized);
+    if (bytes > MAX_READ_STORE_BYTES) {
+      const entries = Object.entries(store.entries);
+      while (bytes > MAX_READ_STORE_BYTES) {
+        const oldest = entries.pop();
+        if (!oldest) break;
+        const [key, entry] = oldest;
+        // Count the escaped property without its braces, plus the preceding comma if present.
+        const propertyBytes = Buffer.byteLength(JSON.stringify({ [key]: entry })) - 2;
+        bytes -= propertyBytes + (entries.length ? 1 : 0);
+        delete store.entries[key];
+      }
+      serialized = JSON.stringify(store);
     }
     const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
     try {
-      await writeFile(temporary, JSON.stringify(store), { encoding: 'utf8', mode: 0o600 });
+      await writeFile(temporary, serialized, { encoding: 'utf8', mode: 0o600 });
       await rename(temporary, path);
     } finally {
       await unlink(temporary).catch(() => {});
