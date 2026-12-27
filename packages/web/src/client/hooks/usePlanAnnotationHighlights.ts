@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useEffectEvent, type RefObject } from 'react';
 import type { PlanAnnotationRecord } from '../lib/annotations.ts';
 
 const SKIP_TAGS = new Set(['CODE', 'PRE', 'SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT', 'MARK']);
@@ -144,6 +144,8 @@ export function usePlanAnnotationHighlights({
   onSelectAnnotation?: (id: string | null) => void;
   contentKey?: string;
 }) {
+  const selectAnnotation = useEffectEvent((id: string | null) => onSelectAnnotation?.(id));
+
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -152,19 +154,13 @@ export function usePlanAnnotationHighlights({
     for (const annotation of annotations) {
       if (annotation.status === 'resolved') continue;
       highlightFirstQuote(root, annotation);
-      if (annotation.id === selectedAnnotationId) {
-        const mark = root.querySelector<HTMLElement>(
-          `mark[data-agendex-annotation-id="${CSS.escape(annotation.id)}"]`,
-        );
-        mark?.classList.add('plan-annotation-mark--selected');
-      }
     }
 
     function handleClick(event: MouseEvent) {
       const target = event.target instanceof Element ? event.target : null;
       const mark = target?.closest<HTMLElement>('mark[data-agendex-annotation-id]');
       if (!mark) return;
-      onSelectAnnotation?.(mark.dataset.agendexAnnotationId ?? null);
+      selectAnnotation(mark.dataset.agendexAnnotationId ?? null);
     }
 
     function handleKeyDown(event: KeyboardEvent) {
@@ -173,7 +169,7 @@ export function usePlanAnnotationHighlights({
       const mark = target?.closest<HTMLElement>('mark[data-agendex-annotation-id]');
       if (!mark) return;
       event.preventDefault();
-      onSelectAnnotation?.(mark.dataset.agendexAnnotationId ?? null);
+      selectAnnotation(mark.dataset.agendexAnnotationId ?? null);
     }
 
     root.addEventListener('click', handleClick);
@@ -184,5 +180,16 @@ export function usePlanAnnotationHighlights({
       root.removeEventListener('keydown', handleKeyDown);
       unwrapExistingMarks(root);
     };
-  }, [annotations, contentKey, onSelectAnnotation, rootRef, selectedAnnotationId]);
+  }, [annotations, contentKey, rootRef]);
+
+  // Reapply selection after marks are rebuilt, but keep focused marks intact on selection changes.
+  useEffect(() => {
+    if (selectedAnnotationId == null) return;
+    const mark = rootRef.current?.querySelector<HTMLElement>(
+      `mark[data-agendex-annotation-id="${CSS.escape(selectedAnnotationId)}"]`,
+    );
+    if (!mark) return;
+    mark.classList.add('plan-annotation-mark--selected');
+    return () => mark.classList.remove('plan-annotation-mark--selected');
+  }, [annotations, contentKey, rootRef, selectedAnnotationId]);
 }
