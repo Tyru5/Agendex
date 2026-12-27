@@ -285,8 +285,27 @@ export function diffLineWords(
     sharedWordChars = text.replace(/\s+/g, '').length;
   }
 
-  const n = aTokens.length;
-  const m = bTokens.length;
+  // A shared suffix adds its length to every LCS score in the remaining
+  // rectangle, preserving ties. Only trim it if neither side can match its
+  // first token early. Keep a leading space in the table since it often repeats.
+  let n = aTokens.length;
+  let m = bTokens.length;
+  while (n > 0 && m > 0 && aTokens[n - 1] === bTokens[m - 1]) {
+    n--;
+    m--;
+  }
+  if (n < aTokens.length && /^\s+$/.test(aTokens[n] ?? '')) {
+    n++;
+    m++;
+  }
+  if (n < aTokens.length) {
+    const first = aTokens[n] ?? '';
+    if (aTokens.indexOf(first) !== n || bTokens.indexOf(first) !== m) {
+      n = aTokens.length;
+      m = bTokens.length;
+    }
+  }
+
   const width = m + 1;
   const table = new Uint32Array((n + 1) * width);
   for (let i = n - 1; i >= 0; i--) {
@@ -324,6 +343,12 @@ export function diffLineWords(
   while (j < m) {
     addedSegments.push({ type: 'add', text: bTokens[j] ?? '' });
     j++;
+  }
+  if (n < aTokens.length) {
+    const text = aTokens.slice(n).join('');
+    removedSegments.push({ type: 'same', text });
+    addedSegments.push({ type: 'same', text });
+    sharedWordChars += text.replace(/\s+/g, '').length;
   }
 
   const wordChars = Math.max(removed.replace(/\s+/g, '').length, added.replace(/\s+/g, '').length);
