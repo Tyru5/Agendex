@@ -34,7 +34,6 @@ jobs:
 
   preflight:
     name: Preflight
-    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -125,7 +124,7 @@ jobs:
 
   build-macos:
     name: Build macOS (signed)
-    needs: preflight
+    needs: [ci, preflight]
     if: needs.preflight.outputs.build_macos == 'true'
     runs-on: macos-latest
     # Generous limit: Apple notarization can stall for an hour+ during queue backlogs.
@@ -266,12 +265,13 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-macos
+          compression-level: 0
           path: release-publish/*
           if-no-files-found: error
 
   build-windows:
     name: Build Windows x64
-    needs: preflight
+    needs: [ci, preflight]
     if: needs.preflight.outputs.build_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
@@ -389,6 +389,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-windows-x64
+          compression-level: 0
           path: release-publish/*
           if-no-files-found: error
 
