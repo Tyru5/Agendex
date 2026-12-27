@@ -1,7 +1,10 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import * as fs from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
+import { ohMyOpencodeAdapter } from '../adapters/oh-my-opencode.ts';
 import { getActiveAdapters, setActiveAdapters } from '../adapters/registry.ts';
 import { getConfigDir, loadConfig, saveConfig } from '../config.ts';
 import { hashPath } from '../hash.ts';
@@ -27,6 +30,7 @@ const originalEnv: Record<string, string | undefined> = {
   USERPROFILE: process.env.USERPROFILE,
   HOMEDRIVE: process.env.HOMEDRIVE,
   HOMEPATH: process.env.HOMEPATH,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME,
 };
 
 let tempHome: string | undefined;
@@ -47,6 +51,7 @@ afterEach(async () => {
   restoreEnv('USERPROFILE');
   restoreEnv('HOMEDRIVE');
   restoreEnv('HOMEPATH');
+  restoreEnv('XDG_DATA_HOME');
 
   if (tempHome) {
     await rm(tempHome, { recursive: true, force: true });
@@ -236,6 +241,65 @@ test('discovers documented project-local plan markers', async () => {
       agent,
     });
   }
+});
+
+async function setupSisyphus(projectPath: string) {
+  const home = await useTempHome('agendex-sisyphus-');
+  process.chdir(home);
+  const data = join(home, '.data');
+  process.env.XDG_DATA_HOME = data;
+  const project = join(data, 'opencode', 'storage', 'session', projectPath);
+  const workspace = join(home, '.workspace');
+  const plansDir = join(workspace, '.sisyphus', 'plans');
+  const plan = join(plansDir, 'task.md');
+  await mkdir(project, { recursive: true });
+  await mkdir(plansDir, { recursive: true });
+  await writeFile(plan, '# Plan: First');
+  const sessions = ['a', 'b', 'c'].map((id) => join(project, `${id}.json`));
+  for (const path of sessions) {
+    await writeFile(path, JSON.stringify({ id: path, directory: workspace }));
+  }
+  setActiveAdapters([ohMyOpencodeAdapter]);
+  return { project, plansDir, plan, sessions };
+}
+
+test('Sisyphus scans share workspace reads but watcher events parse their own session', async () => {
+  const { plan, sessions } = await setupSisyphus('project');
+  const discovery = spyOn(fs, 'readFileSync');
+  const reads = spyOn(fsp, 'readFile');
+  try {
+    await scan();
+    expect(getAll()).toMatchObject([{ title: 'First', metadata: { source: 'plan-file' } }]);
+    expect(reads.mock.calls.filter(([file]) => file === plan).length).toBeLessThanOrEqual(2);
+    const jsonReads = discovery.mock.calls.filter(([file]) => sessions.includes(String(file)));
+    expect(jsonReads).toHaveLength(sessions.length);
+  } finally {
+    reads.mockRestore();
+    discovery.mockRestore();
+  }
+
+  await writeFile(plan, '# Plan: Edited');
+  for (const path of sessions) {
+    expect(await rescanFile(path)).toMatchObject([
+      { title: 'Edited', metadata: { source: 'session-index', sessionId: path } },
+    ]);
+  }
+  await scan();
+  expect(getAll()).toMatchObject([{ title: 'Edited', metadata: { source: 'plan-file' } }]);
+});
+
+test('Sisyphus keeps session-only plans when direct discovery misses nested sessions', async () => {
+  const { project, plansDir } = await setupSisyphus(join('project', 'sub'));
+  expect(ohMyOpencodeAdapter.getSearchPaths()).not.toContain(plansDir);
+  const order = await fsp.readdir(project, { withFileTypes: true });
+  const sessionId = order.map((entry) => join(project, entry.name)).at(-1);
+  await scan();
+  expect(getAll()).toMatchObject([
+    { title: 'First', metadata: { source: 'session-index', sessionId } },
+  ]);
+  await rm(plansDir, { recursive: true });
+  await scan();
+  expect(getAll()).toEqual([]);
 });
 
 test('scan keeps adapter-parsed plans when a custom dir overlaps a discovered project dir', async () => {
