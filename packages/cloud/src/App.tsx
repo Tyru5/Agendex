@@ -123,6 +123,7 @@ import { useSyncIndicator } from './hooks/useSyncIndicator.ts';
 import { useWorkspaceAccess } from './hooks/useWorkspaceAccess.ts';
 import { buildDashboardTourSteps } from './tour.ts';
 import { normalizeLocalDevUrl } from './lib/auth-client.ts';
+import { sortCloudPlans } from './lib/cloud-plan-sort.ts';
 import { findCloudCustomPlanSource, isConfiguredPlanSourcePath } from './lib/cloud-plan-sources.ts';
 import { planTagMembershipsById } from './lib/plan-tag-memberships.ts';
 import {
@@ -484,11 +485,7 @@ function useDashboardData(
     if (collectionOrder) {
       result = sortPlansByIdOrder(result, collectionOrder.planIds);
     } else if (mode === 'cloud') {
-      result = result.toSorted((a, b) => {
-        if (sortBy === 'title') return a.title.localeCompare(b.title);
-        const field = sortBy === 'createdAt' ? 'createdAt' : 'updatedAt';
-        return new Date(b[field]).getTime() - new Date(a[field]).getTime();
-      });
+      result = sortCloudPlans(result, sortBy);
     }
     return result;
   }, [
