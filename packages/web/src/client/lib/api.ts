@@ -277,11 +277,10 @@ export const api = {
   getAgents: () => get<AgentStats[]>('/agents'),
 
   getUsage: (days?: number, refresh?: boolean) => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ summary: '1' });
     if (days) params.set('days', String(days));
     if (refresh) params.set('refresh', '1');
-    const query = params.toString();
-    return request<UsageSummary>(`/usage${query ? `?${query}` : ''}`);
+    return request<UsageSummary>(`/usage?${params}`);
   },
 
   getHiddenPlans: (cursor?: string) =>

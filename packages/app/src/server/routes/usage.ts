@@ -16,8 +16,15 @@ usage.get('/usage', async (c) => {
     : DEFAULT_USAGE_DAYS;
   const refresh = c.req.query('refresh') === '1';
 
+  // Keep cloud sync data in the shared scan and cache, not in dashboard responses.
+  const respond = (summary: UsageSummary) => {
+    if (c.req.query('summary') !== '1') return c.json(summary);
+    const { dedupeKeys: _dedupeKeys, events: _events, ...visible } = summary;
+    return c.json(visible);
+  };
+
   if (!refresh && cached && cached.days === days && Date.now() - cached.at < SUMMARY_TTL_MS) {
-    return c.json(cached.summary);
+    return respond(cached.summary);
   }
 
   // Collapse concurrent scans of the same window into one.
@@ -35,7 +42,7 @@ usage.get('/usage', async (c) => {
   }
 
   try {
-    return c.json(await scan);
+    return respond(await scan);
   } catch (error) {
     console.error('[agendex] usage scan failed:', error);
     return c.json({ error: 'usage scan failed' }, 500);
