@@ -110,6 +110,9 @@ test('owner assigns workspace reviewers and each participant gets only their own
   });
   expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toHaveLength(2);
   await t.run((ctx) => ctx.db.patch(ids[0], { workspaceOwnerId: 'elsewhere' }));
+  asUser('owner');
+  const sent = await t.query(api.teamReviews.inbox, { direction: 'sent', paginationOpts });
+  expect(sent.page).toMatchObject([{ id: ids[1], status: 'pending', canCancel: true }]);
   for (const userId of ['owner', 'alice', 'bob']) {
     asUser(userId);
     expect((await t.query(api.teamReviews.forPlan, { planId, paginationOpts })).page).toEqual([

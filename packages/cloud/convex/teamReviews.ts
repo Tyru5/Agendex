@@ -111,12 +111,18 @@ async function dto(
   ctx: QueryCtx,
   row: Doc<'planReviewRequests'>,
   userId: string,
-  authorizedPlan?: Doc<'plans'>,
+  {
+    authorizedPlan,
+    getPlan = (id) => ctx.db.get(id),
+  }: {
+    authorizedPlan?: Doc<'plans'>;
+    getPlan?: (id: Id<'plans'>) => Promise<Doc<'plans'> | null>;
+  } = {},
 ) {
   // Re-check both participants on every read: a removed member must not retain plan access.
   const participant = userId === row.requesterId || userId === row.reviewerId;
   if (!participant && !authorizedPlan) return null;
-  const plan = authorizedPlan ?? (await ctx.db.get(row.planId));
+  const plan = authorizedPlan ?? (await getPlan(row.planId));
   if (
     !plan ||
     plan._id !== row.planId ||
@@ -304,9 +310,9 @@ export const forPlan = query({
       .withIndex('by_plan', (q) => q.eq('planId', args.planId))
       .order('desc')
       .paginate({ ...args.paginationOpts, numItems: Math.min(5, args.paginationOpts.numItems) });
-    const page = (await Promise.all(result.page.map((r) => dto(ctx, r, userId, plan)))).filter(
-      (r) => r !== null,
-    );
+    const page = (
+      await Promise.all(result.page.map((r) => dto(ctx, r, userId, { authorizedPlan: plan })))
+    ).filter((r) => r !== null);
     return { ...result, page };
   },
 });
@@ -331,9 +337,18 @@ export const inbox = query({
     const result = await rows
       .order('desc')
       .paginate({ ...args.paginationOpts, numItems: Math.min(5, args.paginationOpts.numItems) });
-    const page = (await Promise.all(result.page.map((r) => dto(ctx, r, userId)))).filter(
-      (r) => r !== null,
-    );
+    const plans = new Map<Id<'plans'>, Promise<Doc<'plans'> | null>>();
+    const getPlan = (id: Id<'plans'>) => {
+      let plan = plans.get(id);
+      if (!plan) {
+        plan = ctx.db.get(id);
+        plans.set(id, plan);
+      }
+      return plan;
+    };
+    const page = (
+      await Promise.all(result.page.map((r) => dto(ctx, r, userId, { getPlan })))
+    ).filter((r) => r !== null);
     return { ...result, page };
   },
 });
