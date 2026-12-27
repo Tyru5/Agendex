@@ -1,5 +1,6 @@
 export type { AdapterCatalogEntry, AdapterGroup, AdapterId } from './adapters/catalog.ts';
 export { ADAPTER_AGENT_ALIASES } from './adapters/catalog.ts';
+export { isLivePlannotatorMetadata } from './adapters/plannotator.ts';
 export {
   getActiveAdapters,
   getCatalog,
@@ -119,6 +120,7 @@ export {
   getCustomPlanDirs,
   getIndexableById,
   getIndexablePlans,
+  refreshLivePlannotatorSessions,
   requestChanges,
   rescanFile,
   scan,

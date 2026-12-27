@@ -4,7 +4,13 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import { hashPath } from '../hash.ts';
-import { getAll, requestChanges, scan } from '../services/plan-service.ts';
+import {
+  getAll,
+  refreshLivePlannotatorSessions,
+  requestChanges,
+  scan,
+  setOnPlansChanged,
+} from '../services/plan-service.ts';
 import type { PlannotatorFeedbackAnnotation } from '../types.ts';
 import { isSafePlannotatorUrl, plannotatorAdapter } from './plannotator.ts';
 import { getActiveAdapters, setActiveAdapters } from './registry.ts';
@@ -93,6 +99,7 @@ function startPlannotatorTestServer(
 
 afterEach(async () => {
   setActiveAdapters(originalAdapters);
+  setOnPlansChanged(() => {});
   if (server) {
     await new Promise<void>((resolve) => server?.close(() => resolve()));
     server = undefined;
@@ -204,6 +211,78 @@ test('parses live Plannotator sessions from loopback servers', async () => {
   expect(plan.content).toContain('Live Plan');
   expect((plan.metadata.plannotator as { kind?: string }).kind).toBe('live-session');
   expect((plan.metadata.plannotator as { writebackCapable?: boolean }).writebackCapable).toBe(true);
+});
+
+test('live polling refreshes session JSON, not source plans, without notifying the whole store', async () => {
+  const home = await useTempHome();
+  const { url } = await startPlannotatorTestServer();
+  const sessions = join(home, '.plannotator', 'sessions');
+  const plans = join(home, '.plannotator', 'plans');
+  await mkdir(sessions, { recursive: true });
+  await mkdir(plans, { recursive: true });
+  const snapshot = join(plans, 'saved-approved.md');
+  await writeFile(snapshot, '# Original');
+  const first = join(sessions, 'first.json');
+  const second = join(sessions, 'second.json');
+  await writeFile(first, JSON.stringify({ pid: process.pid, url, sourcePlanPath: snapshot }));
+  await writeFile(second, JSON.stringify({ pid: process.pid, url }));
+  setActiveAdapters([plannotatorAdapter]);
+  await scan();
+  expect(getAll()).toHaveLength(3);
+
+  let notifications = 0;
+  setOnPlansChanged(() => notifications++);
+  await writeFile(snapshot, '# Not polled');
+  await writeFile(
+    first,
+    JSON.stringify({ pid: process.pid, url, sourcePlanPath: snapshot, label: 'new' }),
+  );
+  const updated = await refreshLivePlannotatorSessions();
+  expect(updated).toHaveLength(2);
+  expect(updated.find((p) => p.filePath === snapshot)?.metadata.plannotator).toMatchObject({
+    sessionPath: first,
+    label: 'new',
+  });
+  await rm(second);
+  expect(await refreshLivePlannotatorSessions()).toHaveLength(1);
+  expect(
+    getAll()
+      .map((p) => p.title)
+      .sort(),
+  ).toEqual(['Live Plan', 'Original']);
+  expect(notifications).toBe(0);
+});
+
+test('a slow live poll cannot resurrect a session removed during a full scan', async () => {
+  const home = await useTempHome();
+  const { url } = await startPlannotatorTestServer();
+  const sessions = join(home, '.plannotator', 'sessions');
+  const file = join(sessions, 'session.json');
+  await mkdir(sessions, { recursive: true });
+  await writeFile(file, JSON.stringify({ pid: process.pid, url }));
+  setActiveAdapters([plannotatorAdapter]);
+  await scan();
+
+  const read = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  setActiveAdapters([
+    {
+      ...plannotatorAdapter,
+      async parse(path) {
+        const plans = await plannotatorAdapter.parse(path);
+        read.resolve();
+        await release.promise;
+        return plans;
+      },
+    },
+  ]);
+  const poll = refreshLivePlannotatorSessions();
+  await read.promise;
+  await rm(file);
+  await scan();
+  release.resolve();
+  expect(await poll).toEqual([]);
+  expect(getAll()).toEqual([]);
 });
 
 test('uses source plan path as a stable live-session identity across restarts', async () => {

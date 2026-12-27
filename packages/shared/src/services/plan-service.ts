@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promis
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { errorCode, isMissingSourceError } from '../adapters/adapter-utils.ts';
 import { getParseCacheDependencies } from '../adapters/parse-cache.ts';
+import { getSessionsDir, isLivePlannotatorMetadata } from '../adapters/plannotator.ts';
 import { getActiveAdapters } from '../adapters/registry.ts';
 import { CURRENT_CONFIG_VERSION, getConfigDir, loadConfig, updateConfig } from '../config.ts';
 import { getHomeDir } from '../home-dir.ts';
@@ -610,6 +611,45 @@ async function scanAdapterSource(
     context.nextCache,
   );
   indexSourcePlans(context, sourcePath, plans, (plan) => planBelongsToAdapter(plan, adapter));
+}
+
+/**
+ * The daemon polls live content between full sweeps. Read the session JSONs,
+ * not plan.filePath (which can point at the reviewed Markdown). Re-listing
+ * this one directory lets a temporarily unreachable session return, even if
+ * its JSON hasn't changed. The caller syncs the result, not the whole store.
+ */
+export async function refreshLivePlannotatorSessions(): Promise<Plan[]> {
+  if (activeScan) return [];
+  const previous = new Map<string, Plan>();
+  for (const plan of store.values()) {
+    if (isLivePlannotatorMetadata(plan.metadata)) previous.set(plan.id, plan);
+  }
+  if (!previous.size) return [];
+  const adapter = getActiveAdapters().find((a) => a.agent === 'plannotator');
+  if (!adapter) return [];
+
+  const index = store;
+  const dir = getSessionsDir();
+  const context: ScanContext = {
+    previous,
+    next: new Map(),
+    nextCache: new Map(),
+    overrides: loadValueOverrides(),
+  };
+  for (const file of await walkDir(dir)) {
+    if (activeScan || store !== index) return [];
+    if (adapter.matches(file, dir)) await scanAdapterSource(context, adapter, file, dir);
+  }
+
+  // A slow loopback response must not undo a newer full scan or watcher edit.
+  if (activeScan || store !== index) return [];
+  for (const id of new Set([...previous.keys(), ...context.next.keys()])) {
+    if (store.get(id) !== previous.get(id)) return [];
+  }
+  for (const id of previous.keys()) store.delete(id);
+  for (const [id, plan] of context.next) store.set(id, plan);
+  return [...context.next.values()];
 }
 
 async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {

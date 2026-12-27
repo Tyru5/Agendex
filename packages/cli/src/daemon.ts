@@ -9,9 +9,11 @@ import {
   getById,
   isDevMode,
   isIndexablePlan,
+  isLivePlannotatorMetadata,
   isLowValuePlan,
   loadOrInitConfig,
   type Plan,
+  refreshLivePlannotatorSessions,
   requestChanges,
   resolveAdapters,
   scan,
@@ -128,12 +130,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export function isLivePlannotatorPayload(payload: SyncPlanPayload): boolean {
   return isLivePlannotatorMetadata(payload.metadata);
-}
-
-function isLivePlannotatorMetadata(metadata: unknown): boolean {
-  const plannotator = isRecord(metadata) ? metadata.plannotator : undefined;
-  if (!isRecord(plannotator)) return false;
-  return plannotator.kind === 'live-session' && plannotator.writebackCapable === true;
 }
 
 /**
@@ -279,9 +275,15 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
     if (plans.length === 0) return 0;
     refreshSyncCacheScope();
     const ipAddress = await getSyncIpAddress();
-    const payloads = plans.map((plan) =>
-      planToSyncPayload(plan, config.deviceId, hostname, ipAddress),
-    );
+    const payloads = plans.map((plan) => {
+      const payload = planToSyncPayload(plan, config.deviceId, hostname, ipAddress);
+      // If a session ends between sweeps, preserve its latest polled revision
+      // in the ended patch. Watcher batches can also contain removed plans.
+      if (isLivePlannotatorPayload(payload) && getById(plan.id) === plan) {
+        liveSessions.set(plan.id, payload);
+      }
+      return payload;
+    });
     const needingSync = filterPayloadsNeedingSync(payloads, syncCache);
     if (needingSync.length === 0) return 0;
     pushToSyncQueue(...needingSync);
@@ -739,12 +741,8 @@ export async function runWorker(options: RunWorkerOptions = {}): Promise<void> {
       setInterval(() => {
         if (pollingLiveSessions) return;
         pollingLiveSessions = true;
-        void (async () => {
-          if (!getAll().some((plan) => isLivePlannotatorMetadata(plan.metadata))) return;
-          await scan({ queueIfBusy: false, reuseDiscoveredDirs: true });
-          const refreshedLive = getAll().filter((plan) => isLivePlannotatorMetadata(plan.metadata));
-          await enqueueChangedPlans(refreshedLive);
-        })()
+        void refreshLivePlannotatorSessions()
+          .then(enqueueChangedPlans)
           .catch((err) => {
             console.error('[agendex] live session poll failed:', err);
           })
