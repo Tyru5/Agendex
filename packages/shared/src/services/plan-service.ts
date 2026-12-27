@@ -957,6 +957,7 @@ function slugify(title: string): string {
 export async function requestChanges(
   id: string,
   payload: PlannotatorWritebackPayload,
+  options: { notifyStore?: boolean } = {},
 ): Promise<boolean> {
   const plan = store.get(id);
   if (!plan) return false;
@@ -978,7 +979,7 @@ export async function requestChanges(
         : undefined;
     if (plannotator) plan.metadata = { ...plan.metadata, plannotator };
     plan.updatedAt = new Date();
-    notifyPlansChanged();
+    if (options.notifyStore !== false) notifyPlansChanged();
   }
   return ok;
 }
