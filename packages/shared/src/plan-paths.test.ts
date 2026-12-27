@@ -163,6 +163,30 @@ describe('splitBareCodePathText', () => {
   });
 });
 
+test('long IDs stay plain text without hiding later mentions or linking an overlong suffix', () => {
+  const id = 'AB_1+cd-'.repeat(2048);
+  const prose = `Trace ID: ${id}\nIgnore ${id}/src/skip.ts. See `;
+  const text = `${prose}src/index.ts:12-14`;
+  expect(splitBareCodePathText(text)).toEqual([
+    { value: prose, isPath: false },
+    { value: 'src/index.ts:12-14', isPath: true },
+  ]);
+  expect(extractCandidateCodePaths(text)).toEqual([
+    { raw: 'src/index.ts:12-14', path: 'src/index.ts', line: 12, lineEnd: 14 },
+  ]);
+});
+
+test('plain words can end immediately before drive, relative and tilde path prefixes', () => {
+  const text = String.raw`logC:\src\a.ts, log../~pkg/b.ts#L2 log~lib/c.ts`;
+  const mentions = [String.raw`C:\src\a.ts`, '../~pkg/b.ts#L2', '~lib/c.ts'];
+  expect(extractCandidateCodePaths(text).map((path) => path.raw)).toEqual(mentions);
+  expect(
+    splitBareCodePathText(text)
+      .filter((part) => part.isPath)
+      .map((part) => part.value),
+  ).toEqual(mentions);
+});
+
 test('explicit inline code supports filenames with spaces without treating prose as a path', () => {
   expect(parseCodePath('src/my auth.ts')).toBeNull();
   expect(parseCodePath('src/my auth.ts', { allowSpaces: true })?.path).toBe('src/my auth.ts');

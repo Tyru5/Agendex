@@ -248,7 +248,14 @@ const INLINE_CODE_RE = /`([^`\n]+)`/g;
 // followed by :line/:range or a #anchor. Leading ./ and ../ allowed.
 // A leading `/` is kept only at a token boundary so absolute mentions keep
 // their root while URL segments (`https://host/a.ts`) never gain one.
-const BARE_PATH_PATTERN = String.raw`(?:(?<![^\s(])\/|[A-Za-z]:[\\/]|\.{1,2}[\\/])?[\w@~][\w.@+-]*(?:[\\/][\w.@+-]+)+(?::\d+(?:-\d+)?|#[\w.-]+)?`;
+const BARE_PATH_STEM = String.raw`[\w@~][\w.@+-]*`;
+const BARE_PATH_PATTERN = String.raw`(?:(?<![^\s(])\/|[A-Za-z]:[\\/]|\.{1,2}[\\/])?${BARE_PATH_STEM}(?:[\\/][\w.@+-]+)+(?::\d+(?:-\d+)?|#[\w.-]+)?`;
+// Capture paths first. Otherwise skip a plain stem instead of retrying every suffix
+// of a long word. Leave room for a trailing drive letter (C:/) or dots (./, ../).
+const BARE_PATH_RE = new RegExp(
+  String.raw`(${BARE_PATH_PATTERN})|${BARE_PATH_STEM}(?![.:]?[\\/])`,
+  'g',
+);
 
 export interface CodePathTextPart {
   value: string;
@@ -260,8 +267,9 @@ export function splitBareCodePathText(value: string): CodePathTextPart[] {
   const parts: CodePathTextPart[] = [];
   let lastIndex = 0;
 
-  for (const match of value.matchAll(new RegExp(BARE_PATH_PATTERN, 'g'))) {
-    const token = match[0];
+  for (const match of value.matchAll(BARE_PATH_RE)) {
+    const token = match[1];
+    if (!token) continue;
     const index = match.index;
     if (!isCodeFilePathStrict(token)) continue;
     if (index > lastIndex) parts.push({ value: value.slice(lastIndex, index), isPath: false });
@@ -309,8 +317,9 @@ export function extractCandidateCodePaths(markdown: string): ParsedCodePath[] {
 
   withoutInline = stripMarkdownLinkDestinations(withoutInline);
 
-  for (const match of withoutInline.matchAll(new RegExp(BARE_PATH_PATTERN, 'g'))) {
-    const token = match[0];
+  for (const match of withoutInline.matchAll(BARE_PATH_RE)) {
+    const token = match[1];
+    if (!token) continue;
     // Skip tokens inside URLs (scheme precedes the matched token).
     const before = withoutInline.slice(Math.max(0, match.index - 8), match.index);
     if (/[\w+.-]:\/\/$|:\/\/[^\s]*$/.test(before)) continue;
