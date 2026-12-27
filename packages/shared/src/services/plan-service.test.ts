@@ -7,7 +7,7 @@ import { cursorAdapter } from '../adapters/cursor.ts';
 import { commandCodeAdapter, droidAdapter } from '../adapters/file-artifact-adapters.ts';
 import { openCodeAdapter } from '../adapters/opencode.ts';
 import { plannotatorAdapter } from '../adapters/plannotator.ts';
-import { getActiveAdapters, setActiveAdapters } from '../adapters/registry.ts';
+import { getActiveAdapters, resolveAdapters, setActiveAdapters } from '../adapters/registry.ts';
 import { getConfigDir, loadConfig, saveConfig } from '../config.ts';
 import { hashPath } from '../hash.ts';
 import type { AgentAdapter, Plan } from '../types.ts';
@@ -26,6 +26,7 @@ import {
   update,
 } from './plan-service.ts';
 import * as planValue from './plan-value.ts';
+import { collectWatchPaths, startWatching } from './watcher.ts';
 
 const originalAdapters = getActiveAdapters();
 const originalCwd = process.cwd();
@@ -1270,6 +1271,35 @@ test('an indexed plan keeps its restore when its reported source path is not on 
   } finally {
     delete process.env.AGENDEX_OVERRIDE_DELETE_GRACE_MS;
   }
+});
+
+test('scan, rescan and watching skip discovery until a marker owner is enabled', async () => {
+  const home = await useTempHome('agendex-marker-owner-');
+  process.chdir(home);
+  const dir = join(home, 'project', '@plans');
+  const file = join(dir, 'release.md');
+  setActiveAdapters(resolveAdapters(['cursor']));
+  await scan();
+  await rescanFile(file);
+  startWatching();
+  expect(collectWatchPaths()).toEqual([]);
+
+  // Any earlier walk would have cached an empty list before this marker existed.
+  await mkdir(dir, { recursive: true });
+  await writeFile(file, '# Release');
+  const projectDir = await realpath(dir);
+  expect(discoverProjectPlanDirs({ useCache: true })).toEqual([
+    { dir: projectDir, agent: 'plannotator' },
+  ]);
+
+  setActiveAdapters(resolveAdapters(['plannotator']));
+  expect(collectWatchPaths()).toContain(projectDir);
+  expect(await rescanFile(await realpath(file))).toMatchObject([{ title: 'Release' }]);
+
+  setActiveAdapters(resolveAdapters(['cursor']));
+  expect(collectWatchPaths()).not.toContain(projectDir);
+  await scan();
+  expect(getAll()).toEqual([]);
 });
 
 // Periodic polls ran a synchronous `$HOME` walk on every pass (every 2-60 s).

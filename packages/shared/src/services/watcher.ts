@@ -2,9 +2,9 @@ import { existsSync, type FSWatcher, watch } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { getActiveAdapters } from '../adapters/registry.ts';
 import {
-  discoverProjectPlanDirs,
   getCustomPlanDirs,
   pathsOverlapFilesystemTree,
+  projectPlanDirsForAdapters,
   rescanFile,
 } from './plan-service.ts';
 
@@ -164,7 +164,8 @@ function collectWatchTargets(refreshDiscovered: boolean): WatchTarget[] {
     }
   }
 
-  for (const { dir, agent } of discoverProjectPlanDirs({ useCache: !refreshDiscovered })) {
+  const discovered = projectPlanDirsForAdapters(adapters, { useCache: !refreshDiscovered });
+  for (const { dir, agent } of discovered) {
     if (watchedPaths.has(resolve(dir))) continue;
     const adapter = adapters.find((a) => a.agent === agent);
     if (!adapter) continue;
