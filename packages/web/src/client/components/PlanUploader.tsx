@@ -1,8 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
 import { getAgentLabel } from '../lib/agent-colors.ts';
 import { type AgentStats, api, type Plan } from '../lib/api.ts';
-import { planMarkdownComponents, planMarkdownRemarkPlugins } from './markdownRenderConfig.ts';
+import { PlanUploadPreview } from './PlanUploadPreview.tsx';
 
 interface UploadFile {
   id: string;
@@ -327,14 +326,7 @@ export function PlanUploader({
         {/* Preview */}
         <div className="flex-1 overflow-auto px-8 py-6">
           {previewFile ? (
-            <article className="plan-markdown">
-              <Markdown
-                remarkPlugins={planMarkdownRemarkPlugins}
-                components={planMarkdownComponents}
-              >
-                {previewFile.content}
-              </Markdown>
-            </article>
+            <PlanUploadPreview content={previewFile.content} />
           ) : (
             <div className="h-full flex items-center justify-center text-[13px] text-tertiary">
               Select a file to preview
