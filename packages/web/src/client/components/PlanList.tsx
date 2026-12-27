@@ -28,8 +28,8 @@ import { CustomDirTree } from './CustomDirTree.tsx';
 import { FolderTree, MoveToFolderMenu } from './FolderTree.tsx';
 import { ReceiptStatusIcon } from './ReceiptStatusIcon.tsx';
 
-function timeAgo(dateStr: string, now: number): string {
-  const diff = now - new Date(dateStr).getTime();
+function timeAgo(timestamp: number, now: number): string {
+  const diff = now - timestamp;
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return 'just now';
   if (mins < 60) return `${mins}m`;
@@ -64,12 +64,13 @@ function subscribeMinuteClock(listener: () => void): () => void {
 }
 
 function RelativeTime({ date }: { date: string }) {
-  const now = useSyncExternalStore(
-    subscribeMinuteClock,
-    () => minuteClockNow,
-    () => minuteClockNow,
-  );
-  return <span>{timeAgo(date, now)}</span>;
+  // React can skip a tick when the displayed label hasn't changed.
+  const getSnapshot = useMemo(() => {
+    const timestamp = new Date(date).getTime();
+    return () => timeAgo(timestamp, minuteClockNow);
+  }, [date]);
+  const label = useSyncExternalStore(subscribeMinuteClock, getSnapshot, getSnapshot);
+  return <span>{label}</span>;
 }
 
 type PlanRowProps = {
