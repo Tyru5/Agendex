@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, memo, useEffect, useMemo, useState } from 'react';
 import {
   buildDiffSections,
   type DiffBlock,
@@ -44,8 +44,11 @@ function textOrSpace(text: string) {
   return text.length > 0 ? text : ' ';
 }
 
-function UnifiedBlock({ block }: { block: DiffBlock }) {
-  if (block.type === 'same') {
+// Reuse the section itself after expansion so opening another section keeps this prop stable.
+type RenderBlock = DiffBlock | Extract<DiffDisplaySection, { type: 'collapsed' }>;
+
+const UnifiedBlock = memo(function UnifiedBlock({ block }: { block: RenderBlock }) {
+  if (block.type !== 'changed') {
     return (
       <>
         {block.lines.map((line) => (
@@ -83,10 +86,10 @@ function UnifiedBlock({ block }: { block: DiffBlock }) {
       ))}
     </>
   );
-}
+});
 
-function SplitBlock({ block }: { block: DiffBlock }) {
-  if (block.type === 'same') {
+const SplitBlock = memo(function SplitBlock({ block }: { block: RenderBlock }) {
+  if (block.type !== 'changed') {
     return (
       <>
         {block.lines.map((line) => (
@@ -132,7 +135,7 @@ function SplitBlock({ block }: { block: DiffBlock }) {
     );
   }
   return <>{rows}</>;
-}
+});
 
 function CollapsedSection({
   section,
@@ -196,8 +199,7 @@ export function PlanDiffBody({ diff, layout, className }: PlanDiffBodyProps) {
             />
           );
         }
-        const block: DiffBlock =
-          section.type === 'collapsed' ? { type: 'same', lines: section.lines } : section.block;
+        const block = section.type === 'collapsed' ? section : section.block;
         const key = section.type === 'collapsed' ? `${section.key}-expanded` : `block-${index}`;
         return layout === 'split' ? (
           <SplitBlock key={key} block={block} />
