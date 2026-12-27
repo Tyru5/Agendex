@@ -1447,9 +1447,6 @@ export const sync = httpAction(async (ctx, request) => {
     }
 
     const body = await request.json();
-    const privacyPreferences = await ctx.runQuery(internal.account.getPrivacyPreferencesForOwner, {
-      ownerId,
-    });
 
     if (
       typeof body.localPlanId !== 'string' ||
@@ -1483,10 +1480,19 @@ export const sync = httpAction(async (ctx, request) => {
       return jsonResponse({ ...sizeError, code: 'payload_too_large' }, 413);
     }
 
-    const incomingMetadata =
-      privacyPreferences.collectLocalIpAddress === false
-        ? stripLocalIpFromMetadata(body.metadata).metadata
-        : body.metadata;
+    let incomingMetadata = body.metadata;
+    const strippedMetadata = stripLocalIpFromMetadata(body.metadata);
+    if (strippedMetadata.changed) {
+      const privacyPreferences = await ctx.runQuery(
+        internal.account.getPrivacyPreferencesForOwner,
+        {
+          ownerId,
+        },
+      );
+      if (privacyPreferences.collectLocalIpAddress === false) {
+        incomingMetadata = strippedMetadata.metadata;
+      }
+    }
 
     const incomingIdentity = computePlanSyncIdentity({
       agent: body.agent,
