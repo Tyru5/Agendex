@@ -2,6 +2,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { errorCode, isMissingSourceError } from '../adapters/adapter-utils.ts';
+import { openCodeAdapter } from '../adapters/opencode.ts';
 import { getParseCacheDependencies } from '../adapters/parse-cache.ts';
 import { getActiveAdapters } from '../adapters/registry.ts';
 import { CURRENT_CONFIG_VERSION, getConfigDir, loadConfig, updateConfig } from '../config.ts';
@@ -198,8 +199,11 @@ function notifyPlansChanged() {
   onPlansChangedCallback?.(Array.from(store.values()));
 }
 
-async function walkDir(dir: string, depth = 0, seen = new Set<string>()): Promise<string[]> {
-  if (depth > MAX_DEPTH) return [];
+async function walkDir(
+  dir: string,
+  depthLeft = MAX_DEPTH,
+  seen = new Set<string>(),
+): Promise<string[]> {
   if (!existsSync(dir)) return [];
 
   const real = resolve(dir);
@@ -215,7 +219,7 @@ async function walkDir(dir: string, depth = 0, seen = new Set<string>()): Promis
         const stats = await lstat(full);
         if (stats.isSymbolicLink()) continue;
         if (stats.isDirectory()) {
-          files.push(...(await walkDir(full, depth + 1, seen)));
+          if (depthLeft > 0) files.push(...(await walkDir(full, depthLeft - 1, seen)));
         } else {
           files.push(full);
         }
@@ -639,7 +643,8 @@ async function scanOnce(reuseDiscoveredDirs = false): Promise<void> {
       const seenSources = new Set<string>();
       for (const searchPath of adapter.getSearchPaths()) {
         coveredPaths.add(canonicalPath(searchPath));
-        const files = await walkDir(searchPath);
+        // Only the root opencode.db and its WAL/SHM can match, never the legacy storage tree.
+        const files = await walkDir(searchPath, adapter === openCodeAdapter ? 0 : MAX_DEPTH);
         for (const file of files) {
           if (!adapter.matches(file, searchPath)) continue;
           const sourcePath = adapter.getSourcePath?.(file) ?? file;
