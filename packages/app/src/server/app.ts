@@ -20,6 +20,7 @@ import { plans, setPlanSourcesWatcherCallback } from './routes/plans.ts';
 import { approvals } from './routes/approvals.ts';
 import { usage } from './routes/usage.ts';
 import { nowPlaying } from './routes/now-playing.ts';
+import { createSocketClients } from './socket-clients.ts';
 
 export interface BuildAgendexAppOptions {
   /**
@@ -53,18 +54,7 @@ export function buildAgendexApp(options: BuildAgendexAppOptions): BuiltAgendexAp
   const { upgradeWebSocket, mountStatic, configureAdapters = false } = options;
 
   const app = options.app ?? new Hono();
-  const clients = new Set<{ send: (data: string) => void }>();
-
-  function broadcast(event: string, data: unknown) {
-    const msg = JSON.stringify({ event, data });
-    for (const client of clients) {
-      try {
-        client.send(msg);
-      } catch {
-        clients.delete(client);
-      }
-    }
-  }
+  const { events, plansChanged, broadcast } = createSocketClients(getIndexablePlans);
 
   function buildFingerprint(): string {
     return getAll()
@@ -86,9 +76,8 @@ export function buildAgendexApp(options: BuildAgendexAppOptions): BuiltAgendexAp
       return scan();
     })
     .then(() => {
-      const watcherCallback = () => broadcast('plan:updated', getIndexablePlans());
-      setPlanSourcesWatcherCallback(watcherCallback);
-      startWatching(watcherCallback);
+      setPlanSourcesWatcherCallback(plansChanged);
+      startWatching(plansChanged);
 
       // Fallback polling for environments where fs.watch is unreliable (WSL, network mounts)
       let lastFingerprint = buildFingerprint();
@@ -98,7 +87,7 @@ export function buildAgendexApp(options: BuildAgendexAppOptions): BuiltAgendexAp
           const fp = buildFingerprint();
           if (fp !== lastFingerprint) {
             lastFingerprint = fp;
-            broadcast('plan:updated', getIndexablePlans());
+            plansChanged();
           }
         })().catch((error) => {
           console.error('[agendex] fallback plan scan failed:', error);
@@ -118,14 +107,7 @@ export function buildAgendexApp(options: BuildAgendexAppOptions): BuiltAgendexAp
       if (!isAuthToken(token)) return c.json({ error: 'unauthorized' }, 401);
       return next();
     },
-    upgradeWebSocket(() => ({
-      onOpen(_event, ws) {
-        clients.add(ws);
-      },
-      onClose(_event, ws) {
-        clients.delete(ws);
-      },
-    })),
+    upgradeWebSocket((c) => events(c.req.query('updates'))),
   );
 
   app.get('/api/v1/health', (c) => c.json({ ok: true }));
