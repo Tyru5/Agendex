@@ -10,6 +10,7 @@ import {
   type UsageSummary,
   updateConfig,
 } from '@agendex/shared';
+import { cliSyncPayloadSizeError } from '@agendex/shared/plan-sync-limits';
 import { isWslEnvironment, readPidInfo } from './pid.ts';
 
 export class AuthExpiredError extends Error {
@@ -476,6 +477,16 @@ function parseSyncSuccess(body: string): SyncPlanResult {
 
 export async function syncPlan(plan: SyncPlanPayload): Promise<SyncPlanResult> {
   const { token, convexUrl } = getCloudConfig();
+  const sizeError = cliSyncPayloadSizeError(plan);
+  if (sizeError) {
+    // Match the server response so the daemon treats this as a permanent failure.
+    return {
+      ok: false,
+      status: 413,
+      error: `413: ${JSON.stringify({ ...sizeError, code: 'payload_too_large' })}`,
+    };
+  }
+
   const url = `${convexUrl}/api/cli/sync`;
   let activeToken = token;
 

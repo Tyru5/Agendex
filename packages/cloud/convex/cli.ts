@@ -12,6 +12,7 @@ import {
   type PlanDownloadLookupCandidate,
 } from '@agendex/shared/plan-download-lookup';
 import { computePlanSyncIdentity, exactDuplicateKey } from '@agendex/shared/plan-sync-identity';
+import { cliSyncPayloadSizeError } from '@agendex/shared/plan-sync-limits';
 import type { UsageSummary } from '@agendex/shared';
 import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
@@ -58,11 +59,13 @@ const DAEMON_HEARTBEAT_CLEANUP_INTERVAL_MS = 6 * 3_600_000;
 const DAEMON_HEARTBEAT_CLEANUP_BATCH = 20;
 const MAX_USAGE_SNAPSHOT_BYTES = 512_000;
 const USAGE_WINDOW_KEYS = new Set(['1', '7', '30', '90']);
-// Convex documents are capped at 1 MiB; plans and their version snapshots
-// store content + title + metadata together, so keep the sum well under it.
-export const MAX_SYNC_CONTENT_BYTES = 900_000;
-export const MAX_SYNC_TITLE_LENGTH = 1_000;
-export const MAX_SYNC_METADATA_BYTES = 64_000;
+
+export {
+  cliSyncPayloadSizeError,
+  MAX_SYNC_CONTENT_BYTES,
+  MAX_SYNC_TITLE_LENGTH,
+  MAX_SYNC_METADATA_BYTES,
+} from '@agendex/shared/plan-sync-limits';
 
 const usageAgentValidator = v.union(
   v.literal('claude-code'),
@@ -1385,49 +1388,6 @@ export const hasUserSubscription = internalQuery({
     return hasActiveSubscriptionForUserId(ctx, args.userId);
   },
 });
-
-/**
- * Returns a client-facing error when a sync payload would not fit in a Convex
- * document, or null when it is within limits. Content and metadata are
- * measured in UTF-8 bytes because that is how Convex sizes documents.
- */
-export function cliSyncPayloadSizeError(body: {
-  title: string;
-  content: string;
-  metadata?: unknown;
-}): { error: string; field: 'content' | 'title' | 'metadata'; limit: number } | null {
-  const encoder = new TextEncoder();
-  if (encoder.encode(body.content).byteLength > MAX_SYNC_CONTENT_BYTES) {
-    return {
-      error: `Plan content exceeds the ${MAX_SYNC_CONTENT_BYTES}-byte sync limit`,
-      field: 'content',
-      limit: MAX_SYNC_CONTENT_BYTES,
-    };
-  }
-  if (body.title.length > MAX_SYNC_TITLE_LENGTH) {
-    return {
-      error: `Plan title exceeds the ${MAX_SYNC_TITLE_LENGTH}-character sync limit`,
-      field: 'title',
-      limit: MAX_SYNC_TITLE_LENGTH,
-    };
-  }
-  if (body.metadata !== undefined) {
-    let metadataBytes: number;
-    try {
-      metadataBytes = encoder.encode(JSON.stringify(body.metadata) ?? '').byteLength;
-    } catch {
-      metadataBytes = Number.POSITIVE_INFINITY;
-    }
-    if (metadataBytes > MAX_SYNC_METADATA_BYTES) {
-      return {
-        error: `Plan metadata exceeds the ${MAX_SYNC_METADATA_BYTES}-byte sync limit`,
-        field: 'metadata',
-        limit: MAX_SYNC_METADATA_BYTES,
-      };
-    }
-  }
-  return null;
-}
 
 export const sync = httpAction(async (ctx, request) => {
   if (request.method !== 'POST') {

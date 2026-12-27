@@ -419,6 +419,54 @@ test('uses an injected in-memory credential store for desktop workers', async ()
   expect(cloud.heartbeats).toHaveLength(1);
 });
 
+test('oversized plans still require a cloud token and URL', async () => {
+  const plan = {
+    localPlanId: 'plan-1',
+    agent: 'codex',
+    format: 'markdown',
+    title: 'Large plan',
+    content: 'x'.repeat(900_001),
+  };
+  const credentials = { token: '', convexUrl: '' };
+  setDaemonCredentialStore({ load: () => credentials, saveToken: () => false });
+  await expect(syncPlan(plan)).rejects.toThrow('Not logged in');
+  credentials.token = 'token';
+  await expect(syncPlan(plan)).rejects.toThrow('No Convex URL configured');
+});
+
+test('sync rejects oversized fields locally, then sends a plan exactly at all three limits', async () => {
+  await useTempHome();
+  const cloud = await startCloudApi([]);
+  saveCloudConfig(cloud.url);
+  const plan = {
+    localPlanId: 'plan-1',
+    agent: 'codex',
+    format: 'markdown',
+    title: '😀'.repeat(500),
+    content: '€'.repeat(300_000),
+    // JSON adds 11 bytes for {"blob":""}, and escapes the newline as two bytes.
+    metadata: { blob: '€'.repeat(21_329) + '\n' },
+  };
+
+  expect(await syncPlan({ ...plan, content: plan.content + 'x' })).toEqual({
+    ok: false,
+    status: 413,
+    error:
+      '413: {"error":"Plan content exceeds the 900000-byte sync limit","field":"content","limit":900000,"code":"payload_too_large"}',
+  });
+  expect(await syncPlan({ ...plan, title: plan.title + 'x' })).toMatchObject({
+    status: 413,
+    error: expect.stringContaining('"field":"title"'),
+  });
+  expect(await syncPlan({ ...plan, metadata: { blob: plan.metadata.blob + 'x' } })).toMatchObject({
+    status: 413,
+    error: expect.stringContaining('"field":"metadata"'),
+  });
+  expect(cloud.requests).toEqual([]);
+  expect((await syncPlan(plan)).ok).toBe(true);
+  expect(cloud.requests).toEqual(['POST /api/cli/sync']);
+});
+
 test('does not treat a subscription-required response as expired authentication', async () => {
   await useTempHome();
   const cloud = await startCloudApi([], { syncStatus: 403 });
