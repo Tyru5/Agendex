@@ -230,16 +230,23 @@ export const continuePlanRelatedDataCleanup = internalMutation({
     // Never strip related data from a plan that still exists.
     if (await ctx.db.get(args.planId)) return null;
 
-    const { nextPhase } = await deletePlanRelatedDataBatch(ctx, {
-      planId: args.planId,
-      phase: args.phase,
-      batchSize: PLAN_CLEANUP_CONTINUATION_BATCH_SIZE,
-    });
-    if (nextPhase) {
-      await ctx.scheduler.runAfter(0, internal.planDeletion.continuePlanRelatedDataCleanup, {
+    let phase: PlanDeletionPhase | null = args.phase;
+    while (phase !== null) {
+      const { deleted, nextPhase } = await deletePlanRelatedDataBatch(ctx, {
         planId: args.planId,
-        phase: nextPhase,
+        phase,
+        batchSize: PLAN_CLEANUP_CONTINUATION_BATCH_SIZE,
       });
+      if (deleted > 0) {
+        if (nextPhase) {
+          await ctx.scheduler.runAfter(0, internal.planDeletion.continuePlanRelatedDataCleanup, {
+            planId: args.planId,
+            phase: nextPhase,
+          });
+        }
+        return null;
+      }
+      phase = nextPhase;
     }
     return null;
   },
