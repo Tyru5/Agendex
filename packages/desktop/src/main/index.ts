@@ -396,8 +396,7 @@ async function ensureWindowsEnvApplied(): Promise<void> {
   if (windowsEnvBootPromise) return windowsEnvBootPromise;
 
   windowsEnvBootPromise = (async () => {
-    const detection = await detectWsl();
-    const applied = applyWindowsEnvAtBoot(windowsEnvRuntime, detection);
+    const applied = await applyWindowsEnvAtBoot(windowsEnvRuntime);
     windowsRuntimeEnvPatch = applied.patch;
     if (applied.error) {
       logDesktop(`Windows agent env fell back to native: ${applied.error}`);
