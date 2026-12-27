@@ -7,11 +7,12 @@
  * Per-file parse results are cached by (size, mtime) in the Agendex config
  * dir so rescans only reparse files that changed.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
+import { lstat, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { createInterface } from 'node:readline';
+import lockfile from 'proper-lockfile';
 import { getConfigDir } from '../config.ts';
 import { getHomeDir } from '../home-dir.ts';
 import { loadModelRates, lookupRate, type ModelRateTable, priceUsage } from './pricing.ts';
@@ -38,6 +39,7 @@ import {
 
 const SCAN_CACHE_FILE = 'usage-scan-cache.json';
 const SCAN_CACHE_VERSION = 6;
+const PRUNE_BATCH_SIZE = 32;
 export const DEFAULT_USAGE_DAYS = 30;
 /** Soft cap so multi-window cloud snapshots stay under the heartbeat byte budget. */
 const MAX_CLOUD_EVENTS = 400;
@@ -160,6 +162,7 @@ async function parseTranscriptFile(agent: UsageAgent, path: string): Promise<Usa
 // ---------------------------------------------------------------------------
 
 interface ScanCacheEntry {
+  agent?: UsageAgent;
   size: number;
   mtimeMs: number;
   records: UsageRecord[];
@@ -170,14 +173,67 @@ interface ScanCache {
   files: Record<string, ScanCacheEntry>;
 }
 
+function cacheAgent(entry?: ScanCacheEntry): UsageAgent | undefined {
+  // Existing v6 caches only store the agent on individual records.
+  return entry?.agent ?? entry?.records?.[0]?.agent;
+}
+
 async function readScanCache(path: string): Promise<ScanCache> {
   try {
     const parsed = JSON.parse(await readFile(path, 'utf-8')) as ScanCache;
     if (parsed?.version === SCAN_CACHE_VERSION && parsed.files) return parsed;
-  } catch {
-    // Missing or corrupt cache: rebuild from scratch.
+  } catch (error) {
+    // Missing or corrupt cache: rebuild. Don't overwrite a temporarily unreadable file.
+    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT')
+      throw error;
   }
   return { version: SCAN_CACHE_VERSION, files: {} };
+}
+
+async function persistScanCache(
+  path: string,
+  original: ScanCache,
+  changes: Map<string, ScanCacheEntry | null>,
+): Promise<void> {
+  if (!changes.size) return;
+  await mkdir(dirname(path), { recursive: true });
+  let compromised = false;
+  const release = await lockfile.lock(path, {
+    realpath: false,
+    retries: { retries: 10, minTimeout: 10, maxTimeout: 100 },
+    // The default throws from a timer, outside the best-effort write's catch.
+    onCompromised: () => {
+      compromised = true;
+    },
+  });
+  try {
+    const latest = await readScanCache(path);
+    let dirty = false;
+    for (const [file, change] of changes) {
+      // Another scan may have refreshed, deleted or added this path during discovery.
+      const before = original.files[file];
+      const current = latest.files[file];
+      if (
+        before?.mtimeMs !== current?.mtimeMs ||
+        before?.size !== current?.size ||
+        cacheAgent(before) !== cacheAgent(current)
+      )
+        continue;
+      if (change) latest.files[file] = change;
+      else delete latest.files[file];
+      dirty = true;
+    }
+    if (!dirty || compromised) return;
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify(latest), { mode: 0o600 });
+      if (!compromised) await rename(temporary, path);
+    } finally {
+      await unlink(temporary).catch(() => {});
+    }
+  } finally {
+    if (!compromised) await release();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -400,23 +456,32 @@ export async function getUsageSummaries(
 
   const [rateTable, cache] = await Promise.all([
     loadModelRates({ cacheDir }),
-    readScanCache(cachePath),
+    readScanCache(cachePath).catch((): ScanCache => ({ version: SCAN_CACHE_VERSION, files: {} })),
   ]);
 
   const sources = (options.sources ?? usageSources()).filter(
     (source) => !options.session || source.agent === options.session.agent,
   );
   const sourceStatuses: UsageSourceStatus[] = [];
-  // Only successfully parsed cache misses — merged with the on-disk cache so
-  // overlapping day-window requests do not discard each other's entries.
-  const updatedCacheFiles: Record<string, ScanCacheEntry> = {};
+  const changes = new Map<string, ScanCacheEntry | null>();
   const records: UsageRecord[] = [];
   const legacyCloudKeyGroups = new Map<string, UsageRecord[]>();
 
   for (const source of sources) {
-    const candidates: CandidateFile[] = [];
+    const unseen = new Set<string>();
+    const root = join(source.dir, sep);
+    let discoverSince = sinceMs;
+    for (const [path, entry] of Object.entries(cache.files)) {
+      if (!path.startsWith(root) || cacheAgent(entry) !== source.agent) continue;
+      if (source.fileName ? basename(path) !== source.fileName : !path.endsWith('.jsonl')) continue;
+      unseen.add(path);
+      // Include cached older files in discovery, but not in this window's totals.
+      if (entry.mtimeMs < discoverSince) discoverSince = entry.mtimeMs;
+    }
+
+    const discovered: CandidateFile[] = [];
     try {
-      await walkJsonlFiles(source.dir, sinceMs, source.fileName, candidates);
+      await walkJsonlFiles(source.dir, discoverSince, source.fileName, discovered);
     } catch (error) {
       const missing = (error as NodeJS.ErrnoException)?.code === 'ENOENT';
       sourceStatuses.push({
@@ -429,12 +494,21 @@ export async function getUsageSummaries(
       continue;
     }
 
+    for (const file of discovered) unseen.delete(file.path);
+    const candidates =
+      discoverSince < sinceMs ? discovered.filter((file) => file.mtimeMs >= sinceMs) : discovered;
     candidates.sort((a, b) => a.path.localeCompare(b.path));
     let failedFiles = 0;
     for (const file of candidates) {
       const cached = cache.files[file.path];
+      const owner = cacheAgent(cached);
       let fileRecords: UsageRecord[];
-      if (cached && cached.size === file.size && cached.mtimeMs === file.mtimeMs) {
+      if (
+        cached &&
+        owner === source.agent &&
+        cached.size === file.size &&
+        cached.mtimeMs === file.mtimeMs
+      ) {
         fileRecords = cached.records;
       } else {
         try {
@@ -444,11 +518,14 @@ export async function getUsageSummaries(
           failedFiles++;
           continue;
         }
-        updatedCacheFiles[file.path] = {
-          size: file.size,
-          mtimeMs: file.mtimeMs,
-          records: fileRecords,
-        };
+        if (!owner || owner === source.agent) {
+          changes.set(file.path, {
+            agent: source.agent,
+            size: file.size,
+            mtimeMs: file.mtimeMs,
+            records: fileRecords,
+          });
+        }
       }
 
       for (const [recordIndex, record] of fileRecords.entries()) {
@@ -467,6 +544,20 @@ export async function getUsageSummaries(
         // Defer dedupe until each window is derived so a key that only collides
         // with an out-of-window older record still counts in smaller windows.
         records.push(record);
+      }
+    }
+
+    if (!failedFiles && unseen.size) {
+      // Recheck in bounded batches: a skipped symlink or failed stat isn't a removal.
+      const paths = [...unseen];
+      for (let start = 0; start < paths.length; start += PRUNE_BATCH_SIZE) {
+        const batch = paths.slice(start, start + PRUNE_BATCH_SIZE);
+        const results = await Promise.allSettled(batch.map((path) => lstat(path)));
+        for (const [index, path] of batch.entries()) {
+          const result = results[index];
+          if (result?.status === 'rejected' && result.reason?.code === 'ENOENT')
+            changes.set(path, null);
+        }
       }
     }
 
@@ -492,22 +583,10 @@ export async function getUsageSummaries(
     }
   }
 
-  // Persist best-effort: re-read then merge so concurrent window scans keep
-  // reusable entries from other day windows.
-  if (Object.keys(updatedCacheFiles).length > 0) {
-    try {
-      await mkdir(cacheDir, { recursive: true });
-      const latest = await readScanCache(cachePath);
-      await writeFile(
-        cachePath,
-        JSON.stringify({
-          version: SCAN_CACHE_VERSION,
-          files: { ...latest.files, ...updatedCacheFiles },
-        } satisfies ScanCache),
-      );
-    } catch {
-      // Read-only config dir: totals still work, rescans just reparse.
-    }
+  try {
+    await persistScanCache(cachePath, cache, changes);
+  } catch {
+    // Read-only config dir: totals still work, rescans just reparse.
   }
 
   const scanDurationMs = Date.now() - startedAt;
