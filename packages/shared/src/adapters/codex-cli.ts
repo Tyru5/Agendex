@@ -1,4 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { getHomeDir } from '../home-dir.ts';
 import { hashPath } from '../hash.ts';
@@ -51,18 +52,53 @@ function normalizeMarkdown(text: string): string {
   return stripProposedPlanTags(normalizeLineEndings(text)).trim();
 }
 
-function parseJsonLines(raw: string): unknown[] {
-  const parsed: unknown[] = [];
-  for (const line of raw.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+async function readRollout(filePath: string) {
+  const sessionMeta: NormalizedSessionMeta = { isSubagent: false };
+  const messages: NormalizedMessage[] = [];
+  let hasPlanMode = false;
+  function consume(line: string) {
+    // Skip tool output before decoding it. Escaped JSON keys need the full parser.
+    if (
+      !line.includes('"content"') &&
+      !line.includes('"session_meta"') &&
+      !line.includes('"turn_context"') &&
+      !line.includes('\\u')
+    )
+      return;
+    let record: unknown;
     try {
-      parsed.push(JSON.parse(trimmed));
+      record = JSON.parse(line.trim());
     } catch {
-      // ignore malformed line
+      return; // Ignore malformed or incomplete lines.
     }
+    if (!isRecord(record)) return;
+    if (record.type === 'session_meta' || record.session_meta !== undefined) {
+      updateSessionMeta(sessionMeta, record);
+    }
+    if (record.type === 'turn_context' && isRecord(record.payload)) {
+      const mode = record.payload.collaboration_mode;
+      if (isRecord(mode) && mode.mode === 'plan') hasPlanMode = true;
+    }
+    const message = extractMessage(record);
+    if (message) messages.push(message);
   }
-  return parsed;
+
+  // Decode UTF-8 across chunk boundaries and carry only the unfinished line forward.
+  const stream = createReadStream(filePath, { encoding: 'utf8', highWaterMark: 256 * 1024 });
+  let pending = '';
+  for await (const chunk of stream) {
+    const lines: string[] = chunk.split('\n');
+    const tail = lines.pop() ?? '';
+    for (const line of lines) {
+      consume(pending + line);
+      pending = '';
+      // Child rollouts reuse the parent prompt and must never be indexed.
+      if (sessionMeta.isSubagent) return { sessionMeta, messages, hasPlanMode };
+    }
+    pending += tail;
+  }
+  if (pending) consume(pending);
+  return { sessionMeta, messages, hasPlanMode };
 }
 
 function extractTextFromContent(content: unknown): string {
@@ -89,21 +125,15 @@ function isSubagentSource(source: unknown): boolean {
   return false;
 }
 
-function extractSessionMeta(lines: unknown[]): NormalizedSessionMeta {
-  const meta: NormalizedSessionMeta = { isSubagent: false };
+function updateSessionMeta(meta: NormalizedSessionMeta, line: Record<string, unknown>) {
+  const legacyMeta = isRecord(line.session_meta)
+    ? (line.session_meta as LegacySessionMeta)
+    : undefined;
 
-  for (const line of lines) {
-    if (!isRecord(line)) continue;
+  if (legacyMeta?.session_id && !meta.sessionId) meta.sessionId = legacyMeta.session_id;
+  if (legacyMeta?.started_at && !meta.startedAt) meta.startedAt = legacyMeta.started_at;
 
-    const legacyMeta = isRecord(line.session_meta)
-      ? (line.session_meta as LegacySessionMeta)
-      : undefined;
-
-    if (legacyMeta?.session_id && !meta.sessionId) meta.sessionId = legacyMeta.session_id;
-    if (legacyMeta?.started_at && !meta.startedAt) meta.startedAt = legacyMeta.started_at;
-
-    if (line.type !== 'session_meta' || !isRecord(line.payload)) continue;
-
+  if (line.type === 'session_meta' && isRecord(line.payload)) {
     // Prefer the unique thread id (payload.id). For subagents, payload.session_id
     // is often the *parent* thread — useful for parentThreadId fallback, not as
     // this rollout's identity.
@@ -152,8 +182,6 @@ function extractSessionMeta(lines: unknown[]): NormalizedSessionMeta {
   if (meta.parentThreadId && meta.sessionId && meta.parentThreadId !== meta.sessionId) {
     meta.isSubagent = true;
   }
-
-  return meta;
 }
 
 function normalizeRole(candidate: unknown, fallback = 'assistant'): string {
@@ -161,45 +189,20 @@ function normalizeRole(candidate: unknown, fallback = 'assistant'): string {
   return candidate;
 }
 
-function extractMessages(lines: unknown[]): NormalizedMessage[] {
-  const messages: NormalizedMessage[] = [];
-
-  for (const line of lines) {
-    if (!isRecord(line)) continue;
-
-    if (
-      line.type === 'response_item' &&
-      isRecord(line.payload) &&
-      line.payload.type === 'message'
-    ) {
-      const text = extractTextFromContent(line.payload.content);
-      if (!text.trim()) continue;
-      messages.push({
-        role: normalizeRole(line.payload.role),
-        text,
-        phase: typeof line.payload.phase === 'string' ? line.payload.phase : undefined,
-      });
-      continue;
-    }
-
-    const hasLegacyFields =
-      line.content !== undefined ||
-      line.role !== undefined ||
-      line.session_meta !== undefined ||
-      line.type === 'message';
-
-    if (!hasLegacyFields || line.session_meta !== undefined) continue;
-
-    const text = extractTextFromContent(line.content);
-    if (!text.trim()) continue;
-
-    messages.push({
-      role: normalizeRole(line.role, 'user'),
+function extractMessage(line: Record<string, unknown>): NormalizedMessage | undefined {
+  if (line.type === 'response_item' && isRecord(line.payload) && line.payload.type === 'message') {
+    const text = extractTextFromContent(line.payload.content);
+    if (!text.trim()) return;
+    return {
+      role: normalizeRole(line.payload.role),
       text,
-    });
+      phase: typeof line.payload.phase === 'string' ? line.payload.phase : undefined,
+    };
   }
 
-  return messages;
+  if (line.session_meta !== undefined || line.content === undefined) return;
+  const text = extractTextFromContent(line.content);
+  if (text.trim()) return { role: normalizeRole(line.role, 'user'), text };
 }
 
 function extractProposedPlanBlocks(messages: NormalizedMessage[]): string[] {
@@ -216,17 +219,6 @@ function extractProposedPlanBlocks(messages: NormalizedMessage[]): string[] {
   }
 
   return blocks;
-}
-
-function hasPlanModeEvidence(lines: unknown[]): boolean {
-  return lines.some((line) => {
-    if (!isRecord(line) || line.type !== 'turn_context' || !isRecord(line.payload)) {
-      return false;
-    }
-
-    const collaborationMode = line.payload.collaboration_mode;
-    return isRecord(collaborationMode) && collaborationMode.mode === 'plan';
-  });
 }
 
 function selectPlanContent(messages: NormalizedMessage[]): {
@@ -398,21 +390,12 @@ export const codexCliAdapter: AgentAdapter = {
 
   async parse(filePath: string): Promise<Plan[]> {
     try {
-      const raw = await readFile(filePath, 'utf-8');
-      const lines = parseJsonLines(raw);
-      if (lines.length === 0) return [];
-
-      // Multi-agent child threads get their own rollout files. They re-use the
-      // parent prompt (and sometimes plan-like structure), which previously
-      // flooded the index/cloud with near-duplicate "plans". Never index them.
-      const sessionMeta = extractSessionMeta(lines);
+      const { sessionMeta, messages, hasPlanMode } = await readRollout(filePath);
       if (sessionMeta.isSubagent) return [];
 
-      const messages = extractMessages(lines);
       const { content, planBlocks } = selectPlanContent(messages);
       if (!content.trim()) return [];
 
-      const hasPlanMode = hasPlanModeEvidence(lines);
       if (planBlocks.length === 0 && !hasPlanMode) return [];
 
       const stats = await stat(filePath);
