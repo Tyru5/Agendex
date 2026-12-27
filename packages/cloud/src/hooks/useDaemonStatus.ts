@@ -26,9 +26,11 @@ export function useDaemonStatus(enabled = true): DaemonStatusResult {
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
+    if (!enabled) return;
+    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), CLI_DAEMON_STATUS_POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, []);
+  }, [enabled]);
 
   return useMemo(() => {
     if (result === undefined) return { aggregateStatus: 'unknown' as const, devices: [] };
