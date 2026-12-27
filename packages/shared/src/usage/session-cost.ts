@@ -108,14 +108,17 @@ export function countPlansInSession(
   plans: readonly SessionCostPlan[],
   identity: SessionIdentity,
 ): number {
-  return plans.filter((plan) => {
-    const candidate = resolveUsageSession(plan);
-    return (
-      typeof candidate !== 'string' &&
-      candidate.agent === identity.agent &&
-      candidate.sessionId === identity.sessionId
-    );
-  }).length;
+  let count = 0;
+  for (const plan of plans) {
+    if (plan?.agent !== identity.agent || !plan.metadata) continue;
+    for (const field of SESSION_FIELDS) {
+      if (string(plan.metadata[field]) !== identity.sessionId) continue;
+      // A matching field still needs the resolver's ambiguity and provenance checks.
+      if (typeof resolveUsageSession(plan) !== 'string') count++;
+      break;
+    }
+  }
+  return count;
 }
 
 /** Input summary MUST have been filtered to this exact agent and session before aggregation. */

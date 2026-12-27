@@ -78,6 +78,19 @@ test('conflicting aliases and guessed Claude filenames are rejected', () => {
     }),
   ).toEqual({ agent: 'claude-code', sessionId: 'a' });
 });
+test('peer counts accept trimmed session_id but reject conflicts and unverified matches', () => {
+  const matching = [
+    { ...plan, metadata: { session_id: ' thread-1 ' } },
+    { ...plan, metadata: { sessionId: 'thread-1', session_id: 'thread-1' } },
+  ];
+  const rejected = [
+    { ...plan, metadata: { sessionId: 'thread-1', session_id: 'other' } },
+    { ...plan, metadata: { sessionId: 'thread-1', sessionIdSource: 'omp' } },
+    { ...plan, metadata: { sessionId: 'Thread-1' } },
+  ];
+  expect(countPlansInSession(matching, identity)).toBe(2);
+  expect(countPlansInSession(rejected, identity)).toBe(0);
+});
 test('multiple plans share one whole-session amount without splitting or adding cost', () => {
   const peers = [plan, { ...plan }, { agent: 'grok', metadata: { sessionId: 'thread-1' } }];
   const cost = sessionCostFromSnapshots(
