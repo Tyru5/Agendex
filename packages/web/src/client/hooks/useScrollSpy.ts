@@ -1,6 +1,27 @@
 import { useEffect, useState } from 'react';
 import { getVerticalScrollContainer, isViewportScrollContainer } from '../lib/scroll-container.ts';
 
+export function resolveHeadingTargets(root: ParentNode, headingIds: string[]): Element[] {
+  // Only anchors need a scan. The browser already indexes IDs, including unrelated ones.
+  const anchors = new Map<string, Element>();
+  for (const el of root.querySelectorAll('[data-agendex-anchor]')) {
+    const anchor = el.getAttribute('data-agendex-anchor');
+    if (anchor !== null && !anchors.has(anchor)) anchors.set(anchor, el);
+  }
+
+  const doc = root.ownerDocument ?? document;
+  const targets: Element[] = [];
+  for (const id of headingIds) {
+    let target = anchors.get(id) ?? doc.getElementById(id);
+    // An earlier duplicate can be the scroll root itself or in another pane.
+    if (target && (target === root || !root.contains(target))) {
+      target = root.querySelector(`#${CSS.escape(id)}`);
+    }
+    if (target) targets.push(target);
+  }
+  return targets;
+}
+
 export function useScrollSpy(headingIds: string[]): string | null {
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -11,7 +32,7 @@ export function useScrollSpy(headingIds: string[]): string | null {
     if (!firstId) return;
 
     const firstEl =
-      document.querySelector(`[data-agendex-anchor="${firstId}"]`) ??
+      document.querySelector(`[data-agendex-anchor="${CSS.escape(firstId)}"]`) ??
       document.getElementById(firstId);
     if (!firstEl) return;
 
@@ -34,12 +55,7 @@ export function useScrollSpy(headingIds: string[]): string | null {
       { root: observerRoot, rootMargin: '0px 0px -80% 0px', threshold: 0 },
     );
 
-    const elements = headingIds.flatMap((id) => {
-      const el =
-        searchRoot.querySelector(`[data-agendex-anchor="${id}"]`) ??
-        searchRoot.querySelector(`#${CSS.escape(id)}`);
-      return el ? [el] : [];
-    });
+    const elements = resolveHeadingTargets(searchRoot, headingIds);
 
     for (const el of elements) observer.observe(el);
 
