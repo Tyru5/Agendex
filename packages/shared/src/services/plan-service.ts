@@ -9,7 +9,12 @@ import { getHomeDir } from '../home-dir.ts';
 import { hashPath } from '../hash.ts';
 import { clearPlanRepoRootCache, resolvePlanRepoRootCached } from '../git.ts';
 import type { AgentAdapter, Plan, PlannotatorWritebackPayload } from '../types.ts';
-import { annotatePlanValueMetadata, isIndexablePlan } from './plan-value.ts';
+import {
+  applyPlanValueAssessment,
+  assessPlanValue,
+  isIndexablePlan,
+  type PlanValueAssessment,
+} from './plan-value.ts';
 
 function getUserPlansDir(): string {
   return join(getConfigDir(), 'plans');
@@ -281,23 +286,35 @@ function loadValueOverrides(): Record<string, string> {
   return loadConfig()?.planValueOverrides ?? {};
 }
 
+interface ParsedPlan {
+  plan: Plan;
+  value?: { restored: boolean; assessment: PlanValueAssessment };
+}
+
 /**
  * `overrides` is the snapshot the caller loaded: a full scan builds its whole
  * index from one snapshot even if a concurrent rescan reloads the config.
  */
-function preparePlanForIndex(plan: Plan, overrides = localValueOverrides): Plan {
+function preparePlanForIndex(parsed: ParsedPlan, overrides = localValueOverrides): Plan {
+  const { plan } = parsed;
   const metadata = { ...plan.metadata };
   if (metadata.localPlanValueOverride === true) {
     delete metadata.planValueOverride;
     delete metadata.localPlanValueOverride;
   }
-  if (overrides[plan.id] !== undefined) {
+  const restored = overrides[plan.id] !== undefined;
+  if (restored) {
     metadata.planValueOverride = 'manual';
     metadata.localPlanValueOverride = true;
   }
-  plan = { ...plan, metadata };
+  const indexed = { ...plan, metadata };
+  // Only the local override can change the classifier inputs on a parse-cache hit.
+  if (parsed.value?.restored !== restored) {
+    parsed.value = { restored, assessment: assessPlanValue(indexed) };
+  }
   const workspace = plan.workspace ?? resolvePlanRepoRootCached(plan) ?? undefined;
-  return annotatePlanValueMetadata(workspace ? { ...plan, workspace } : plan);
+  if (workspace) indexed.workspace = workspace;
+  return applyPlanValueAssessment(indexed, parsed.value.assessment);
 }
 
 /**
@@ -322,12 +339,12 @@ function clearSourceFailure(sourcePath: string): void {
 }
 
 /**
- * Raw (pre-`preparePlanForIndex`) parse results from the last full scan, keyed
+ * Raw parse results and their private assessments from the last full scan, keyed
  * by resolved source path, then by parse scope (adapter + scan root, or the
  * generic markdown metadata). A full scan reuses an entry while the stat
  * fingerprint of the source's dependencies is unchanged.
  */
-type ParseCache = Map<string, Map<string, { fingerprint: string; plans: Plan[] }>>;
+type ParseCache = Map<string, Map<string, { fingerprint: string; plans: ParsedPlan[] }>>;
 let parseCache: ParseCache = new Map();
 let parseCacheAdapterKey = '';
 
@@ -357,10 +374,10 @@ async function parseSourceForScan(
   dependencies: string[] | undefined,
   parse: () => Promise<Plan[]>,
   nextCache: ParseCache,
-): Promise<Plan[] | undefined> {
+): Promise<ParsedPlan[] | undefined> {
   const sourceKey = resolve(sourcePath);
   const fingerprint = dependencies ? await statFingerprint(dependencies) : undefined;
-  const remember = (plans: Plan[]) => {
+  const remember = (plans: ParsedPlan[]) => {
     if (fingerprint === undefined) return;
     let scopes = nextCache.get(sourceKey);
     if (!scopes) nextCache.set(sourceKey, (scopes = new Map()));
@@ -372,7 +389,7 @@ async function parseSourceForScan(
     return cached.plans;
   }
   try {
-    const plans = await parse();
+    const plans = (await parse()).map((plan) => ({ plan }));
     clearSourceFailure(sourcePath);
     remember(plans);
     return plans;
@@ -464,11 +481,11 @@ interface ScanContext {
 function indexSourcePlans(
   context: ScanContext,
   sourcePath: string,
-  plans: Plan[] | undefined,
+  plans: ParsedPlan[] | undefined,
   belongs: (plan: Plan) => boolean,
 ): number {
   const indexed = plans
-    ? plans.map((plan) => preparePlanForIndex(plan, context.overrides))
+    ? plans.map((parsed) => preparePlanForIndex(parsed, context.overrides))
     : plansForPath(context.previous, sourcePath, belongs);
   for (const plan of indexed) context.next.set(plan.id, plan);
   return indexed.length;
@@ -914,7 +931,7 @@ export async function create(agentName: string, title: string, content: string):
 
   // The user wrote this plan, so the low-value classifier must not hide it, however short.
   writeValueOverride(plan.id, filePath, true);
-  const annotated = preparePlanForIndex(plan);
+  const annotated = preparePlanForIndex({ plan });
   store.set(annotated.id, annotated);
   notifyPlansChanged();
   return annotated;
@@ -1005,7 +1022,7 @@ async function rescanGenericMarkdownPlan(
     }
     return removed;
   }
-  const annotated = preparePlanForIndex(plan);
+  const annotated = preparePlanForIndex({ plan });
   store.set(annotated.id, annotated);
   notifyPlansChanged();
   return [annotated];
@@ -1055,7 +1072,7 @@ export async function rescanFile(filePath: string) {
       continue;
     }
     removePlansForPath(sourcePath, belongs);
-    const plans = rawPlans.map((plan) => preparePlanForIndex(plan));
+    const plans = rawPlans.map((plan) => preparePlanForIndex({ plan }));
     for (const plan of plans) {
       store.set(plan.id, plan);
     }
