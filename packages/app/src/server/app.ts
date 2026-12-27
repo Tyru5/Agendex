@@ -9,7 +9,7 @@ import {
 } from '@agendex/shared';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import type { UpgradeWebSocket } from 'hono/ws';
+import type { UpgradeWebSocket, WSContext } from 'hono/ws';
 import { AUTH_TOKEN, authMiddleware, isAuthToken } from './auth.ts';
 import {
   createCorsOriginResolver,
@@ -56,6 +56,7 @@ export function buildAgendexApp(options: BuildAgendexAppOptions): BuiltAgendexAp
   const clients = new Set<{ send: (data: string) => void }>();
 
   function broadcast(event: string, data: unknown) {
+    if (clients.size === 0) return;
     const msg = JSON.stringify({ event, data });
     for (const client of clients) {
       try {
@@ -86,7 +87,10 @@ export function buildAgendexApp(options: BuildAgendexAppOptions): BuiltAgendexAp
       return scan();
     })
     .then(() => {
-      const watcherCallback = () => broadcast('plan:updated', getIndexablePlans());
+      const watcherCallback = () => {
+        if (clients.size === 0) return;
+        broadcast('plan:updated', getIndexablePlans());
+      };
       setPlanSourcesWatcherCallback(watcherCallback);
       startWatching(watcherCallback);
 
@@ -98,7 +102,7 @@ export function buildAgendexApp(options: BuildAgendexAppOptions): BuiltAgendexAp
           const fp = buildFingerprint();
           if (fp !== lastFingerprint) {
             lastFingerprint = fp;
-            broadcast('plan:updated', getIndexablePlans());
+            watcherCallback();
           }
         })().catch((error) => {
           console.error('[agendex] fallback plan scan failed:', error);
@@ -118,14 +122,19 @@ export function buildAgendexApp(options: BuildAgendexAppOptions): BuiltAgendexAp
       if (!isAuthToken(token)) return c.json({ error: 'unauthorized' }, 401);
       return next();
     },
-    upgradeWebSocket(() => ({
-      onOpen(_event, ws) {
-        clients.add(ws);
-      },
-      onClose(_event, ws) {
-        clients.delete(ws);
-      },
-    })),
+    upgradeWebSocket(() => {
+      let client: WSContext | undefined;
+      return {
+        onOpen(_event, ws) {
+          client = ws;
+          clients.add(ws);
+        },
+        onClose() {
+          // Bun supplies a new WSContext wrapper for each event.
+          if (client) clients.delete(client);
+        },
+      };
+    }),
   );
 
   app.get('/api/v1/health', (c) => c.json({ ok: true }));
