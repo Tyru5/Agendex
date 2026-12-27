@@ -66,8 +66,14 @@ export async function readPlanVersionsWithinBudget(
   const rows: Doc<'planVersions'>[] = [];
   let bytes = 0;
   let cursor: number | undefined;
-  while (rows.length < args.maxRows && bytes < args.budgetBytes) {
-    const row = await ctx.db
+  const withinBudget = () => rows.length < args.maxRows && bytes < args.budgetBytes;
+  const append = (row: Doc<'planVersions'>) => {
+    rows.push(row);
+    bytes += approxPlanVersionBytes(row);
+    cursor = row.version;
+  };
+  const range = () =>
+    ctx.db
       .query('planVersions')
       .withIndex('by_plan_version', (q) => {
         const plan = q.eq('planId', args.planId);
@@ -79,14 +85,25 @@ export async function readPlanVersionsWithinBudget(
         if (cursor !== undefined) return plan.lt('version', cursor);
         return args.maxVersion === undefined ? plan : plan.lte('version', args.maxVersion);
       })
-      .order(args.order)
-      .first();
-    if (!row) return { rows, mayHaveMore: false };
-    rows.push(row);
-    bytes += approxPlanVersionBytes(row);
-    cursor = row.version;
+      .order(args.order);
+
+  async function readByCursor() {
+    while (withinBudget()) {
+      const row = await range().first();
+      if (!row) return { rows, mayHaveMore: false };
+      append(row);
+    }
+    return { rows, mayHaveMore: true };
   }
-  return { rows, mayHaveMore: true };
+
+  if (args.order === 'asc' || !withinBudget()) return readByCursor();
+  for await (const row of range()) {
+    // On a tie, resume strict seeks so we read at most one discarded snapshot.
+    if (row.version === cursor) return readByCursor();
+    append(row);
+    if (!withinBudget()) return { rows, mayHaveMore: true };
+  }
+  return { rows, mayHaveMore: false };
 }
 
 /**
