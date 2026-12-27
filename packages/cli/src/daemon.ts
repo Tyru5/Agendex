@@ -796,7 +796,7 @@ export async function startSupervisor(): Promise<void> {
   const restartTimes: number[] = [];
 
   while (!stopping) {
-    const workerArgs = [scriptPath, 'start', '--worker'];
+    const workerArgs = [scriptPath, 'start', '--worker', '--agendex-cli'];
     if (isDevMode()) workerArgs.push('--dev');
 
     workerProc = spawn(process.execPath, workerArgs, {
