@@ -25,7 +25,6 @@ import { renderHelp } from './help.ts';
 import { requestWorkerShutdown, runWorker, startSupervisor } from './daemon.ts';
 import { runHookReviewCommand, runHooksCommand } from './hooks.ts';
 import { writeStderr, writeStdout } from './stdio.ts';
-import { runMcpServer } from './mcp.ts';
 import {
   acquireDaemonStartLock,
   type DaemonPidInfo,
@@ -404,6 +403,7 @@ async function main(): Promise<number> {
     }
 
     case 'mcp': {
+      const { runMcpServer } = await import('./mcp.ts');
       return runMcpServer(args);
     }
 
