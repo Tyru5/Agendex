@@ -31,6 +31,7 @@ import {
   type PlanSortBy,
   type PlanState,
   LazyPlanViewer,
+  preloadPlanViewer,
   FilePlanLookupContext,
   localFilePlanCounts,
   filePlanSearchQuery,
@@ -3459,6 +3460,9 @@ export function DashboardRoute() {
     ? desktopHasCloudToken && convexAuth.isAuthenticated
     : isAuthenticated;
   const routeLoading = desktop ? desktopAuthLoading : isLoading;
+  useEffect(() => {
+    if (routeAuthenticated) void preloadPlanViewer();
+  }, [routeAuthenticated]);
   const avatars = useQuery(api.agentAvatars.listMyAgentAvatars, routeAuthenticated ? {} : 'skip');
   const { needsOnboarding, onboardingResolved } = useSubscription({
     enabled: !routeLoading && routeAuthenticated,
