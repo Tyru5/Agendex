@@ -1,3 +1,4 @@
+import { getDocumentSize } from 'convex/values';
 import type { Doc } from './_generated/dataModel';
 import type { QueryCtx } from './_generated/server';
 
@@ -98,23 +99,46 @@ export async function takeLiveByContinuityKeys(
   return plans;
 }
 
-/**
- * Fallback for missing or changed continuity keys. Read newest first across
- * live metadata only; callers still check kind, writeback capability and keys.
- */
-export async function takeNewestLiveCandidates(
+const LIVE_PROBE_MAX_DOCS = 10;
+const LIVE_PROBE_MAX_BYTES = 64 * 1024;
+
+// Only an exhausted probe with no new match can rule out the owner scan.
+// Its own limit can overshoot by one document, without moving the original cutoff.
+async function needsOwnerScan(
   ctx: Pick<QueryCtx, 'db'>,
   ownerId: string,
-  budget: PlanReadBudget,
-  maxDocs = OWNER_PLAN_SCAN_MAX_DOCS,
-): Promise<Doc<'plans'>[]> {
-  if (budget.remainingBytes <= 0) return [];
-  const plans: Doc<'plans'>[] = [];
+  couldAddMatch: (plan: Doc<'plans'>) => boolean,
+): Promise<boolean> {
+  let docs = 0;
+  let bytes = 0;
   for await (const plan of ctx.db
     .query('plans')
     .withIndex('by_owner_and_plannotatorLiveness', (q) =>
       q.eq('ownerId', ownerId).eq('metadata.plannotator.liveness', 'live'),
     )
+    .order('desc')) {
+    docs++;
+    bytes += getDocumentSize(plan);
+    if (docs > LIVE_PROBE_MAX_DOCS || bytes >= LIVE_PROBE_MAX_BYTES || couldAddMatch(plan)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Only the original newest-first owner window can supply fallback matches. */
+export async function takeOwnerPlansForLiveFallback(
+  ctx: Pick<QueryCtx, 'db'>,
+  ownerId: string,
+  budget: PlanReadBudget,
+  couldAddMatch: (plan: Doc<'plans'>) => boolean,
+  maxDocs = OWNER_PLAN_SCAN_MAX_DOCS,
+): Promise<Doc<'plans'>[]> {
+  if (budget.remainingBytes <= 0 || !(await needsOwnerScan(ctx, ownerId, couldAddMatch))) return [];
+  const plans: Doc<'plans'>[] = [];
+  for await (const plan of ctx.db
+    .query('plans')
+    .withIndex('by_owner', (q) => q.eq('ownerId', ownerId))
     .order('desc')) {
     plans.push(plan);
     chargePlanRead(budget, plan);

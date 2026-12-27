@@ -16,7 +16,7 @@ import {
   createPlanReadBudget,
   takeLiveByContinuityKeys,
   takeNewestByContinuityKeys,
-  takeNewestLiveCandidates,
+  takeOwnerPlansForLiveFallback,
 } from './ownerPlanScan';
 import { requireSubscription } from './entitlements';
 import { plannotatorWritebackValidator } from './validators';
@@ -198,17 +198,18 @@ async function findCurrentLivePlannotatorPlan(
   for (const row of Array.from(keyMismatched.values())) considerKeyed(row);
 
   // Last resort: when nothing was found via pointers or the continuity-key index,
-  // scan the owner's live candidates for a row that shares any candidate key.
+  // scan the owner's recent plans for a live row that shares any candidate key.
   // The continuity index only stores the canonical key, so a replacement indexed
   // under `source:` is invisible to a lookup by an ended row's `path:` key — the
   // scan recovers that link.
   if (deepScan && liveCandidates.length === 0) {
-    for (const row of await takeNewestLiveCandidates(ctx, ownerId, budget)) {
-      if (seen.has(row._id)) continue;
-      seen.add(row._id);
-      if (!planHasLivePlannotatorMetadata(row)) continue;
-      if (!plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey))) continue;
-      liveCandidates.push(row);
+    const couldAddMatch = (row: Doc<'plans'>) =>
+      !seen.has(row._id) &&
+      planHasLivePlannotatorMetadata(row) &&
+      plannotatorContinuityKeys(row).some((rowKey) => keySet.has(rowKey));
+    const ownerPlans = await takeOwnerPlansForLiveFallback(ctx, ownerId, budget, couldAddMatch);
+    for (const row of ownerPlans) {
+      if (couldAddMatch(row)) liveCandidates.push(row);
     }
   }
 
