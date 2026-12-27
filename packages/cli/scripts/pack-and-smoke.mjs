@@ -44,9 +44,11 @@ async function verifyDirectRuntime() {
   };
 
   try {
+    await writeUpdateCache(env.AGENDEX_UPDATE_CACHE_FILE, '999.0.0');
     const status = runSync(nodeBin, [workspaceCli, 'status'], { env });
     assert.equal(status.status, 0, status.stderr || status.stdout);
     assert.match(status.stdout, /Config file\s+!\s+missing/);
+    assert.doesNotMatch(status.stderr, /update available/);
 
     const cloudState = {
       heartbeatCount: 0,
@@ -58,7 +60,6 @@ async function verifyDirectRuntime() {
       await exerciseLogin({ ...env, AGENDEX_DISABLE_BROWSER: '1' }, server.baseUrl);
       await exerciseLogin({ ...env, PATH: '/definitely-missing' }, server.baseUrl);
       await createCursorFixture(homeDir);
-      await exerciseUpdateCheck(workspaceCli, env, repoRoot, 'help');
       await exerciseSyncParse(env);
       await exerciseDaemon(env, cloudState);
 
@@ -126,9 +127,12 @@ async function exerciseSyncParse(env) {
     config.convexUrl = 'http://127.0.0.1:9';
     await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
 
+    // A stale advisory for the now-installed version must not show again.
+    await writeUpdateCache(env.AGENDEX_UPDATE_CACHE_FILE, cliVersion);
     const sync = runSync(nodeBin, [workspaceCli, 'sync'], { env });
     assert.notEqual(sync.status, 0, 'expected sync against an unreachable host to fail');
     assert.match(sync.stdout, /Found 1 syncable plans/);
+    assert.doesNotMatch(sync.stderr, /update available/);
   } finally {
     config.convexUrl = originalConvexUrl;
     await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
@@ -166,62 +170,6 @@ async function exerciseDaemon(env, cloudState) {
       return true;
     }
   }, 10_000);
-}
-
-async function exerciseUpdateCheck(
-  binary,
-  env,
-  cwd = repoRoot,
-  bypassCommand = 'status',
-  executeDirectly = false,
-) {
-  const cacheFile = env.AGENDEX_UPDATE_CACHE_FILE;
-  assert.ok(cacheFile, 'missing AGENDEX_UPDATE_CACHE_FILE');
-
-  await writeUpdateCache(cacheFile, { updateAvailable: true, current: '0.0.1', latest: '999.0.0' });
-
-  // Update model is advisory: the CLI prints the notice but still runs the command.
-  const advised = await withUnreachableConvexUrl(env, () =>
-    runCli(binary, ['sync'], { cwd, env }, executeDirectly),
-  );
-  assert.match(advised.stderr, /update available/, advised.stderr || advised.stdout);
-  assert.match(advised.stdout, /Found 1 syncable plans/, advised.stderr || advised.stdout);
-
-  const bypassed = runCli(binary, [bypassCommand], { cwd, env }, executeDirectly);
-  assert.equal(bypassed.status, 0, bypassed.stderr || bypassed.stdout);
-  assert.doesNotMatch(bypassed.stderr, /update available/);
-
-  await writeUpdateCache(cacheFile, {
-    updateAvailable: true,
-    current: '0.0.1',
-    latest: cliVersion,
-  });
-
-  const allowed = await withUnreachableConvexUrl(env, () =>
-    runCli(binary, ['sync'], { cwd, env }, executeDirectly),
-  );
-  assert.match(allowed.stdout, /Found 1 syncable plans/);
-  assert.doesNotMatch(allowed.stderr, /update available/);
-}
-
-async function withUnreachableConvexUrl(env, run) {
-  const configPath = join(env.HOME, '.agendex', 'config.json');
-
-  try {
-    const original = JSON.parse(await readFile(configPath, 'utf-8'));
-    await writeFile(
-      configPath,
-      `${JSON.stringify({ ...original, convexUrl: 'http://127.0.0.1:9' }, null, 2)}\n`,
-    );
-
-    try {
-      return run();
-    } finally {
-      await writeFile(configPath, `${JSON.stringify(original, null, 2)}\n`);
-    }
-  } catch {
-    return run();
-  }
 }
 
 async function createCursorFixture(homeDir) {
@@ -402,6 +350,8 @@ async function verifyInstalledTarball(name, _tarballPath, getArgs, options = {})
       AGENDEX_UPDATE_CACHE_FILE: join(projectDir, '.agendex-update-cache.json'),
     };
 
+    // Help bypasses an available update; sync must advertise it and still run.
+    await writeUpdateCache(env.AGENDEX_UPDATE_CACHE_FILE, '999.0.0');
     const smoke = runCli(binary, ['help'], { cwd: projectDir, env }, executeDirectly);
     assert.equal(
       smoke.status,
@@ -409,13 +359,14 @@ async function verifyInstalledTarball(name, _tarballPath, getArgs, options = {})
       `${name} binary failed\n${smoke.error?.stack || smoke.stderr || smoke.stdout}`,
     );
     assert.match(smoke.stdout, /Usage:/);
+    assert.doesNotMatch(smoke.stderr, /update available/);
 
     await createCursorFixture(projectDir);
     await writeSmokeConfig(projectDir);
-    await exerciseUpdateCheck(binary, env, projectDir, 'status', executeDirectly);
 
     const sync = runCli(binary, ['sync'], { cwd: projectDir, env }, executeDirectly);
     assert.notEqual(sync.status, 0, `${name} sync should fail against an unreachable cloud`);
+    assert.match(sync.stderr, /update available/, sync.stderr || sync.stdout);
     assert.match(
       sync.stdout,
       /Found 1 syncable plans/,
@@ -431,7 +382,8 @@ async function verifyInstalledTarball(name, _tarballPath, getArgs, options = {})
   }
 }
 
-async function writeUpdateCache(filePath, result) {
+async function writeUpdateCache(filePath, latest) {
+  const result = { updateAvailable: true, current: '0.0.1', latest };
   await writeFile(filePath, `${JSON.stringify({ result, ts: Date.now() })}\n`);
 }
 

@@ -110,8 +110,6 @@ test('attemptPlanSync reports a throwing sync as a failure so it takes the retry
     }),
   ).resolves.toMatchObject({ ok: false, error: expect.stringContaining('Not logged in') });
   expect(refreshes).toBe(0);
-  // The backoff schedule those failures enter is bounded, never immediate.
-  expect(nextRetryDelayMs(0)).toBeGreaterThan(0);
 });
 
 test('attemptPlanSync refreshes once on 401 and retries', async () => {

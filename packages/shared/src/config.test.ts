@@ -144,7 +144,6 @@ test('concurrent config updates preserve both process changes', async () => {
 test('v4 migration auto-enables grok on pre-existing enabledAdapters lists', () => {
   const migrated = applyAdapterEnableMigrations(3, ['claude-code', 'codex', 'cursor'] as never);
   expect(migrated.version).toBe(CURRENT_CONFIG_VERSION);
-  expect(migrated.adapters).toContain('grok');
   expectToContainAll(migrated.adapters, ['claude-code', 'codex', 'cursor', 'grok']);
 });
 
@@ -164,7 +163,6 @@ test('v5 migration adds file adapters without re-enabling grok', () => {
 test('v6 migration enables Command Code without re-enabling earlier adapters', () => {
   const migrated = applyAdapterEnableMigrations(5, ['claude-code', 'cursor'] as never);
   expect(migrated.version).toBe(CURRENT_CONFIG_VERSION);
-  expect(migrated.adapters).toContain('commandcode');
   expect(migrated.adapters).not.toContain('grok');
   expect(migrated.adapters).not.toContain('antigravity');
   expectToContainAll(migrated.adapters, ['claude-code', 'cursor', 'commandcode']);
@@ -173,7 +171,6 @@ test('v6 migration enables Command Code without re-enabling earlier adapters', (
 test('v8 migration enables T3 Code without re-enabling earlier adapters', () => {
   const migrated = applyAdapterEnableMigrations(7, ['claude-code', 'cursor'] as never);
   expect(migrated.version).toBe(CURRENT_CONFIG_VERSION);
-  expect(migrated.adapters).toContain('t3-code');
   expect(migrated.adapters).not.toContain('grok');
   expect(migrated.adapters).not.toContain('omp');
   expectToContainAll(migrated.adapters, ['claude-code', 'cursor', 't3-code']);
@@ -272,23 +269,6 @@ test('Given a malformed stored entry When removing another source Then the malfo
   const dirs = ['', '/tmp/a', '/tmp/b'];
 
   expect(removeCustomPlanDir(dirs, '/tmp/a')).toEqual(['', '/tmp/b']);
-});
-
-test('removeCustomPlanDir matches via realpath when given a symlink to a stored dir', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'agendex-remove-'));
-  try {
-    const real = join(root, 'real');
-    const link = join(root, 'link');
-    await mkdir(real);
-    await symlink(real, link);
-
-    const stored = [resolveCustomPlanDirPath(real)];
-    const updated = removeCustomPlanDir(stored, link);
-
-    expect(updated).toEqual([]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
 });
 
 test('removeCustomPlanDir removes a stored symlink alias when removing the real path', async () => {

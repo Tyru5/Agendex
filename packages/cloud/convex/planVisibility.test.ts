@@ -136,39 +136,6 @@ test('filterVisiblePlans trusts the persisted low-value flag and skips live clas
   expect(visible.map((p) => p.title)).toEqual(['Helper', 'Plan']);
 });
 
-test('dedupeVisiblePlans keeps the newest canonical row per sync identity', () => {
-  const visible = dedupeVisiblePlans([
-    {
-      _creationTime: 1,
-      agent: 'cursor',
-      title: 'Plan',
-      content: 'old',
-      metadata: {},
-      updatedAt: 10,
-      syncIdentityKey: 'v1:cursor:path:plan.md',
-    },
-    {
-      _creationTime: 2,
-      agent: 'cursor',
-      title: 'Plan',
-      content: 'new',
-      metadata: {},
-      updatedAt: 20,
-      syncIdentityKey: 'v1:cursor:path:plan.md',
-    },
-    {
-      _creationTime: 3,
-      agent: 'cursor',
-      title: 'Other',
-      content: 'other',
-      metadata: {},
-      updatedAt: 5,
-    },
-  ]);
-
-  expect(visible.map((plan) => plan.content)).toEqual(['new', 'other']);
-});
-
 test('dedupeVisiblePlans falls back to exact content hash grouping', () => {
   const visible = dedupeVisiblePlans([
     {

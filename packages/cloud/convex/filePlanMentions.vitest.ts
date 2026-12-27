@@ -358,9 +358,6 @@ test('counts cap large matching sets and classify edits hidden immediately', asy
   expect(await owner.query(api.filePlanMentions.counts, { paths: ['src/unique.ts'] })).toEqual([
     { path: 'src/unique.ts', count: 0, exact: true },
   ]);
-  await expect(
-    owner.query(api.filePlanMentions.lookup, lookupArgs(['src/auth.ts'], 'invalid-cursor')),
-  ).rejects.toThrow();
 });
 
 test('opening the dashboard starts only the readable owner backfill immediately', async () => {

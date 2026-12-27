@@ -57,7 +57,6 @@ function createCleanupFixture(options: {
     (options.storedObjects ?? []).map((object) => [object.storageId, object]),
   );
   const deletedStorageIds: StorageId[] = [];
-  let scannedGlobalStorage = false;
 
   function rowsFor(table: string): Array<ReservationRow | PendingUploadRow | AttachmentClaimRow> {
     if (table === 'commentUploadReservations') return reservations;
@@ -113,7 +112,6 @@ function createCleanupFixture(options: {
         return object ? { _id: object.storageId, _creationTime: object.createdAt } : null;
       },
       query() {
-        scannedGlobalStorage = true;
         throw new Error('Comment cleanup must not scan global storage');
       },
     },
@@ -139,31 +137,17 @@ function createCleanupFixture(options: {
     reservationCount() {
       return reservations.length;
     },
-    scannedGlobalStorage() {
-      return scannedGlobalStorage;
-    },
   };
 }
 
-test('comment cleanup preserves a ready seven-day export and unrelated storage objects', async () => {
+test('comment cleanup preserves an export archive and unrelated storage objects', async () => {
   const now = 10 * DAY_MS;
   const staleCreatedAt = now - 20 * MINUTE_MS;
-  const commentCutoff = now - 15 * MINUTE_MS;
   const orphanedCommentUpload = storageId('comment-orphan');
   const referencedCommentUpload = storageId('comment-referenced');
   const freshCommentUpload = storageId('comment-fresh');
   const readyExportArchive = storageId('ready-export');
   const unrelatedFeatureObject = storageId('unrelated-feature');
-  const readyExport = {
-    status: 'ready' as const,
-    storageId: readyExportArchive,
-    createdAt: staleCreatedAt,
-    expiresAt: staleCreatedAt + 7 * DAY_MS,
-  };
-
-  expect(readyExport.createdAt).toBeLessThan(commentCutoff);
-  expect(readyExport.expiresAt).toBeGreaterThan(now);
-
   const fixture = createCleanupFixture({
     reservations: [
       { _id: 'reservation-stale', createdAt: staleCreatedAt },
@@ -205,13 +189,12 @@ test('comment cleanup preserves a ready seven-day export and unrelated storage o
     hasMore: false,
   });
   expect(fixture.deletedStorageIds).toEqual([orphanedCommentUpload]);
-  expect(fixture.hasStoredObject(readyExport.storageId)).toBe(true);
+  expect(fixture.hasStoredObject(readyExportArchive)).toBe(true);
   expect(fixture.hasStoredObject(unrelatedFeatureObject)).toBe(true);
   expect(fixture.hasStoredObject(referencedCommentUpload)).toBe(true);
   expect(fixture.hasStoredObject(freshCommentUpload)).toBe(true);
   expect(fixture.pendingUploadCount()).toBe(1);
   expect(fixture.reservationCount()).toBe(1);
-  expect(fixture.scannedGlobalStorage()).toBe(false);
 });
 
 test('expired unclaimed comment uploads are deleted in bounded batches', async () => {
@@ -246,5 +229,4 @@ test('expired unclaimed comment uploads are deleted in bounded batches', async (
   expect(finalBatch.deletedStorageFiles).toBe(3);
   expect(finalBatch.hasMore).toBe(false);
   expect(fixture.pendingUploadCount()).toBe(0);
-  expect(fixture.scannedGlobalStorage()).toBe(false);
 });

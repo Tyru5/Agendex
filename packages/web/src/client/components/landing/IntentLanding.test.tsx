@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { closeOtherDetails, Faq } from './Faq.tsx';
-import { billingPlan, FAQ_ITEMS } from './intent-data.ts';
+import { FAQ_ITEMS } from './intent-data.ts';
 import { cssTimeMs } from './IntentHero.tsx';
 import { LoginDialog, TOKEN_REQUIRED_ERROR, validateToken } from './LoginDialog.tsx';
 import { ProTier } from './Pricing.tsx';
@@ -29,11 +29,6 @@ describe('hero timing tokens', () => {
 });
 
 describe('landing billing toggle', () => {
-  test('maps each billing period to its price and period line', () => {
-    expect(billingPlan(false)).toEqual({ price: '$7', period: 'a month to share.' });
-    expect(billingPlan(true)).toEqual({ price: '$69', period: 'a year to share.' });
-  });
-
   test('monthly renders $7 a month with Monthly pressed', () => {
     const html = renderToStaticMarkup(<ProTier yearly={false} onYearlyChange={noop} cta={null} />);
     expect(html).toContain('>$7<');

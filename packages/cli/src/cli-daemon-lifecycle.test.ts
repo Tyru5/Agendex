@@ -2,10 +2,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test } from 'bun:test';
+import { expect, test as bunTest } from 'bun:test';
 import { isRunning, type DaemonPidInfo } from './pid.ts';
 
-const cliEntry = fileURLToPath(new URL('./cli.ts', import.meta.url));
+const cliEntry = fileURLToPath(new URL('../scripts/agendex-test-cli.ts', import.meta.url));
+// Each case owns its home and PID file. Keep cold Windows process probes serial.
+const test = process.platform === 'linux' ? bunTest.concurrent : bunTest;
 // Must exceed DAEMON_START_TIMEOUT_MS in cli.ts so a slow Windows runner lets the CLI
 // finish (or fail) its own start sequence instead of being killed mid-spawn and leaking
 // a detached supervisor whose cwd pins the temp root (EBUSY on cleanup).
@@ -124,13 +126,16 @@ async function waitForPidInfo(
   throw new Error('Timed out waiting for daemon PID metadata');
 }
 
-test('CLI start and stop terminate both supervisor and worker', async () => {
+function daemonHome() {
   const tempRoot = mkdtempSync(join(tmpdir(), 'agendex cli lifecycle '));
   const configDir = join(tempRoot, '.agendex');
   const pidPath = join(configDir, 'daemon.pid');
   const env = {
     ...process.env,
     AGENDEX_CONFIG_DIR: configDir,
+    AGENDEX_HOME: tempRoot,
+    AGENDEX_UPDATE_CACHE_FILE: join(tempRoot, 'updates.json'),
+    AGENDEX_UPDATE_URL: 'data:application/json,{"version":"0.0.0"}',
     AGENDEX_DISABLE_LOCAL_IP: '1',
     AGENDEX_HTTP_TIMEOUT_MS: '250',
     AGENDEX_LIVE_SESSION_POLL_MS: '0',
@@ -140,6 +145,11 @@ test('CLI start and stop terminate both supervisor and worker', async () => {
     HOME: tempRoot,
     USERPROFILE: tempRoot,
   };
+  return { tempRoot, pidPath, env };
+}
+
+test('CLI start and stop terminate both supervisor and worker', async () => {
+  const { tempRoot, pidPath, env } = daemonHome();
   let supervisorPid: number | undefined;
   let workerPid: number | undefined;
 
@@ -166,25 +176,10 @@ test('CLI start and stop terminate both supervisor and worker', async () => {
   }
 }, 120_000);
 
-test.skipIf(process.platform !== 'darwin')(
+bunTest.skipIf(process.platform !== 'darwin')(
   'macOS legacy boot drift preserves status, singleton start, and stop',
   async () => {
-    const tempRoot = mkdtempSync(join(tmpdir(), 'agendex cli boot drift '));
-    const configDir = join(tempRoot, '.agendex');
-    const pidPath = join(configDir, 'daemon.pid');
-    const env = {
-      ...process.env,
-      AGENDEX_CONFIG_DIR: configDir,
-      AGENDEX_HOME: tempRoot,
-      AGENDEX_DISABLE_LOCAL_IP: '1',
-      AGENDEX_HTTP_TIMEOUT_MS: '250',
-      AGENDEX_LIVE_SESSION_POLL_MS: '0',
-      AGENDEX_PLANNOTATOR_SYNC: '0',
-      AGENDEX_SYNC_RESCAN_INTERVAL_MS: '0',
-      AGENDEX_WATCHER_REFRESH_INTERVAL_MS: '0',
-      HOME: tempRoot,
-      USERPROFILE: tempRoot,
-    };
+    const { tempRoot, pidPath, env } = daemonHome();
     let supervisorPid: number | undefined;
     let workerPid: number | undefined;
     let bodyPassed = false;
@@ -235,21 +230,7 @@ test.skipIf(process.platform !== 'darwin')(
 );
 
 test('CLI start remains singleton while a ready worker is restarting', async () => {
-  const tempRoot = mkdtempSync(join(tmpdir(), 'agendex cli restart '));
-  const configDir = join(tempRoot, '.agendex');
-  const pidPath = join(configDir, 'daemon.pid');
-  const env = {
-    ...process.env,
-    AGENDEX_CONFIG_DIR: configDir,
-    AGENDEX_DISABLE_LOCAL_IP: '1',
-    AGENDEX_HTTP_TIMEOUT_MS: '250',
-    AGENDEX_LIVE_SESSION_POLL_MS: '0',
-    AGENDEX_PLANNOTATOR_SYNC: '0',
-    AGENDEX_SYNC_RESCAN_INTERVAL_MS: '0',
-    AGENDEX_WATCHER_REFRESH_INTERVAL_MS: '0',
-    HOME: tempRoot,
-    USERPROFILE: tempRoot,
-  };
+  const { tempRoot, pidPath, env } = daemonHome();
   let supervisorPid: number | undefined;
   let workerPid: number | undefined;
 
@@ -279,21 +260,7 @@ test('CLI start remains singleton while a ready worker is restarting', async () 
 }, 120_000);
 
 test('initial startup drains an orphaned worker before a replacement starts', async () => {
-  const tempRoot = mkdtempSync(join(tmpdir(), 'agendex cli initial crash '));
-  const configDir = join(tempRoot, '.agendex');
-  const pidPath = join(configDir, 'daemon.pid');
-  const env = {
-    ...process.env,
-    AGENDEX_CONFIG_DIR: configDir,
-    AGENDEX_DISABLE_LOCAL_IP: '1',
-    AGENDEX_HTTP_TIMEOUT_MS: '250',
-    AGENDEX_LIVE_SESSION_POLL_MS: '0',
-    AGENDEX_PLANNOTATOR_SYNC: '0',
-    AGENDEX_SYNC_RESCAN_INTERVAL_MS: '0',
-    AGENDEX_WATCHER_REFRESH_INTERVAL_MS: '0',
-    HOME: tempRoot,
-    USERPROFILE: tempRoot,
-  };
+  const { tempRoot, pidPath, env } = daemonHome();
   let oldSupervisorPid: number | undefined;
   let oldWorkerPid: number | undefined;
   let replacementSupervisorPid: number | undefined;
@@ -305,7 +272,12 @@ test('initial startup drains an orphaned worker before a replacement starts', as
       ...env,
       AGENDEX_DAEMON_READY_DELAY_MS: '2000',
     });
-    const initializing = await waitForPidInfo(pidPath, (info) => info.ready === false);
+    // The first launch can still be probing the Windows boot ID at the usual 5s deadline.
+    const initializing = await waitForPidInfo(
+      pidPath,
+      (info) => info.ready === false,
+      CLI_TIMEOUT_MS,
+    );
     oldSupervisorPid = initializing.pid;
     oldWorkerPid = initializing.workerPid;
     expect(Number.isInteger(oldWorkerPid)).toBe(true);
@@ -336,21 +308,7 @@ test('initial startup drains an orphaned worker before a replacement starts', as
 }, 120_000);
 
 test('CLI stop drains a worker orphaned by a crashed supervisor', async () => {
-  const tempRoot = mkdtempSync(join(tmpdir(), 'agendex cli stop orphan '));
-  const configDir = join(tempRoot, '.agendex');
-  const pidPath = join(configDir, 'daemon.pid');
-  const env = {
-    ...process.env,
-    AGENDEX_CONFIG_DIR: configDir,
-    AGENDEX_DISABLE_LOCAL_IP: '1',
-    AGENDEX_HTTP_TIMEOUT_MS: '250',
-    AGENDEX_LIVE_SESSION_POLL_MS: '0',
-    AGENDEX_PLANNOTATOR_SYNC: '0',
-    AGENDEX_SYNC_RESCAN_INTERVAL_MS: '0',
-    AGENDEX_WATCHER_REFRESH_INTERVAL_MS: '0',
-    HOME: tempRoot,
-    USERPROFILE: tempRoot,
-  };
+  const { tempRoot, pidPath, env } = daemonHome();
   let supervisorPid: number | undefined;
   let workerPid: number | undefined;
 

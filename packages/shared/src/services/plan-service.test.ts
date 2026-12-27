@@ -400,6 +400,8 @@ test('concurrent getAll during scan sees previous snapshot until scan completes'
   };
 
   let parseCalls = 0;
+  const parseStarted = Promise.withResolvers<void>();
+  const parseGate = Promise.withResolvers<void>();
   const adapter: AgentAdapter = {
     agent: 'test-agent',
     writable: false,
@@ -409,9 +411,12 @@ test('concurrent getAll during scan sees previous snapshot until scan completes'
     parse: async (filePath) => {
       parseCalls += 1;
       if (parseCalls > 1) {
-        await new Promise((r) => setTimeout(r, 150));
+        parseStarted.resolve();
+        await parseGate.promise;
       }
-      return filePath === planPath ? [adapterPlan] : [];
+      return filePath === planPath
+        ? [{ ...adapterPlan, title: parseCalls > 1 ? 'Updated' : 'T' }]
+        : [];
     },
     write: async () => false,
   };
@@ -421,10 +426,14 @@ test('concurrent getAll during scan sees previous snapshot until scan completes'
   expect(getAll()).toHaveLength(1);
 
   const second = scan();
-  await new Promise((r) => setTimeout(r, 30));
-  expect(getAll()).toHaveLength(1);
+  await parseStarted.promise;
+  try {
+    expect(getAll().map((plan) => plan.title)).toEqual(['T']);
+  } finally {
+    parseGate.resolve();
+  }
   await second;
-  expect(getAll()).toHaveLength(1);
+  expect(getAll().map((plan) => plan.title)).toEqual(['Updated']);
 });
 
 test('rescanFile continues to later matching adapters when an empty adapter does not own the stored plan', async () => {

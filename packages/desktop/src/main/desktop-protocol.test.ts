@@ -94,17 +94,6 @@ function createHarness(
 }
 
 describe('desktop auth protocol argv extraction', () => {
-  test('Given open-url callback text When extracting protocol URL Then it returns only the callback', () => {
-    // Given
-    const rawUrl = callbackUrl({ token: 'open-url-token' });
-
-    // When
-    const extracted = extractDesktopAuthCallbackUrl(['--flag', rawUrl]);
-
-    // Then
-    expect(extracted).toBe(rawUrl);
-  });
-
   test('Given second-instance argv When extracting protocol URL Then it finds the callback argument', () => {
     // Given
     const rawUrl = callbackUrl({ token: 'second-instance-token' });

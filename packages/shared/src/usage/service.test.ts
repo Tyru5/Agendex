@@ -35,12 +35,15 @@ async function withTempDirs(
 ): Promise<void> {
   const source = await mkdtemp(join(tmpdir(), 'agendex-usage-src-'));
   const cache = await mkdtemp(join(tmpdir(), 'agendex-usage-cache-'));
-  // A pre-seeded fresh (empty) rate table keeps the test offline.
-  await writeFile(
-    join(cache, 'usage-model-rates.json'),
-    JSON.stringify({ fetchedAt: Date.now(), raw: {} }),
-  );
   try {
+    // Each independent scan cache needs a fresh rate table to stay offline.
+    for (const dir of [cache, ...['mirrored', 'left', 'right'].map((name) => join(cache, name))]) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'usage-model-rates.json'),
+        JSON.stringify({ fetchedAt: Date.now(), raw: {} }),
+      );
+    }
     await run({ source, cache });
   } finally {
     await rm(source, { recursive: true, force: true });

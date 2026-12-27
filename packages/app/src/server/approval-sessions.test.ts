@@ -93,11 +93,14 @@ test('API authentication protects reviewer decision, list and owner routes', asy
   const store = new ApprovalSessions();
   const row = store.create(input);
   const app = new Hono();
-  app.use('*', async (c, next) => {
-    if (c.req.header('Authorization') !== 'Bearer local-test')
-      return c.json({ error: 'unauthorized' }, 401);
-    await next();
+  // Import auth without creating a token in the developer's config.
+  const previous = process.env.AGENDEX_TOKEN;
+  process.env.AGENDEX_TOKEN = 'local-test';
+  const auth = await import('./auth.ts').finally(() => {
+    if (previous === undefined) delete process.env.AGENDEX_TOKEN;
+    else process.env.AGENDEX_TOKEN = previous;
   });
+  app.use('/api/*', auth.authMiddleware);
   app.route('/api/v1', createApprovalRoutes(store));
   expect((await app.request('/api/v1/review-sessions')).status).toBe(401);
   expect(
@@ -111,7 +114,7 @@ test('API authentication protects reviewer decision, list and owner routes', asy
   expect(store.list()[0]?.status).toBe('pending');
   const res = await app.request(`/api/v1/review-sessions/${row.id}/decision`, {
     method: 'POST',
-    headers: { Authorization: 'Bearer local-test', 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${auth.AUTH_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ revision: row.revision, decision: 'approved' }),
   });
   expect(res.status).toBe(200);

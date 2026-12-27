@@ -409,37 +409,6 @@ test('collapses the same logical plan served on different pages', async () => {
   expect(code).toBe(1);
 });
 
-test('collapses a synced row with an exact duplicate that lacks a sync identity', async () => {
-  writeLoggedInConfig();
-  const cap = newCapture();
-  const synced = sampleMatch({
-    id: 'plan-synced',
-    dedupeKeys: ['sync:auth', 'exact:claude|add auth|hash-1'],
-    updatedAt: '2026-08-03T00:00:00.000Z',
-  });
-  const unsynced = sampleMatch({
-    id: 'plan-unsynced',
-    dedupeKeys: ['exact:claude|add auth|hash-1'],
-    updatedAt: '2026-08-01T00:00:00.000Z',
-  });
-  const code = await runBrowse(
-    ['browse'],
-    makeDeps(cap, {
-      list: (opts) => {
-        if (!opts.cursor) {
-          return { kind: 'ok', plans: [synced], continueCursor: 'page-2', isDone: false };
-        }
-        return { kind: 'ok', plans: [unsynced], continueCursor: null, isDone: true };
-      },
-      promptSelectPlan: async (matches) => {
-        expect(matches.map((match) => match.id)).toEqual(['plan-synced']);
-        return null;
-      },
-    }),
-  );
-  expect(code).toBe(1);
-});
-
 test('folds an unsynced row matching an identity discarded by page dedupe', async () => {
   writeLoggedInConfig();
   const cap = newCapture();

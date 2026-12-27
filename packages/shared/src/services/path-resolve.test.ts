@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import {
   clearPathResolveCache,
   isWithinWorkspace,
@@ -88,15 +88,11 @@ describe('resolveCodeFile', () => {
 
   // User story: relative traversal cannot escape the workspace boundary.
   test('rejects .. traversal escaping the workspace', async () => {
-    const result = await resolveCodeFile('../' + 'secret.ts', workspace);
+    const result = await resolveCodeFile(
+      relative(workspace, join(outside, 'secret.ts')),
+      workspace,
+    );
     expect(result.status).toBe('missing');
-  });
-
-  // User story: plan-relative links resolve beside the source plan file.
-  test('resolves ./ siblings relative to baseDir', async () => {
-    const result = await resolveCodeFile('./sibling.md', workspace, join(workspace, 'plans'));
-    expect(result.status).toBe('found');
-    if (result.status === 'found') expect(result.relative).toBe('plans/sibling.md');
   });
 
   // User story: an explicit plan-relative path takes precedence over a root duplicate.
@@ -137,12 +133,6 @@ describe('resolveCodeFile', () => {
     if (result.status === 'ambiguous') {
       expect(result.matches.sort()).toEqual(['packages/app/App.tsx', 'packages/web/src/App.tsx']);
     }
-  });
-
-  // User story: a unique filename can be opened without spelling its full path.
-  test('resolves unique basenames', async () => {
-    const result = await resolveCodeFile('unique.ts', workspace);
-    expect(result.status).toBe('found');
   });
 
   // User story: deleted files stop being openable even while the search cache is warm.

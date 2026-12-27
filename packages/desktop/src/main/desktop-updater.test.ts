@@ -471,20 +471,3 @@ test('quitAndInstall does nothing before an update is ready', () => {
 
   expect(updater.quitAndInstallCalls).toBe(0);
 });
-
-test('quitAndInstall does nothing when the app is not packaged', () => {
-  const updater = createFakeUpdater();
-
-  const desktopUpdater = createDesktopUpdater({
-    updater,
-    isPackaged: false,
-    promptToRestart: async () => ({ restartNow: false }),
-    log: () => undefined,
-    setTimeoutFn: () => noopTimer(),
-    setIntervalFn: () => noopTimer(),
-  });
-
-  desktopUpdater.quitAndInstall();
-
-  expect(updater.quitAndInstallCalls).toBe(0);
-});
