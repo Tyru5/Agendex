@@ -162,23 +162,19 @@ export function coalesceSyncSuccess(
   payload: SyncPlanPayload,
   result: SyncPlanResult,
   sequenceOf: (payload: SyncPlanPayload) => number,
-  adjacentQueue?: SyncPlanPayload[],
+  adjacentQueue?: ReturnType<typeof createSyncQueue>,
 ) {
   let sequence = sequenceOf(payload);
-  const next = adjacentQueue?.[0];
   if (
-    next?.localPlanId === payload.localPlanId &&
     result.ok &&
     !result.stale &&
     !result.skippedLowValue &&
     !result.deleted &&
     payload.agent !== 'plannotator' &&
-    payload.metadata?.plannotator === undefined &&
-    // The cache hash deliberately ignores Git branch and commit. The wire body doesn't.
-    JSON.stringify(next) === JSON.stringify(payload)
+    payload.metadata?.plannotator === undefined
   ) {
-    adjacentQueue?.shift();
-    sequence = Math.max(sequence, sequenceOf(next));
+    const next = adjacentQueue?.discardAdjacentDuplicate(payload);
+    if (next) sequence = Math.max(sequence, sequenceOf(next));
   }
   return { updatedAt: payload.updatedAt, sequence };
 }

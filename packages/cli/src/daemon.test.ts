@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import type { SyncPlanPayload } from './api.ts';
-import { createSyncPayloadOrder } from './daemon-sync.ts';
+import { createSyncPayloadOrder, createSyncQueue } from './daemon-sync.ts';
 import {
   buildEndedPlannotatorPayload,
   canSkipPlannotatorSweep,
@@ -36,26 +36,32 @@ test('one successful upload covers the adjacent duplicate and keeps the newer se
     [edit, duplicate],
     [duplicate, edit],
   ] as const) {
-    const queue = [queued, other];
+    const queue = createSyncQueue(order);
+    queue.push(queued);
+    queue.push(other);
     const synced = coalesceSyncSuccess(sent, { ok: true }, order.sequenceOf, queue);
-    expect(queue).toEqual([other]);
+    expect(queue.drain()).toEqual([other]);
     expect(synced).toEqual({ updatedAt: 100, sequence: latest });
   }
 });
 
 test('a matching cache hash or a duplicate behind another plan is not enough', () => {
-  const { sequenceOf } = createSyncPayloadOrder();
+  const order = createSyncPayloadOrder();
+  const { sequenceOf } = order;
   const sent = payload({ agent: 'cursor', metadata: { git: { branch: 'main' } } });
   const changed = { ...sent, metadata: { git: { branch: 'feature' } } };
   expect(computePayloadHash(changed)).toBe(computePayloadHash(sent));
-  const queue = [changed];
+  const queue = createSyncQueue(order);
+  queue.push(changed);
   coalesceSyncSuccess(sent, { ok: true }, sequenceOf, queue);
-  expect(queue).toEqual([changed]);
+  expect(queue.drain()).toEqual([changed]);
 
   const other = payload({ localPlanId: 'plan-2' });
-  const nonadjacent = [other, { ...sent }];
+  const nonadjacent = createSyncQueue(order);
+  nonadjacent.push(other);
+  nonadjacent.push({ ...sent });
   coalesceSyncSuccess(sent, { ok: true }, sequenceOf, nonadjacent);
-  expect(nonadjacent).toEqual([other, sent]);
+  expect(nonadjacent.drain()).toEqual([other, sent]);
 });
 
 test('isLivePlannotatorPayload only matches writeback-capable live sessions', () => {

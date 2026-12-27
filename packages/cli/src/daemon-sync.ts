@@ -67,6 +67,17 @@ export function createSyncQueue(order: ReturnType<typeof createSyncPayloadOrder>
       }
       pending.set(payload.localPlanId, payload);
     },
+    discardAdjacentDuplicate(payload: SyncPlanPayload) {
+      const next = pending.values().next().value;
+      // Wire equality matters: the persistent cache omits Git branch and commit.
+      if (
+        next?.localPlanId !== payload.localPlanId ||
+        JSON.stringify(next) !== JSON.stringify(payload)
+      )
+        return undefined;
+      pending.delete(payload.localPlanId);
+      return next;
+    },
     drain() {
       const batch = [...pending.values()];
       pending.clear();
