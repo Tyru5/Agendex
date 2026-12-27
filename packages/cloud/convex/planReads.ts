@@ -77,12 +77,15 @@ export const open = mutation({
       ).byteLength > MAX_READ_SNAPSHOT_BYTES;
     let versionToRemember = plan.version;
     if (!oversized) {
-      const currentSnapshot = await ctx.db
-        .query('planVersions')
-        .withIndex('by_plan_version', (q) =>
-          q.eq('planId', args.planId).eq('version', plan.version),
-        )
-        .first();
+      const currentSnapshot =
+        readVersion === plan.version
+          ? snapshot
+          : await ctx.db
+              .query('planVersions')
+              .withIndex('by_plan_version', (q) =>
+                q.eq('planId', args.planId).eq('version', plan.version),
+              )
+              .first();
       // Legacy title-only renames did not advance plan.version. Preserve the
       // immutable old snapshot and repair the counter before remembering content.
       if (
