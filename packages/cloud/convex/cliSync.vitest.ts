@@ -381,3 +381,136 @@ test('the live hint follows liveness through sync updates and identity patches',
   });
   expect(await hint(planId)).toBeUndefined();
 });
+
+const lookupArgs = {
+  ownerId: 'owner',
+  localPlanId: 'local-match',
+  syncIdentityKey: 'identity-match',
+  plannotatorContinuityKey: 'continuity-match',
+  agent: 'claude',
+  title: 'Implement authentication',
+  contentHash: 'hash-match',
+};
+
+const lookupPlan = {
+  ownerId: 'owner',
+  agent: 'claude',
+  title: 'Implement authentication',
+  content: '# Implementation steps',
+  format: 'markdown',
+  version: 1,
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+test('sync lookup short-circuits local ID, identity, continuity, then exact duplicate', async () => {
+  const t = convexTest(schema, modules);
+  const ids = await t.run(async (ctx) => {
+    // Insert in reverse precedence so creation order cannot choose the winner.
+    const exact = await ctx.db.insert('plans', {
+      ...lookupPlan,
+      contentHash: lookupArgs.contentHash,
+    });
+    const continuity = await ctx.db.insert('plans', {
+      ...lookupPlan,
+      plannotatorContinuityKey: lookupArgs.plannotatorContinuityKey,
+    });
+    const identity = await ctx.db.insert('plans', {
+      ...lookupPlan,
+      syncIdentityKey: lookupArgs.syncIdentityKey,
+    });
+    const local = await ctx.db.insert('plans', {
+      ...lookupPlan,
+      localPlanId: lookupArgs.localPlanId,
+      agent: 'different-agent',
+      metadata: { custom: 'preserve the full document' },
+      plannotatorLive: true,
+    });
+    return [local, identity, continuity, exact];
+  });
+
+  for (const id of ids) {
+    const match = await t.query(internal.cli.lookupPlanForSync, lookupArgs);
+    expect(match).toEqual(await t.run((ctx) => ctx.db.get(id)));
+    await t.run((ctx) => ctx.db.delete(id));
+  }
+  expect(await t.query(internal.cli.lookupPlanForSync, lookupArgs)).toBeNull();
+});
+
+test.each(['local', 'identity', 'continuity', 'hash'] as const)(
+  'sync lookup scopes the %s fallback to its owner',
+  async (stage) => {
+    const t = convexTest(schema, modules);
+    const args = {
+      ...lookupArgs,
+      localPlanId: stage === 'local' ? lookupArgs.localPlanId : 'missing',
+      syncIdentityKey: stage === 'identity' ? lookupArgs.syncIdentityKey : undefined,
+      plannotatorContinuityKey:
+        stage === 'continuity' ? lookupArgs.plannotatorContinuityKey : undefined,
+    };
+    const row = {
+      ...lookupPlan,
+      localPlanId: lookupArgs.localPlanId,
+      syncIdentityKey: lookupArgs.syncIdentityKey,
+      plannotatorContinuityKey: lookupArgs.plannotatorContinuityKey,
+      contentHash: lookupArgs.contentHash,
+    };
+    await t.run((ctx) => ctx.db.insert('plans', { ...row, ownerId: 'other-owner' }));
+    expect(await t.query(internal.cli.lookupPlanForSync, args)).toBeNull();
+    const ownedId = await t.run((ctx) => ctx.db.insert('plans', row));
+    expect((await t.query(internal.cli.lookupPlanForSync, args))?._id).toBe(ownedId);
+  },
+);
+
+test('sync hash fallback keeps exactDuplicateKey title and agent semantics', async () => {
+  const t = convexTest(schema, modules);
+  const ids = await t.run(async (ctx) => {
+    const wrongCase = await ctx.db.insert('plans', {
+      ...lookupPlan,
+      agent: 'Claude',
+      contentHash: lookupArgs.contentHash,
+    });
+    const alias = await ctx.db.insert('plans', {
+      ...lookupPlan,
+      agent: 'claude-code',
+      contentHash: lookupArgs.contentHash,
+    });
+    const exact = await ctx.db.insert('plans', {
+      ...lookupPlan,
+      agent: ' claude ',
+      title: '  IMPLEMENT \n authentication  ',
+      contentHash: lookupArgs.contentHash,
+    });
+    return { wrongCase, alias, exact };
+  });
+  expect((await t.query(internal.cli.lookupPlanForSync, lookupArgs))?._id).toBe(ids.exact);
+  await t.run((ctx) => ctx.db.delete(ids.exact));
+  expect(await t.query(internal.cli.lookupPlanForSync, lookupArgs)).toBeNull();
+});
+
+test('sync hash fallback selects the first ascending match within exactly 25 candidates', async () => {
+  const t = convexTest(schema, modules);
+  const ids = await t.run(async (ctx) => {
+    const ids: Id<'plans'>[] = [];
+    for (let i = 0; i < 26; i++) {
+      ids.push(
+        await ctx.db.insert('plans', {
+          ...lookupPlan,
+          title: i >= 24 ? lookupArgs.title : `Different ${i}`,
+          contentHash: lookupArgs.contentHash,
+        }),
+      );
+    }
+    return ids;
+  });
+  const first = ids[0];
+  const boundary = ids[24];
+  if (!first || !boundary) throw new Error('Missing fixture plans');
+  expect((await t.query(internal.cli.lookupPlanForSync, lookupArgs))?._id).toBe(boundary);
+  await t.run((ctx) => ctx.db.patch(boundary, { title: 'Not a match' }));
+  // The matching 26th row must not be considered.
+  expect(await t.query(internal.cli.lookupPlanForSync, lookupArgs)).toBeNull();
+  await t.run((ctx) => ctx.db.patch(first, { title: lookupArgs.title }));
+  await t.run((ctx) => ctx.db.patch(boundary, { title: lookupArgs.title }));
+  expect((await t.query(internal.cli.lookupPlanForSync, lookupArgs))?._id).toBe(first);
+});
