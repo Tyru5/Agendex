@@ -1,5 +1,61 @@
 # agendex-cli
 
+## 5.15.1
+
+### Patch Changes
+
+- a735020: Speed up file plan counts by looking up each repository once per batch.
+- a735020: Speed up background usage scans by checking transcript modification times in small batches.
+- a735020: Sync the batch of changed files without rebuilding every plan's payload for each file save.
+- a735020: Speed up `agendex browse` when later pages link previously separate groups of duplicate plans.
+- a735020: Speed up `agendex browse` by reusing the cloud connection between pages when the server allows it.
+- a735020: Reduce data transfer while `agendex review-plan` waits for approval from a local server that supports compact heartbeat replies.
+- a735020: Speed up indexing when several plan directories are configured for CodeBuddy, Droid, Junie or Kilo.
+- a735020: Speed up Continue scans by reading the session index only for conversations that contain a plan.
+- a735020: Calculate how many plans share a session faster in large local libraries.
+- a735020: Speed up file updates by skipping Cursor workspace discovery for files that don't end in `.plan.md`.
+- a735020: Avoid uploading the same plan edit twice when the daemon's file watcher or safety scan queues it again during an upload.
+- a735020: `agendex start` now recognizes its background supervisor and worker even when the CLI path does not contain `agendex`, avoiding a 30-second startup timeout.
+- a735020: Speed up indexing Claude Code plans with many blank lines and no closing frontmatter delimiter.
+- a735020: Speed up checklist scans in plan lists and the morning brief, especially for plans without tasks or with many blank lines.
+- a735020: Speed up local `GET /plans` searches by applying agent and workspace filters before ranking matches.
+- a735020: Stop uploading the rest of a sync batch when hosted cloud access requires a subscription. The daemon retries pending plans automatically. Ended Plannotator sessions get one extra retry after a minute, only for the original account.
+- a735020: Reduce idle daemon CPU and disk use by skipping the 20-second Plannotator rescan when there are no sessions and the safety scan runs at least once a minute.
+- a735020: Speed up repeated lookups of partial file paths in large workspaces.
+- a735020: Find overlapping plans faster when calculating receipts for large repositories.
+- a735020: Speed up CLI startup by loading the MCP server only when you run `agendex mcp`.
+- a735020: Speed up plan checks and source lookups in workspaces where many files share a name.
+- a735020: Speed up plan scans and watcher setup by checking for project markers at the discovery depth limit without listing the directory's contents.
+- a735020: Reduce daemon CPU and disk use during live Plannotator reviews by polling session files instead of rescanning every plan folder every two seconds.
+- a735020: Start uploading large plan libraries sooner by looking up pending daemon uploads by plan ID.
+- a735020: Speed up OpenCode plan scans and updates by skipping tool output from unrelated messages.
+- a735020: The CLI checks the standard sync limits before uploading, so oversized plans no longer consume bandwidth or delay the next sync. If your fork raises these limits, build the CLI and server from the same checkout.
+- a735020: Speed up repeated usage scans by dropping removed transcripts from the cache and skipping unchanged cache writes.
+- a735020: Open the `agendex configure` adapter picker without waiting for the npm registry. Show cached update notices before selection and fresh notices after selection if they're ready.
+- a735020: Load annotations faster when switching between local plans by reusing the parsed annotation file until it changes.
+- a735020: Avoid repeatedly reading OpenCode session metadata when indexing plans from an exact Oh My OpenCode plan root.
+- a735020: Log the indexed plan summary on the first scan and when its counts change, instead of repeating it on every successful scan. Indexing and change notifications still run on every scan.
+- a735020: Avoid rewriting the usage scan cache when all transcript files are unchanged.
+- a735020: Reduce the time to save a large read snapshot when the local store needs to evict many older entries.
+- a735020: After a connection drops, rerunning `agendex sync` skips unchanged plans the cloud already acknowledged before the interruption.
+- a735020: Speed up repeat scans of local plans by reusing the classification of unchanged files.
+- a735020: Refresh plan receipts faster after local file edits by reusing unchanged Git history.
+- a735020: Reduce daemon CPU use during periodic rescans by skipping repeated content hashing for unchanged plans already synced to the current account.
+- a735020: Speed up MCP plan searches and recent plan lists by skipping workspace checks for plans excluded by the agent or date filter.
+- a735020: Use less memory when caching session costs across plans in the local dashboard.
+- a735020: Speed up indexing when many OpenCode sessions point to the same Sisyphus plans.
+- a735020: Speed up startup and periodic scans by skipping Command Code's plan history directories.
+- a735020: Speed up startup and periodic plan scans by skipping unrelated subdirectories in OpenCode's data directory.
+- a735020: Avoid retrying every suffix of a long identifier when finding file references in Markdown.
+- a735020: Speed up plan scans in directories with many unrelated files by skipping unnecessary file metadata checks.
+- a735020: Reuse cached plan receipts when a fetch updates only remote branches outside the default branch.
+- a735020: Skip project directory discovery during scans and watcher startup when none of the enabled adapters uses it.
+- a735020: `agendex sync` now stops and asks you to log in if the cloud rejects your session after a refresh attempt. Run it again after login to resume without resending unchanged plans the cloud already accepted.
+- a735020: Reduce peak memory when indexing large Codex rollouts by streaming session records and skipping unrelated tool output.
+- a735020: Reduce memory use when indexing omp plans by reading only the session header instead of the entire transcript.
+- a735020: Speed up T3 Code scans by reading thread, session, and project metadata only for proposed plans.
+- a735020: Sync only the updated plan after the daemon delivers Plannotator feedback.
+
 ## 5.15.0
 
 ### Minor Changes
