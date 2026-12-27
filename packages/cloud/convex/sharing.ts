@@ -16,7 +16,6 @@ import {
   shareLinkExpiresAt,
   shareLinkExpiryValidator,
 } from './shareAccess';
-import { sharedPlanDtoValidator, toSharedPlanDto } from './sharedPlanDto';
 
 // Random salt via Web Crypto — only safe from actions, not from deterministic mutations/queries (Convex runtimes docs).
 async function hashPassword(password: string): Promise<string> {
@@ -341,14 +340,12 @@ export const getShareLinkAndPlanInternal = internalQuery({
   args: { token: v.string() },
   returns: v.object({
     shareLinkId: v.id('shareLinks'),
-    plan: sharedPlanDtoValidator,
     passwordHash: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
     const access = await resolveSharedPlanAccess(ctx, { token: args.token });
     return {
       shareLinkId: access.shareLink._id,
-      plan: toSharedPlanDto(access.plan),
       ...(access.shareLink.passwordHash !== undefined && {
         passwordHash: access.shareLink.passwordHash,
       }),

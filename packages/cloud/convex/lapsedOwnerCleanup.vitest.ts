@@ -139,7 +139,9 @@ test('cleanup still enforces ownership', async () => {
 });
 
 test("a lapsed owner's share links stop serving and resume on resubscribe", async () => {
-  const { t, subscriptionId } = await setupLapsedOwner();
+  const { t, subscriptionId, owner, planId } = await setupLapsedOwner();
+  const [link] = await owner.query(api.sharing.getShareLinks, { planId });
+  if (!link) throw new Error('expected a share link');
   const resolve = () =>
     t.query(internal.sharing.getShareLinkAndPlanInternal, { token: 'share-token' });
 
@@ -150,11 +152,20 @@ test("a lapsed owner's share links stop serving and resume on resubscribe", asyn
   });
 
   await t.run((ctx) => ctx.db.patch(subscriptionId, { status: 'active' }));
-  await expect(resolve()).resolves.toMatchObject({ plan: { title: 'Implement authentication' } });
+  await expect(resolve()).resolves.toStrictEqual({ shareLinkId: link._id });
+  await expect(
+    t.query(api.plans.getPlanByShareToken, { token: 'share-token' }),
+  ).resolves.toMatchObject({
+    _id: planId,
+    title: 'Implement authentication',
+    content: PLAN_CONTENT,
+  });
 });
 
 test('without BILLING_ENABLED, an account without an active subscription keeps every feature', async () => {
   const { t, owner, planId } = await setupLapsedOwner();
+  const [link] = await owner.query(api.sharing.getShareLinks, { planId });
+  if (!link) throw new Error('expected a share link');
   vi.stubEnv('BILLING_ENABLED', '');
   try {
     expect(await owner.query(api.subscriptions.billingEnabled, {})).toBe(false);
@@ -162,7 +173,7 @@ test('without BILLING_ENABLED, an account without an active subscription keeps e
     expect(await owner.query(api.subscriptions.hasCompletedOnboarding, {})).toBe(true);
     await expect(
       t.query(internal.sharing.getShareLinkAndPlanInternal, { token: 'share-token' }),
-    ).resolves.toMatchObject({ plan: { title: 'Implement authentication' } });
+    ).resolves.toStrictEqual({ shareLinkId: link._id });
     await owner.mutation(api.comments.addComment, { planId, body: 'new' });
   } finally {
     vi.unstubAllEnvs();
