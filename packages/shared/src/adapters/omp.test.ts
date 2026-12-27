@@ -159,6 +159,44 @@ test('parses a plan draft with session metadata', async () => {
   expect(plan?.format).toBe('md');
 });
 
+test('reads an unterminated fifth header line with UTF-8 split across chunks', async () => {
+  const home = await useTempHome();
+  const stem = '2026-05-14_deadbeef';
+  const localDir = await makeSessionArtifactDir(home, '-work-api', stem);
+  await writeFile(join(localDir, 'PLAN.md'), 'Draft without a heading.');
+  const path = join(localDir, '..', '..', `${stem}.jsonl`);
+  const prefix = '\r\ninvalid\r\nnull\r\n{}\r\n{"type":"session","id":"abc","title":"';
+  const title = 'a'.repeat(4096 - prefix.length - 1) + '🚀';
+  await writeFile(path, `${prefix}${title}","cwd":"/work/東京"}`);
+
+  const { ompAdapter } = await import('./omp.ts');
+  const [plan] = await ompAdapter.parse(path);
+  expect(plan?.title).toBe(title);
+  expect(plan?.metadata.sessionId).toBe('abc');
+  expect(plan?.workspace).toBe('/work/東京');
+});
+
+test('counts blank and malformed lines toward the five-line session header limit', async () => {
+  const home = await useTempHome();
+  const stem = '2026-05-14_deadbeef';
+  const localDir = await makeSessionArtifactDir(home, '-work-api', stem);
+  await writeFile(join(localDir, 'PLAN.md'), 'Draft without a heading.');
+  const path = await writeSessionFile(home, '-work-api', stem, [
+    '{\r"type":"title","title":"Keep this title"}',
+    '',
+    'invalid',
+    '{}',
+    '  ',
+    JSON.stringify({ type: 'session', id: 'late', cwd: '/late', data: 'x'.repeat(256 * 1024) }),
+  ]);
+
+  const { ompAdapter } = await import('./omp.ts');
+  const [plan] = await ompAdapter.parse(path);
+  expect(plan?.title).toBe('Keep this title');
+  expect(plan?.metadata.sessionId).toBe('deadbeef');
+  expect(plan?.workspace).toBeUndefined();
+});
+
 test('falls back to session title, slug, and path-derived session id', async () => {
   const home = await useTempHome();
   const stem = '2026-05-14T10-12-03_deadbeef';
