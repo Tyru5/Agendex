@@ -492,6 +492,37 @@ test('identity-only republish without metadata keeps stored metadata', async () 
   expect(stored?.workspace).toBe('/repo');
 });
 
+test('publish snapshots match the stored plan and refreshed mentions across retries and edits', async () => {
+  const t = make();
+  await subscribe(t, 'owner');
+  const owner = t.withIdentity({ subject: 'owner' });
+  const args = {
+    localPlanId: 'snapshot',
+    agent: 'claude',
+    title: 'Implement authentication',
+    content: content(['src/old.ts']),
+    format: 'markdown',
+  };
+  const published = await owner.mutation(api.plans.publishPlanWithSnapshot, {
+    ...args,
+    workspace: '/repo',
+    metadata: { source: 'custom' },
+  });
+  const planId = published._id;
+  expect(published).toStrictEqual(await owner.query(api.plans.getPlan, { planId }));
+  expect(await owner.mutation(api.plans.publishPlanWithSnapshot, args)).toStrictEqual(published);
+
+  const edited = await owner.mutation(api.plans.publishPlanWithSnapshot, {
+    ...args,
+    content: content(['src/new.ts']),
+  });
+  expect(edited.version).toBe(2);
+  expect(edited).toStrictEqual(await owner.query(api.plans.getPlan, { planId }));
+  expect(
+    await owner.query(api.filePlanMentions.counts, { paths: ['src/old.ts', 'src/new.ts'] }),
+  ).toMatchObject([{ count: 0 }, { count: 1 }]);
+});
+
 test('large duplicate groups still expose the newest winner only', async () => {
   const t = make();
   const ids = await t.run(async (ctx) => {

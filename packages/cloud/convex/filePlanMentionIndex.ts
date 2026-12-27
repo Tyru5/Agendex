@@ -176,10 +176,14 @@ async function setMentionVisibility(
   for (const row of rows) await ctx.db.patch(row._id, { visible });
 }
 
-/** Called in the same transaction as every content/workspace/visibility write. */
-export async function refreshFilePlanMentions(ctx: MentionCtx, planId: Id<'plans'>): Promise<void> {
-  const current = await ctx.db.get(planId);
+/** Pass the plan ID or the post-write document with its previous duplicate key. */
+export async function refreshFilePlanMentions(
+  ctx: MentionCtx,
+  plan: Id<'plans'> | Doc<'plans'>,
+): Promise<void> {
+  const current = typeof plan === 'string' ? await ctx.db.get(plan) : plan;
   if (!current) return;
+  const planId = current._id;
   const old = await ctx.db
     .query('filePlanMentions')
     .withIndex('by_plan', (q) => q.eq('planId', planId))

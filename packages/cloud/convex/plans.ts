@@ -161,9 +161,10 @@ async function publishPlanDocument(ctx: MutationCtx, args: PublishPlanArgs): Pro
     });
   }
 
-  await refreshFilePlanMentions(ctx, planId);
   const published = await ctx.db.get(planId);
   if (!published) throw new ConvexError('Plan not found');
+  // Refresh only patches internal index fields excluded by toPlanDto.
+  await refreshFilePlanMentions(ctx, published);
   return published;
 }
 
