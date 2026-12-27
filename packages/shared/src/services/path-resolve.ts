@@ -205,15 +205,15 @@ function foundFromRelativeMatch(
   return foundIfFile(realWorkspace, join(realWorkspace, relativePath));
 }
 
-function existingRelativeMatches(realWorkspace: string, matches: string[]): string[] {
-  return matches.filter((relativePath) => {
-    const absolute = join(realWorkspace, relativePath);
-    return isFile(absolute) && isWithinWorkspace(absolute, realWorkspace);
-  });
-}
-
 function resolveExistingMatches(realWorkspace: string, matches: string[]): PathExistsResult {
-  const existing = existingRelativeMatches(realWorkspace, matches);
+  const existing: string[] = [];
+  for (const relativePath of matches) {
+    const absolute = join(realWorkspace, relativePath);
+    if (!isFile(absolute) || !isWithinWorkspace(absolute, realWorkspace)) continue;
+    existing.push(relativePath);
+    if (existing.length === MAX_AMBIGUOUS_MATCHES) break;
+  }
+
   const [onlyMatch] = existing;
   if (onlyMatch && existing.length === 1) {
     return foundFromRelativeMatch(realWorkspace, onlyMatch) ?? { status: 'missing' };
@@ -221,7 +221,7 @@ function resolveExistingMatches(realWorkspace: string, matches: string[]): PathE
   if (existing.length > 1) {
     return {
       status: 'ambiguous',
-      matches: existing.slice(0, MAX_AMBIGUOUS_MATCHES).map(toPosix),
+      matches: existing.map(toPosix),
     };
   }
   return { status: 'missing' };
