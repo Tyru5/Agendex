@@ -72,31 +72,44 @@ interface CandidateFile {
   mtimeMs: number;
 }
 
+const STAT_BATCH_SIZE = 32;
+
 async function walkJsonlFiles(
   dir: string,
   sinceMs: number,
   fileName: string | undefined,
   out: CandidateFile[],
 ): Promise<void> {
-  const entries = await readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await walkJsonlFiles(path, sinceMs, fileName, out);
-      continue;
+  // Share one batch across the whole tree, including one-file session directories.
+  const batch: string[] = [];
+  async function flush() {
+    const results = await Promise.allSettled(batch.map((path) => stat(path)));
+    for (const [index, path] of batch.entries()) {
+      const result = results[index];
+      if (result?.status !== 'fulfilled') continue; // File vanished or became unreadable.
+      const { size, mtimeMs } = result.value;
+      if (mtimeMs < sinceMs) continue;
+      out.push({ path, size, mtimeMs });
     }
-    if (!entry.isFile()) continue;
-    if (fileName ? entry.name !== fileName : !entry.name.endsWith('.jsonl')) continue;
-    try {
-      const stats = await stat(path);
-      // A file whose last write predates the window cannot contain in-range
-      // records; record timestamps filter the rest.
-      if (stats.mtimeMs < sinceMs) continue;
-      out.push({ path, size: stats.size, mtimeMs: stats.mtimeMs });
-    } catch {
-      // File vanished between readdir and stat; skip it.
+    batch.length = 0;
+  }
+
+  async function visit(directory: string): Promise<void> {
+    const entries = await readdir(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        await visit(join(directory, entry.name));
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (fileName ? entry.name !== fileName : !entry.name.endsWith('.jsonl')) continue;
+      batch.push(join(directory, entry.name));
+      if (batch.length === STAT_BATCH_SIZE) await flush();
     }
   }
+
+  await visit(dir);
+  if (batch.length) await flush();
 }
 
 async function parseTranscriptFile(agent: UsageAgent, path: string): Promise<UsageRecord[]> {

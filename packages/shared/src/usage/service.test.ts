@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getUsageSummary } from './service.ts';
@@ -100,6 +100,32 @@ test('getUsageSummary aggregates, dedupes, and windows claude transcripts', asyn
     });
     expect(again.records).toBe(2);
     expect(again.totalTokens).toBe(summary.totalTokens);
+  });
+});
+
+test('usage discovery keeps sorted, in-window transcripts across folders and a partial batch', async () => {
+  await withTempDirs(async ({ source, cache }) => {
+    const timestamp = new Date().toISOString();
+    const nested = join(source, 'nested', 'sessions');
+    await mkdir(nested, { recursive: true });
+    const ids = Array.from({ length: 35 }, (_, i) => String(i).padStart(2, '0'));
+    for (const id of ids) {
+      const dir = id < '20' ? source : nested;
+      const row = claudeRow({ messageId: id, sessionId: id, timestamp });
+      await writeFile(join(dir, `${id}.jsonl`), row);
+    }
+    const ignored = claudeRow({ messageId: 'ignored', timestamp });
+    await writeFile(join(source, 'other.txt'), ignored);
+    const stale = join(nested, 'old.jsonl');
+    await writeFile(stale, ignored);
+    await utimes(stale, 1, 1);
+
+    const summary = await getUsageSummary({
+      cacheDir: cache,
+      sources: [{ agent: 'claude-code', dir: source }],
+    });
+    expect(summary.sources[0]?.files).toBe(ids.length);
+    expect(summary.events?.map((event) => event.sessionId)).toEqual(ids);
   });
 });
 
