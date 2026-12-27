@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import { openCodeAdapter } from '../adapters/opencode.ts';
@@ -18,6 +18,7 @@ import {
   setOnPlansChanged,
   setPlanValueOverride,
 } from './plan-service.ts';
+import * as planValue from './plan-value.ts';
 
 const originalAdapters = getActiveAdapters();
 const originalCwd = process.cwd();
@@ -655,6 +656,11 @@ test('scan annotates low-value adapter-derived plans while excluding them from i
   };
 
   setActiveAdapters([adapter]);
+  // An uncached adapter can return the same object with fresh metadata.
+  adapterPlan.metadata.planBlocks = 1;
+  await scan();
+  expect(getIndexableById(adapterPlan.id)?.metadata.planBlocks).toBe(1);
+  delete adapterPlan.metadata.planBlocks;
   await scan();
 
   const plans = getAll();
@@ -1033,6 +1039,71 @@ test('full scans reuse unchanged markdown parses and re-read changed files', asy
   await rm(planPath);
   await scan();
   expect(getAll()).toHaveLength(0);
+});
+
+test('unchanged scans reuse private assessments but refresh metadata, workspace and overrides', async () => {
+  const home = await useTempHome('agendex-plan-value-cache-');
+  const dir = join(home, 'custom');
+  const file = join(dir, 'draft.md');
+  await mkdir(dir);
+  await writeFile(file, '# Draft\n');
+  saveConfig({ configVersion: 3, enabledAdapters: [], customPlanDirs: [dir] });
+  setActiveAdapters([]);
+
+  const assess = spyOn(planValue, 'assessPlanValue');
+  try {
+    await scan();
+    expect(assess).toHaveBeenCalledTimes(1);
+    const [draft] = getAll();
+    if (!draft) throw new Error('Missing draft');
+    const original = structuredClone(draft.metadata);
+    draft.content = '- [ ] Tampered';
+    draft.metadata.lowValue = false;
+    draft.metadata.planBlocks = 1;
+    for (const list of [draft.metadata.lowValueReasons, draft.metadata.lowValueSignals]) {
+      if (Array.isArray(list)) list.push('tampered');
+    }
+    await mkdir(join(dir, '.git'));
+    await scan();
+    expect(assess).toHaveBeenCalledTimes(1);
+    expect(getAll()[0]).toMatchObject({ content: '# Draft\n', workspace: dir });
+    expect(getAll()[0]?.metadata).toEqual(original);
+    expect(getIndexablePlans()).toHaveLength(0);
+
+    await rm(join(dir, '.git'), { recursive: true });
+    await setPlanValueOverride(draft.id, true);
+    expect(getIndexableById(draft.id)?.metadata.localPlanValueOverride).toBe(true);
+    expect(getIndexableById(draft.id)?.metadata.lowValueReasons).toBeUndefined();
+    expect(getIndexableById(draft.id)?.workspace).toBe(draft.workspace);
+    await setPlanValueOverride(draft.id, false);
+    expect(getAll()[0]?.metadata).toEqual(original);
+
+    await writeFile(file, '# Draft\n- [ ] Add tests\n');
+    await scan();
+    expect(getIndexableById(draft.id)?.title).toBe('Draft');
+  } finally {
+    assess.mockRestore();
+  }
+});
+
+test('a watcher rescan invalidates classification even when size and mtime match', async () => {
+  await useTempHome('agendex-plan-value-watcher-');
+  const dir = join(getConfigDir(), 'plans');
+  const file = join(dir, 'draft.md');
+  await mkdir(dir, { recursive: true });
+  setActiveAdapters([]);
+  const stamp = new Date('2025-01-01T00:00:00Z');
+  await writeFile(file, '# One title\n');
+  await utimes(file, stamp, stamp);
+  await scan();
+  expect(getAll()[0]?.metadata.lowValue).toBe(true);
+
+  await writeFile(file, '- [ ] First\n');
+  await utimes(file, stamp, stamp);
+  await rescanFile(file);
+  expect(getIndexableById(hashPath(file))?.content).toBe('- [ ] First\n');
+  await scan();
+  expect(getIndexableById(hashPath(file))?.content).toBe('- [ ] First\n');
 });
 
 test('an indexed plan keeps its restore when its reported source path is not on disk', async () => {
