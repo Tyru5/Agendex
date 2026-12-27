@@ -59,7 +59,7 @@ const DATE_CHIP_LABELS: Record<Exclude<PlanDateBucket, 'all'>, string> = {
 };
 
 export function applyPlanFilters(plans: Plan[], state: PlanFilterState): Plan[] {
-  let result = filterPlans(plans, state.q ?? '', state.contentMatchIds, state.fileMatchIds);
+  let result = plans;
 
   const agents = nonEmptyValues(state.agents);
   if (agents.length > 0) {
@@ -71,6 +71,9 @@ export function applyPlanFilters(plans: Plan[], state: PlanFilterState): Plan[] 
   if (workspace) {
     result = result.filter((plan) => normalizeValue(plan.workspace) === workspace);
   }
+
+  // Avoid scanning full Markdown bodies for plans excluded by agent or workspace.
+  result = filterPlans(result, state.q ?? '', state.contentMatchIds, state.fileMatchIds);
 
   const date = state.date ?? 'all';
   if (date !== 'all') {
