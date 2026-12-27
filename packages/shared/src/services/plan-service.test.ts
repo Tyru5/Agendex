@@ -837,8 +837,11 @@ test('rescanFile annotates user-created and custom markdown plans', async () => 
   setActiveAdapters([]);
   await scan();
 
+  const snapshots: Plan[][] = [];
+  setOnPlansChanged((plans) => snapshots.push(plans));
   const userPlans = await rescanFile(userPlanPath);
-  const customPlans = await rescanFile(customPlanPath);
+  const customPlans = await rescanFile(customPlanPath, { notifyStore: false });
+  expect(snapshots.map((plans) => plans.length)).toEqual([2]);
 
   expect(userPlans[0]?.metadata.lowValue).toBe(true);
   expect(userPlans[0]?.metadata.lowValueReasons).toContain('heading-only');
@@ -856,7 +859,9 @@ test('rescanFile annotates user-created and custom markdown plans', async () => 
   await rm(userPlanPath);
   await rm(customPlanPath);
   expect((await rescanFile(userPlanPath)).map((plan) => plan.filePath)).toEqual([userPlanPath]);
-  expect((await rescanFile(customPlanPath)).map((plan) => plan.filePath)).toEqual([customPlanPath]);
+  const removed = await rescanFile(customPlanPath, { notifyStore: false });
+  expect(removed.map((plan) => plan.filePath)).toEqual([customPlanPath]);
+  expect(snapshots.map((plans) => plans.length)).toEqual([2, 1]);
   expect(getAll()).toHaveLength(0);
 });
 
@@ -962,12 +967,17 @@ test('a rescan that lands while a full scan is in flight survives the index swap
   while (!slowParseStarted) await Bun.sleep(1);
 
   // The file changes after the traversal read it; the watcher rescans it.
+  const snapshots: Plan[][] = [];
+  setOnPlansChanged((plans) => snapshots.push(plans));
   version = 'v2';
-  await rescanFile(changedPath);
+  await rescanFile(changedPath, { notifyStore: false });
   expect(getIndexableById(hashPath(changedPath))?.title).toBe('v2');
+  expect(snapshots).toHaveLength(0);
 
   release?.();
   await inFlight;
+  // The replay and the completed scan still publish full snapshots.
+  expect(snapshots).toEqual([getAll(), getAll()]);
   expect(getIndexableById(hashPath(changedPath))?.title).toBe('v2');
   expect(getIndexableById(hashPath(slowPath))?.title).toBe('slow');
 });
