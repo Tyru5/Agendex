@@ -113,6 +113,24 @@ test('updatePlanAnnotationStatus can send writeback without status', async () =>
   expect(requestBody).toEqual({ writebackId: 'writeback-1' });
 });
 
+test('getUsage requests summary data for both initial loads and refreshes', async () => {
+  const requested: string[] = [];
+  Object.defineProperty(globalThis, 'fetch', {
+    value: async (url: string) => {
+      requested.push(url);
+      return Response.json({});
+    },
+    configurable: true,
+  });
+
+  await api.getUsage();
+  await api.getUsage(7, true);
+  expect(requested).toEqual([
+    '/api/v1/usage?summary=1',
+    '/api/v1/usage?summary=1&days=7&refresh=1',
+  ]);
+});
+
 test('the dashboard takes over prefetched plan and agent responses instead of refetching', async () => {
   localStorage.setItem('agendex_token', 'token-1');
   const requested: string[] = [];
