@@ -273,10 +273,10 @@ plans.get('/plans', (c) => {
   const limit = queryInt(c.req.query('limit'), 50);
   const offset = queryInt(c.req.query('offset'), 0);
 
-  let results = q ? searchPlans(getIndexablePlans(), q) : getIndexablePlans();
-
+  let results = getIndexablePlans();
   if (agent) results = results.filter((p) => p.agent === agent);
   if (workspace) results = results.filter((p) => p.workspace?.includes(workspace));
+  if (q) results = searchPlans(results, q);
 
   if (!(q && sort === 'relevance')) {
     results.sort((a, b) => {
