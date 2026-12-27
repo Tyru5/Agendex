@@ -97,6 +97,19 @@ function isContextMenuKey(e: React.KeyboardEvent) {
   return e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
 }
 
+// Reading widths on mount forces layout even for rows skipped by content-visibility.
+// Measure each title once when the browser first lays it out.
+const pendingTitles = new WeakMap<Element, (overflows: boolean) => void>();
+let titleObserver: ResizeObserver | undefined;
+
+function measureTitles(entries: ResizeObserverEntry[], observer: ResizeObserver) {
+  for (const { target } of entries) {
+    observer.unobserve(target);
+    pendingTitles.get(target)?.(target.scrollWidth > target.clientWidth);
+    pendingTitles.delete(target);
+  }
+}
+
 const PlanRow = memo(function PlanRow({
   plan,
   selected,
@@ -122,8 +135,18 @@ const PlanRow = memo(function PlanRow({
   useLayoutEffect(() => {
     const el = titleRef.current;
     if (!el) return;
-    setOverflows(el.scrollWidth > el.clientWidth);
-  }, [isRenaming, plan.title]);
+    if (typeof ResizeObserver === 'undefined') {
+      setOverflows(el.scrollWidth > el.clientWidth);
+      return;
+    }
+    const observer = (titleObserver ??= new ResizeObserver(measureTitles));
+    pendingTitles.set(el, setOverflows);
+    observer.observe(el);
+    return () => {
+      observer.unobserve(el);
+      pendingTitles.delete(el);
+    };
+  }, [isRenaming, plan.title, unseen]);
 
   useEffect(() => {
     if (isRenaming) renameInputRef.current?.focus();
