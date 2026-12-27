@@ -23,17 +23,21 @@ export interface DaemonStatusResult {
 
 export function useDaemonStatus(enabled = true): DaemonStatusResult {
   const result = useQuery(api.cli.getDaemonStatus, enabled ? {} : 'skip');
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(() => (enabled ? Date.now() : null));
+
+  // A cached query can return on the first render after a long sign-out.
+  if (!enabled && now !== null) setNow(null);
+  if (enabled && now === null) setNow(Date.now());
 
   useEffect(() => {
     if (!enabled) return;
-    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), CLI_DAEMON_STATUS_POLL_INTERVAL_MS);
     return () => clearInterval(id);
   }, [enabled]);
 
   return useMemo(() => {
-    if (result === undefined) return { aggregateStatus: 'unknown' as const, devices: [] };
+    if (result === undefined || now === null)
+      return { aggregateStatus: 'unknown' as const, devices: [] };
 
     const devices: DaemonDeviceInfo[] = result.devices.map((d) => {
       const age = d.lastSeenAt ? now - d.lastSeenAt : Number.POSITIVE_INFINITY;
